@@ -25,6 +25,7 @@ Abra http://localhost:3000/admin. No primeiro uso o terminal mostra o e-mail e a
 | `/admin` | Equipe | Eventos, inscritos, emissão de ingresso, associados, usuários |
 | `/e/nome-do-evento` | Corretor | Inscrição em evento aberto |
 | `/i/código` | Corretor | Convite ou ingresso com QR Code (e envio da selfie) |
+| `/v/nome-da-votacao` | Corretor | Cédula de votação (ex.: Prêmio Bandeirante) |
 | `/admin/portaria/ID` | Recepção | Leitura do QR pelo celular e busca por nome/CPF |
 | `/admin/entrada/ID` | Monitor na entrada | QR único de presença, que cada pessoa lê com o próprio celular |
 | `/c/nome-do-evento` | Corretor | Confirmação de presença pelo CPF, aberta pelo QR da entrada |
@@ -41,6 +42,15 @@ Abra http://localhost:3000/admin. No primeiro uso o terminal mostra o e-mail e a
 - Repasse só pelo painel. O QR antigo deixa de valer, o novo titular envia a própria selfie e o histórico fica registrado.
 - Sorteio: só entra quem confirmou presença, ninguém ganha duas vezes no mesmo evento, e o ganhador é escolhido no servidor com gerador aleatório criptográfico.
 - Perfil **Portaria** só lê QR e confirma presença. Perfil **Administrador** faz todo o resto.
+
+## Votações
+
+Para prêmios como o Bandeirante. No menu Votações a equipe cria a votação, cola as categorias e os indicados, abre e divulga o link.
+
+- **Quem vota:** quem tem registro de corretor na SUSEP, pessoa física ou jurídica. É um voto por CPF ou CNPJ; quem tem os dois registros vota uma vez com cada.
+- **Conferência:** o voto entra na hora, mas só conta depois que a equipe marca o eleitor como válido, consultando o registro na SUSEP. Dá para validar em lote subindo uma planilha de CPFs/CNPJs com registro ativo.
+- **Sigilo:** nenhuma tela ou planilha mostra em quem cada eleitor votou. Ao **lacrar** o resultado, os votos de eleitores recusados são descartados e o vínculo entre eleitor e cédula é apagado do banco. Até o lacre, esse vínculo existe no banco de dados (é o que permite descartar o voto de quem for recusado).
+- A consulta à SUSEP não é automática: é feita pela equipe.
 
 ## Colocar no ar
 

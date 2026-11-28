@@ -256,6 +256,71 @@ test('parceiro dá a identidade visual do evento', async () => {
   assert.equal((await api(`/api/publico/evento/${ev.slug}`, { anonimo: true })).json.tema, null);
 });
 
+test('votação: voto por CPF e CNPJ, conferência do registro, apuração secreta e lacre', async () => {
+  const v = (await api('/api/votacoes', { body: { nome: 'Prêmio Bandeirante 2026' } })).json;
+  assert.equal(v.slug, 'premio-bandeirante-2026');
+  // Não abre sem indicados; categoria com um indicado só é recusada.
+  assert.equal((await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { status: 'aberta' } })).status, 422);
+  assert.equal((await api(`/api/votacoes/${v.id}/categorias`, { method: 'PUT', body: { categorias: [{ nome: 'Só um', candidatos: [{ nome: 'A' }] }] } })).status, 422);
+  const cfg = (await api(`/api/votacoes/${v.id}/categorias`, { method: 'PUT', body: { categorias: [
+    { nome: 'Seguradora do Ano', candidatos: [{ nome: 'Seguradora A' }, { nome: 'Seguradora B' }] },
+    { nome: 'Gerente Comercial', candidatos: [{ nome: 'Fulano', detalhe: 'Seguradora A' }, { nome: 'Beltrana', detalhe: 'Seguradora B' }] },
+  ] } })).json;
+  const [seg, ger] = cfg.categorias;
+  const [A, B] = seg.candidatos;
+  const pub = () => api(`/api/publico/votacao/${v.slug}`, { anonimo: true });
+  assert.deepEqual((await pub()).json.categorias, []); // fechada não mostra a cédula
+  await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { status: 'aberta' } });
+  assert.equal((await pub()).json.categorias.length, 2);
+
+  const votar = (eleitor, votos) => api(`/api/publico/votacao/${v.slug}/voto`, { anonimo: true, body: { eleitor: { telefone: '62999990000', susep: '10.2034567', ...eleitor }, votos, consentimento: true } });
+  // PF e PJ votam, cada documento uma vez.
+  assert.equal((await votar({ nome: 'Ana Souza Lima', documento: ana.cpf }, { [seg.id]: A.id, [ger.id]: ger.candidatos[0].id })).status, 200);
+  assert.equal((await votar({ nome: 'Corretora do Bruno Ltda', documento: '11.222.333/0001-81' }, { [seg.id]: A.id })).status, 200);
+  assert.equal((await votar({ nome: 'Carla Dias Rocha', documento: carla.cpf }, { [seg.id]: B.id })).status, 200);
+  assert.equal((await votar({ nome: 'Ana Souza Lima', documento: ana.cpf }, { [seg.id]: B.id })).status, 409);
+  assert.equal((await api(`/api/publico/votacao/${v.slug}/identificar`, { anonimo: true, body: { documento: ana.cpf } })).status, 409);
+  assert.equal((await api(`/api/publico/votacao/${v.slug}/identificar`, { anonimo: true, body: { documento: bruno.cpf } })).status, 200);
+  // Cédula inválida: candidato de outra categoria, sem escolhas, sem SUSEP, documento ruim.
+  assert.equal((await votar({ nome: 'Bruno Alves Costa', documento: bruno.cpf }, { [seg.id]: ger.candidatos[0].id })).status, 422);
+  assert.equal((await votar({ nome: 'Bruno Alves Costa', documento: bruno.cpf }, {})).status, 422);
+  assert.equal((await votar({ nome: 'Bruno Alves Costa', documento: bruno.cpf, susep: '12' }, { [seg.id]: A.id })).status, 422);
+  assert.equal((await votar({ nome: 'Bruno Alves Costa', documento: '111.111.111-11' }, { [seg.id]: A.id })).status, 422);
+  // Com votos, a cédula não muda mais.
+  assert.equal((await api(`/api/votacoes/${v.id}/categorias`, { method: 'PUT', body: { categorias: [] } })).status, 409);
+
+  // Antes da conferência nada conta.
+  const resultado = async () => (await api(`/api/votacoes/${v.id}/resultado`)).json;
+  let r = await resultado();
+  assert.deepEqual(r.eleitores, { total: 3, pendentes: 3, validados: 0, recusados: 0 });
+  assert.equal(r.categorias[0].total, 0);
+  // A lista de eleitores não revela o voto.
+  const eleitores = (await api(`/api/votacoes/${v.id}/eleitores`)).json;
+  assert.equal(eleitores.length, 3);
+  assert.ok(eleitores.every((e) => !('candidato_id' in e) && !('votos' in e) && !('cedula' in e)));
+  // Planilha de registros ativos valida Ana e a corretora; Carla é recusada à mão.
+  const pl = (await api(`/api/votacoes/${v.id}/validar-planilha?arquivo=susep.csv`, { raw: Buffer.from('Nome;CPF/CNPJ\nAna;529.982.247-25\nCorretora;11.222.333/0001-81\n') })).json;
+  assert.deepEqual(pl, { na_planilha: 2, validados: 2 });
+  const idCarla = eleitores.find((e) => e.nome.startsWith('Carla')).id;
+  assert.equal((await api(`/api/votacoes/${v.id}/lacrar`, { method: 'POST' })).status, 409); // ainda aberta
+  await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { status: 'encerrada' } });
+  assert.equal((await votar({ nome: 'Bruno Alves Costa', documento: bruno.cpf }, { [seg.id]: A.id })).status, 403);
+  assert.equal((await api(`/api/votacoes/${v.id}/lacrar`, { method: 'POST' })).status, 409); // Carla pendente
+  await api(`/api/vot-eleitores/${idCarla}/situacao`, { body: { situacao: 'recusado' } });
+  r = await resultado();
+  assert.deepEqual(r.categorias[0].candidatos.map((c) => [c.nome, c.votos]), [['Seguradora A', 2], ['Seguradora B', 0]]);
+  assert.equal(r.categorias[1].total, 1);
+
+  // Lacre: resultado igual, vínculo apagado, nada mais muda.
+  const lacrada = await api(`/api/votacoes/${v.id}/lacrar`, { method: 'POST' });
+  assert.equal(lacrada.json.lacrada, true);
+  assert.deepEqual((await resultado()).categorias[0].candidatos.map((c) => c.votos), [2, 0]);
+  assert.equal((await api(`/api/vot-eleitores/${idCarla}/situacao`, { body: { situacao: 'validado' } })).status, 409);
+  assert.equal((await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { status: 'aberta' } })).status, 409);
+  // Rotas da votação são só de administrador.
+  assert.equal((await api(`/api/votacoes/${v.id}/resultado`, { anonimo: true })).status, 401);
+});
+
 test('usuário de portaria confere e dá entrada, mas não sorteia nem vende', async () => {
   await api('/api/equipe', { body: { nome: 'Recepção Um', email: 'porta@teste.local', senha: 'portaria123', papel: 'portaria' } });
   const adminCookie = cookieSessao;

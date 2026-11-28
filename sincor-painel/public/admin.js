@@ -515,6 +515,212 @@ async function telaAssociados() {
   await carregar();
 }
 
+// ---------- Votações ----------
+const SELO_STATUS = { rascunho: '<span class="selo">Rascunho</span>', aberta: '<span class="selo verde">Aberta</span>', encerrada: '<span class="selo vermelho">Encerrada</span>' };
+
+async function telaVotacoes() {
+  const lista = await api('/api/votacoes');
+  tela.innerHTML = `
+    <div class="linha entre" style="margin-bottom:16px">
+      <h1 style="margin:0">Votações</h1>
+      <button class="botao" id="nova">Nova votação</button>
+    </div>
+    <p class="suave">Para prêmios como o Bandeirante: os corretores votam pelo celular, a equipe confere o registro de cada eleitor e o painel apura. O voto é secreto.</p>
+    ${lista.length ? '' : '<div class="cartao suave">Nenhuma votação ainda.</div>'}
+    ${lista.map((v) => `
+      <a class="cartao" href="#/votacao/${v.id}" style="display:block;text-decoration:none;color:inherit">
+        <div class="linha entre"><h2 style="margin:0">${esc(v.nome)}</h2>
+        <div class="linha">${SELO_STATUS[v.status]}${v.lacrada ? '<span class="selo ouro">Lacrada</span>' : ''}<span class="selo">${v.eleitores} votos · ${v.pendentes} a conferir</span></div></div>
+      </a>`).join('')}`;
+  $('#nova').addEventListener('click', () => {
+    abrirJanela(`
+      <form id="f-votacao">
+        <h2>Nova votação</h2>
+        <label>Nome <input type="text" name="nome" placeholder="Ex.: Prêmio Bandeirante 2026" required></label>
+        <label>Frase de apoio <span class="opcional">(opcional, aparece no topo da cédula)</span><input type="text" name="descricao"></label>
+        <div class="aviso erro aviso-form" hidden></div>
+        <div class="linha"><button class="botao" type="submit">Criar</button>
+        <button class="botao claro" type="button" onclick="this.closest('dialog').close()">Cancelar</button></div>
+      </form>`);
+    aoEnviar($('#f-votacao'), async (d) => {
+      const v = await api('/api/votacoes', { body: d });
+      janela.close();
+      location.hash = `#/votacao/${v.id}`;
+    });
+  });
+}
+
+// Texto <-> categorias: linha com "#" abre uma categoria; as demais são indicados ("Nome | detalhe").
+const categoriasParaTexto = (cats) => cats.map((k) => `# ${k.nome}\n${k.candidatos.map((c) => c.nome + (c.detalhe ? ` | ${c.detalhe}` : '')).join('\n')}`).join('\n\n');
+function textoParaCategorias(txt) {
+  const cats = [];
+  for (const bruta of txt.split('\n')) {
+    const linha = bruta.trim();
+    if (!linha) continue;
+    if (linha.startsWith('#')) cats.push({ nome: linha.replace(/^#+\s*/, ''), candidatos: [] });
+    else if (cats.length) {
+      const [nome, ...resto] = linha.split('|');
+      cats.at(-1).candidatos.push({ nome: nome.trim(), detalhe: resto.join('|').trim() });
+    } else throw new Error('Comece com uma linha de categoria, por exemplo: # Seguradora do Ano');
+  }
+  return cats;
+}
+
+async function telaVotacao(id, abaInicial = 'indicados') {
+  const [v, parceiros] = await Promise.all([api(`/api/votacoes/${id}`), api('/api/parceiros')]);
+  const link = `${location.origin}/v/${v.slug}`;
+  const acoes = {
+    rascunho: '<button class="botao" data-status="aberta">Abrir votação</button>',
+    aberta: '<button class="botao perigo" data-status="encerrada">Encerrar votação</button>',
+    encerrada: v.lacrada ? '' : '<button class="botao claro" data-status="aberta">Reabrir</button><button class="botao" id="lacrar">Lacrar resultado</button>',
+  }[v.status];
+  tela.innerHTML = `
+    <p class="pequeno"><a href="#/votacoes">← Todas as votações</a></p>
+    <div class="linha entre">
+      <div><h1 style="margin-bottom:6px">${esc(v.nome)}</h1>${SELO_STATUS[v.status]} ${v.lacrada ? '<span class="selo ouro">Lacrada</span>' : ''}</div>
+      <div class="linha">${acoes}</div>
+    </div>
+    <div id="erro-topo"></div>
+    <div class="numeros" style="margin:16px 0">
+      <div class="numero"><b>${v.eleitores}</b><span>votos recebidos</span></div>
+      <div class="numero"><b>${v.pendentes}</b><span>aguardando conferência</span></div>
+      <div class="numero"><b>${v.validados}</b><span>validados (contam)</span></div>
+      <div class="numero"><b>${v.recusados}</b><span>recusados</span></div>
+    </div>
+    <div class="cartao">
+      <div class="linha entre">
+        <div style="flex:1;min-width:240px">
+          <h3>Link da votação</h3>
+          <code class="link">${esc(link)}</code>
+          <div class="linha" style="margin-top:10px;align-items:flex-end">
+            <button class="botao claro mini" id="copiar">Copiar link</button>
+            <label style="margin:0;min-width:220px">Parceiro (logo e cores)
+              <select id="parceiro">${opcoesParceiro(parceiros, v.parceiro_id)}</select></label>
+          </div>
+        </div>
+        <img src="/api/qr?texto=${encodeURIComponent(link)}" alt="QR Code da votação" width="120" height="120">
+      </div>
+    </div>
+    <div class="abas">
+      <button data-aba="indicados">Categorias e indicados</button>
+      <button data-aba="eleitores">Conferir eleitores${v.pendentes ? ` (${v.pendentes})` : ''}</button>
+      <button data-aba="resultado">Apuração</button>
+    </div>
+    <div id="aba"></div>`;
+  const erroTopo = (e) => { $('#erro-topo').innerHTML = erroHtml(e); };
+  $('#copiar').addEventListener('click', async (e) => { await navigator.clipboard.writeText(link); e.target.textContent = 'Copiado!'; });
+  $('#parceiro').addEventListener('change', async (e) => {
+    await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { parceiro_id: e.target.value || null } });
+  });
+  tela.querySelectorAll('[data-status]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { status: b.dataset.status } });
+      telaVotacao(id, b.dataset.status === 'encerrada' ? 'eleitores' : abaInicial);
+    } catch (e) { erroTopo(e); }
+  }));
+  $('#lacrar')?.addEventListener('click', async () => {
+    if (!confirm('Lacrar o resultado?\n\nOs votos de eleitores recusados são descartados e o vínculo entre cada eleitor e a sua cédula é apagado para sempre. Depois disso a votação não pode ser reaberta nem a conferência alterada.')) return;
+    try { await api(`/api/votacoes/${v.id}/lacrar`, { method: 'POST' }); telaVotacao(id, 'resultado'); } catch (e) { erroTopo(e); }
+  });
+
+  const abas = {
+    indicados() {
+      const travada = v.eleitores > 0;
+      $('#aba').innerHTML = `
+        <div class="cartao">
+          <p class="suave">Uma linha começando com <b>#</b> abre uma categoria. Abaixo dela, um indicado por linha. Para mostrar a seguradora do gerente, use <b>Nome | Seguradora</b>.</p>
+          <textarea id="texto" rows="16" style="font-family:ui-monospace,monospace;font-size:.9rem" ${travada ? 'disabled' : ''} placeholder="# Seguradora do Ano&#10;Seguradora A&#10;Seguradora B&#10;&#10;# Gerente Comercial do Ano&#10;Fulano de Tal | Seguradora A&#10;Beltrana Silva | Seguradora B">${esc(categoriasParaTexto(v.categorias))}</textarea>
+          <div id="aviso-cat"></div>
+          ${travada ? '<div class="aviso atencao">Já existem votos: as categorias e os indicados não podem mais ser alterados.</div>' : '<button class="botao" id="salvar" style="margin-top:12px">Salvar categorias e indicados</button>'}
+        </div>`;
+      $('#salvar')?.addEventListener('click', async () => {
+        try {
+          const r = await api(`/api/votacoes/${v.id}/categorias`, { method: 'PUT', body: { categorias: textoParaCategorias($('#texto').value) } });
+          v.categorias = r.categorias;
+          $('#aviso-cat').innerHTML = `<div class="aviso ok">Salvo: ${r.categorias.length} categoria(s), ${r.categorias.reduce((s, k) => s + k.candidatos.length, 0)} indicado(s).</div>`;
+        } catch (e) { $('#aviso-cat').innerHTML = erroHtml(e); }
+      });
+    },
+    async eleitores() {
+      $('#aba').innerHTML = `
+        <div class="cartao">
+          <h3>Como conferir</h3>
+          <p class="suave" style="margin:0 0 10px">Consulte o CPF ou CNPJ na busca de corretores da SUSEP e marque <b>Válido</b> se o registro estiver ativo. Só votos de eleitores válidos entram na apuração. Esta tela nunca mostra em quem a pessoa votou.</p>
+          <div class="linha" style="align-items:flex-end">
+            <label style="margin:0">Ou valide em lote com uma planilha de registros ativos (CPF/CNPJ)
+              <input type="file" id="planilha" accept=".xlsx,.csv,.txt" ${v.lacrada ? 'disabled' : ''} style="display:block;margin-top:4px"></label>
+            <span id="res-planilha" class="pequeno"></span>
+          </div>
+        </div>
+        <div class="linha" style="margin-bottom:12px">
+          <input type="search" id="busca" placeholder="Buscar por nome, CPF ou CNPJ" style="flex:1;min-width:220px;margin:0">
+          <select id="filtro" style="width:auto;margin:0"><option value="">Todos</option><option value="pendente">A conferir</option><option value="validado">Válidos</option><option value="recusado">Recusados</option></select>
+        </div>
+        <div class="cartao rolagem" style="padding:6px 10px"><table>
+          <thead><tr><th>Nome</th><th>CPF / CNPJ</th><th>SUSEP</th><th>Celular</th><th>Situação</th><th></th></tr></thead>
+          <tbody id="linhas"></tbody></table></div>`;
+      const sit = { pendente: '<span class="selo ouro">A conferir</span>', validado: '<span class="selo verde">Válido</span>', recusado: '<span class="selo vermelho">Recusado</span>' };
+      const carregar = async () => {
+        const lista = await api(`/api/votacoes/${v.id}/eleitores?busca=${encodeURIComponent($('#busca').value)}&situacao=${$('#filtro').value}`);
+        $('#linhas').innerHTML = lista.length ? lista.map((e) => `
+          <tr><td><b>${esc(e.nome)}</b>${e.associado ? ' <span class="selo">associado</span>' : ''}</td>
+            <td><button class="botao claro mini" data-copiar="${esc(e.documento)}" title="Copiar para consultar na SUSEP">${esc(fmtDoc(e.documento))}</button></td>
+            <td>${esc(e.susep)}</td><td>${esc(fmtTel(e.telefone))}</td><td>${sit[e.situacao]}</td>
+            <td style="text-align:right;white-space:nowrap">${v.lacrada ? '' : `
+              ${e.situacao !== 'validado' ? `<button class="botao mini" data-id="${e.id}" data-sit="validado">Válido</button>` : ''}
+              ${e.situacao !== 'recusado' ? `<button class="botao perigo mini" data-id="${e.id}" data-sit="recusado">Recusar</button>` : ''}`}</td></tr>`).join('')
+          : '<tr><td colspan="6" class="suave">Nenhum eleitor aqui.</td></tr>';
+      };
+      let espera;
+      $('#busca').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(carregar, 250); });
+      $('#filtro').addEventListener('change', carregar);
+      $('#linhas').addEventListener('click', async (ev) => {
+        const c = ev.target.closest('[data-copiar]');
+        if (c) { await navigator.clipboard.writeText(c.dataset.copiar); return; }
+        const b = ev.target.closest('[data-sit]');
+        if (!b) return;
+        await api(`/api/vot-eleitores/${b.dataset.id}/situacao`, { body: { situacao: b.dataset.sit } });
+        carregar();
+      });
+      $('#planilha').addEventListener('change', async () => {
+        const f = $('#planilha').files[0];
+        if (!f) return;
+        try {
+          const r = await api(`/api/votacoes/${v.id}/validar-planilha?arquivo=${encodeURIComponent(f.name)}`, { raw: f });
+          $('#res-planilha').innerHTML = `<span class="selo verde">${r.validados} eleitor(es) validados</span> de ${r.na_planilha} documentos na planilha.`;
+          carregar();
+        } catch (e) { $('#res-planilha').innerHTML = `<span class="selo vermelho">${esc(e.message)}</span>`; }
+      });
+      await carregar();
+    },
+    async resultado() {
+      const r = await api(`/api/votacoes/${v.id}/resultado`);
+      $('#aba').innerHTML = `
+        ${r.eleitores.pendentes ? `<div class="aviso atencao">Apuração parcial: ${r.eleitores.pendentes} voto(s) ainda aguardam conferência e não estão contados.</div>` : ''}
+        ${r.votacao.lacrada ? '<div class="aviso ok">Resultado lacrado e definitivo.</div>' : ''}
+        ${r.categorias.map((k) => `
+          <div class="cartao">
+            <div class="linha entre"><h2 style="margin:0">${esc(k.nome)}</h2><span class="suave pequeno">${k.total} voto(s) válidos</span></div>
+            ${k.candidatos.map((c, i) => {
+              const pct = k.total ? Math.round((c.votos / k.total) * 100) : 0;
+              const lider = i === 0 && c.votos > 0 && c.votos > (k.candidatos[1]?.votos ?? -1);
+              return `<div style="margin-top:14px">
+                <div class="linha entre"><span><b>${esc(c.nome)}</b>${c.detalhe ? ` <span class="suave">· ${esc(c.detalhe)}</span>` : ''} ${lider ? '<span class="selo ouro">1º lugar</span>' : ''}</span>
+                  <span style="font-variant-numeric:tabular-nums"><b>${c.votos}</b> · ${pct}%</span></div>
+                <div style="height:10px;border-radius:999px;background:#e8edf3;margin-top:6px;overflow:hidden"><div style="height:100%;width:${pct}%;border-radius:999px;background:${lider ? 'var(--ouro)' : 'var(--azul-claro)'}"></div></div>
+              </div>`;
+            }).join('')}
+          </div>`).join('') || '<div class="cartao suave">Cadastre as categorias e os indicados primeiro.</div>'}`;
+    },
+  };
+  const abrir = (nome) => {
+    tela.querySelectorAll('.abas button').forEach((x) => x.classList.toggle('ativo', x.dataset.aba === nome));
+    abas[nome]();
+  };
+  tela.querySelectorAll('.abas button').forEach((b) => b.addEventListener('click', () => abrir(b.dataset.aba)));
+  abrir(abaInicial);
+}
+
 // ---------- Parceiros ----------
 // Reduz o logo no navegador e devolve um PNG pequeno (mantém fundo transparente).
 async function lerLogo(arquivo) {
@@ -687,9 +893,9 @@ async function telaEquipe() {
 async function rota() {
   if (janela.open) janela.close();
   const [, secao, id] = location.hash.split('/');
-  const telas = { eventos: telaEventos, evento: () => telaEvento(id), associados: telaAssociados, parceiros: telaParceiros, equipe: telaEquipe };
+  const telas = { eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id), associados: telaAssociados, parceiros: telaParceiros, equipe: telaEquipe };
   const atual = telas[secao] && (ehAdmin() || ['eventos', 'evento'].includes(secao)) ? secao : 'eventos';
-  document.querySelectorAll('#menu a').forEach((a) => a.classList.toggle('ativo', a.dataset.secao === (atual === 'evento' ? 'eventos' : atual)));
+  document.querySelectorAll('#menu a').forEach((a) => a.classList.toggle('ativo', a.dataset.secao === ({ evento: 'eventos', votacao: 'votacoes' }[atual] || atual)));
   try {
     await telas[atual]();
   } catch (e) {
@@ -706,7 +912,7 @@ async function iniciar() {
   }
   $('#topo').hidden = false;
   $('#quem').textContent = eu.nome;
-  $('#menu').innerHTML = [['eventos', 'Eventos'], ...(ehAdmin() ? [['associados', 'Associados'], ['parceiros', 'Parceiros'], ['equipe', 'Equipe']] : [])]
+  $('#menu').innerHTML = [['eventos', 'Eventos'], ...(ehAdmin() ? [['votacoes', 'Votações'], ['associados', 'Associados'], ['parceiros', 'Parceiros'], ['equipe', 'Equipe']] : [])]
     .map(([s, r]) => `<a href="#/${s}" data-secao="${s}">${r}</a>`).join('');
   rota();
 }

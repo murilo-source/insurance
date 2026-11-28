@@ -732,6 +732,254 @@ app.delete('/api/parceiros/:id', admin, async (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- Votações (ex.: Prêmio Bandeirante) ----------
+// Vota quem tem registro de corretor na SUSEP, pessoa física ou jurídica: um voto por CPF ou CNPJ.
+// O voto entra na hora, mas só é contado depois que a equipe confere o registro do eleitor.
+// Nenhuma tela ou planilha mostra em quem cada eleitor votou; ao lacrar, o vínculo é apagado.
+async function votacaoPorSlug(slug) {
+  const [v] = await q('select * from votacoes where slug = $1', [slug]);
+  if (!v) throw new Erro(404, 'Votação não encontrada.');
+  return v;
+}
+async function votacaoPorId(id) {
+  const [v] = await q('select * from votacoes where id = $1', [Number(id) || 0]);
+  if (!v) throw new Erro(404, 'Votação não encontrada.');
+  return v;
+}
+async function categoriasDe(votacaoId) {
+  const cats = await q('select id, nome from vot_categorias where votacao_id = $1 order by ordem, id', [votacaoId]);
+  const cands = await q(
+    `select c.id, c.categoria_id, c.nome, c.detalhe from vot_candidatos c
+     join vot_categorias k on k.id = c.categoria_id where k.votacao_id = $1 order by c.ordem, c.id`,
+    [votacaoId],
+  );
+  return cats.map((k) => ({
+    ...k,
+    candidatos: cands.filter((c) => c.categoria_id === k.id).map(({ categoria_id, ...c }) => c),
+  }));
+}
+function documentoEleitor(valor) {
+  const doc = soDigitos(valor);
+  if (!cpfValido(doc) && !cnpjValido(doc)) throw new Erro(422, 'Informe um CPF ou CNPJ válido.');
+  return doc;
+}
+
+app.get('/api/publico/votacao/:slug', async (req, res) => {
+  const v = await votacaoPorSlug(req.params.slug);
+  res.json({
+    nome: v.nome, descricao: v.descricao, status: v.status, tema: await temaDe(v.parceiro_id),
+    categorias: v.status === 'aberta' ? await categoriasDe(v.id) : [],
+  });
+});
+
+// Primeiro passo do eleitor: avisa logo se aquele documento já votou.
+app.post('/api/publico/votacao/:slug/identificar', limite(40), async (req, res) => {
+  const v = await votacaoPorSlug(req.params.slug);
+  if (v.status !== 'aberta') throw new Erro(403, 'Esta votação não está aberta.');
+  const doc = documentoEleitor(req.body?.documento);
+  const [ja] = await q('select 1 as ok from vot_eleitores where votacao_id = $1 and documento = $2', [v.id, doc]);
+  if (ja) throw new Erro(409, 'Já existe um voto registrado para este CPF/CNPJ.');
+  res.json({ ok: true });
+});
+
+app.post('/api/publico/votacao/:slug/voto', limite(20), async (req, res) => {
+  const v = await votacaoPorSlug(req.params.slug);
+  if (v.status !== 'aberta') throw new Erro(403, 'Esta votação não está aberta.');
+  const e = req.body?.eleitor ?? {};
+  const doc = documentoEleitor(e.documento);
+  const nome = texto(e.nome, 160);
+  if (nome.length < 5) throw new Erro(422, doc.length === 11 ? 'Informe o nome completo.' : 'Informe a razão social da corretora.');
+  const susep = texto(e.susep, 30).replace(/[^0-9A-Za-z.\-/]/g, '');
+  if (soDigitos(susep).length < 5) throw new Erro(422, 'Informe o número do registro SUSEP.');
+  const telefone = soDigitos(e.telefone);
+  if (telefone.length < 10 || telefone.length > 11) throw new Erro(422, 'Informe o celular com DDD.');
+  if (req.body?.consentimento !== true) throw new Erro(422, 'É preciso aceitar o termo de uso dos dados.');
+
+  // Confere cada escolha: a categoria é desta votação e o candidato é daquela categoria.
+  const categorias = await categoriasDe(v.id);
+  const escolhas = [];
+  for (const [catId, candId] of Object.entries(req.body?.votos ?? {})) {
+    const cat = categorias.find((k) => k.id === Number(catId));
+    const cand = cat?.candidatos.find((c) => c.id === Number(candId));
+    if (!cand) throw new Erro(422, 'Há uma escolha inválida na cédula. Recarregue a página e vote de novo.');
+    escolhas.push([cat.id, cand.id]);
+  }
+  if (!escolhas.length) throw new Erro(422, 'Escolha pelo menos um indicado.');
+
+  await tx(async (t) => {
+    const [dup] = await t.q('select 1 as ok from vot_eleitores where votacao_id = $1 and documento = $2', [v.id, doc]);
+    if (dup) throw new Erro(409, 'Já existe um voto registrado para este CPF/CNPJ.');
+    const [el] = await t.q(
+      'insert into vot_eleitores (votacao_id, documento, nome, susep, telefone) values ($1,$2,$3,$4,$5) returning id',
+      [v.id, doc, nome, susep, telefone],
+    );
+    const cedula = crypto.randomUUID();
+    await t.q('insert into vot_cedulas (id, votacao_id, eleitor_id) values ($1,$2,$3)', [cedula, v.id, el.id]);
+    for (const [cat, cand] of escolhas) {
+      await t.q('insert into vot_votos (cedula_id, categoria_id, candidato_id) values ($1,$2,$3)', [cedula, cat, cand]);
+    }
+  });
+  res.json({ ok: true });
+});
+
+const RESUMO_VOTACAO = `
+  select v.*,
+    (select count(*)::int from vot_eleitores e where e.votacao_id = v.id) as eleitores,
+    (select count(*)::int from vot_eleitores e where e.votacao_id = v.id and e.situacao = 'pendente') as pendentes,
+    (select count(*)::int from vot_eleitores e where e.votacao_id = v.id and e.situacao = 'validado') as validados,
+    (select count(*)::int from vot_eleitores e where e.votacao_id = v.id and e.situacao = 'recusado') as recusados
+  from votacoes v`;
+async function votacaoCompleta(id) {
+  const [v] = await q(`${RESUMO_VOTACAO} where v.id = $1`, [Number(id) || 0]);
+  if (!v) throw new Erro(404, 'Votação não encontrada.');
+  return { ...v, categorias: await categoriasDe(v.id) };
+}
+
+app.get('/api/votacoes', admin, async (req, res) => res.json(await q(`${RESUMO_VOTACAO} order by v.criado_em desc`)));
+app.post('/api/votacoes', admin, async (req, res) => {
+  const nome = texto(req.body?.nome, 120);
+  if (nome.length < 3) throw new Erro(422, 'Informe o nome da votação.');
+  let slug = slugDe(nome);
+  for (let i = 2; (await q('select 1 as ok from votacoes where slug = $1', [slug])).length; i++) slug = `${slugDe(nome)}-${i}`;
+  const [v] = await q('insert into votacoes (slug, nome, descricao) values ($1,$2,$3) returning id', [
+    slug, nome, String(req.body?.descricao ?? '').trim().slice(0, 600) || null,
+  ]);
+  res.json(await votacaoCompleta(v.id));
+});
+app.get('/api/votacoes/:id', admin, async (req, res) => res.json(await votacaoCompleta(req.params.id)));
+app.patch('/api/votacoes/:id', admin, async (req, res) => {
+  const v = await votacaoPorId(req.params.id);
+  const b = req.body ?? {};
+  if (v.lacrada && b.status && b.status !== v.status) throw new Erro(409, 'Votação lacrada não pode ser reaberta.');
+  const status = ['rascunho', 'aberta', 'encerrada'].includes(b.status) ? b.status : v.status;
+  if (status === 'aberta' && !(await categoriasDe(v.id)).some((k) => k.candidatos.length)) {
+    throw new Erro(422, 'Cadastre as categorias e os indicados antes de abrir a votação.');
+  }
+  const d = { parceiro: 'parceiro_id' in b ? Math.trunc(Number(b.parceiro_id)) || null : v.parceiro_id };
+  await conferirParceiro(d);
+  await q('update votacoes set nome=$1, descricao=$2, status=$3, parceiro_id=$4 where id=$5', [
+    texto(b.nome ?? v.nome, 120) || v.nome,
+    'descricao' in b ? String(b.descricao ?? '').trim().slice(0, 600) || null : v.descricao,
+    status, d.parceiro, v.id,
+  ]);
+  res.json(await votacaoCompleta(v.id));
+});
+
+// Substitui categorias e indicados de uma vez. Só enquanto ninguém votou.
+app.put('/api/votacoes/:id/categorias', admin, async (req, res) => {
+  const v = await votacaoPorId(req.params.id);
+  const [tem] = await q('select 1 as ok from vot_cedulas where votacao_id = $1 limit 1', [v.id]);
+  if (tem) throw new Erro(409, 'Já existem votos: as categorias e os indicados não podem mais ser alterados.');
+  const cats = (Array.isArray(req.body?.categorias) ? req.body.categorias : [])
+    .map((k) => ({
+      nome: texto(k?.nome, 120),
+      candidatos: (Array.isArray(k?.candidatos) ? k.candidatos : [])
+        .map((c) => ({ nome: texto(c?.nome, 120), detalhe: texto(c?.detalhe, 120) || null }))
+        .filter((c) => c.nome),
+    }))
+    .filter((k) => k.nome);
+  if (cats.some((k) => k.candidatos.length < 2)) throw new Erro(422, 'Cada categoria precisa de pelo menos dois indicados.');
+  await tx(async (t) => {
+    await t.q('delete from vot_categorias where votacao_id = $1', [v.id]);
+    for (const [i, k] of cats.entries()) {
+      const [cat] = await t.q('insert into vot_categorias (votacao_id, nome, ordem) values ($1,$2,$3) returning id', [v.id, k.nome, i]);
+      for (const [j, c] of k.candidatos.entries()) {
+        await t.q('insert into vot_candidatos (categoria_id, nome, detalhe, ordem) values ($1,$2,$3,$4)', [cat.id, c.nome, c.detalhe, j]);
+      }
+    }
+  });
+  res.json(await votacaoCompleta(v.id));
+});
+
+// Lista de eleitores para conferência do registro. Não traz nenhuma informação do voto.
+app.get('/api/votacoes/:id/eleitores', admin, async (req, res) => {
+  const v = await votacaoPorId(req.params.id);
+  const busca = texto(req.query.busca, 80);
+  const situacao = ['pendente', 'validado', 'recusado'].includes(req.query.situacao) ? req.query.situacao : '';
+  res.json(await q(
+    `select e.id, e.nome, e.documento, e.susep, e.telefone, e.situacao, e.criado_em,
+       exists(select 1 from associados a where a.ativo and a.documento = e.documento) as associado
+     from vot_eleitores e
+     where e.votacao_id = $1 and ($2 = '' or e.situacao = $2)
+       and ($3 = '' or e.nome ilike '%' || $3 || '%' or ($4 <> '' and e.documento like '%' || $4 || '%'))
+     order by (e.situacao = 'pendente') desc, e.nome limit 3000`,
+    [v.id, situacao, busca, soDigitos(busca)],
+  ));
+});
+app.post('/api/vot-eleitores/:id/situacao', admin, async (req, res) => {
+  const situacao = req.body?.situacao;
+  if (!['pendente', 'validado', 'recusado'].includes(situacao)) throw new Erro(422, 'Situação inválida.');
+  const [e] = await q(
+    'select e.id, v.lacrada from vot_eleitores e join votacoes v on v.id = e.votacao_id where e.id = $1',
+    [Number(req.params.id) || 0],
+  );
+  if (!e) throw new Erro(404, 'Eleitor não encontrado.');
+  if (e.lacrada) throw new Erro(409, 'Votação lacrada: a conferência está encerrada.');
+  await q('update vot_eleitores set situacao = $2, conferido_por = $3, conferido_em = now() where id = $1', [e.id, situacao, req.usuario.id]);
+  res.json({ ok: true });
+});
+
+// Valida de uma vez os eleitores cujo CPF/CNPJ consta numa planilha de registros ativos.
+app.post('/api/votacoes/:id/validar-planilha', admin, express.raw({ type: 'application/octet-stream', limit: '15mb' }), async (req, res) => {
+  const v = await votacaoPorId(req.params.id);
+  if (v.lacrada) throw new Erro(409, 'Votação lacrada: a conferência está encerrada.');
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw new Erro(422, 'Arquivo vazio.');
+  let lido;
+  try {
+    lido = await lerAssociados(req.body, String(req.query.arquivo ?? ''));
+  } catch {
+    throw new Erro(422, 'Não consegui ler a planilha. Use um arquivo .xlsx ou .csv.');
+  }
+  const docs = lido.associados.map((a) => a.documento);
+  const validados = await q(
+    `update vot_eleitores set situacao = 'validado', conferido_por = $3, conferido_em = now()
+     where votacao_id = $1 and situacao = 'pendente' and documento = any($2) returning id`,
+    [v.id, docs, req.usuario.id],
+  );
+  res.json({ na_planilha: docs.length, validados: validados.length });
+});
+
+// Apuração: conta só as cédulas de eleitores validados (ou todas as que restaram, se lacrada).
+app.get('/api/votacoes/:id/resultado', admin, async (req, res) => {
+  const v = await votacaoCompleta(req.params.id);
+  const contagem = await q(
+    `select vt.candidato_id, count(*)::int as votos
+     from vot_votos vt join vot_cedulas c on c.id = vt.cedula_id
+     left join vot_eleitores e on e.id = c.eleitor_id
+     where c.votacao_id = $1 and (c.eleitor_id is null or e.situacao = 'validado')
+     group by vt.candidato_id`,
+    [v.id],
+  );
+  const votosDe = new Map(contagem.map((c) => [c.candidato_id, c.votos]));
+  res.json({
+    votacao: { id: v.id, nome: v.nome, status: v.status, lacrada: v.lacrada },
+    eleitores: { total: v.eleitores, pendentes: v.pendentes, validados: v.validados, recusados: v.recusados },
+    categorias: v.categorias.map((k) => {
+      const candidatos = k.candidatos
+        .map((c) => ({ ...c, votos: votosDe.get(c.id) || 0 }))
+        .sort((a, b) => b.votos - a.votos || a.nome.localeCompare(b.nome));
+      return { id: k.id, nome: k.nome, total: candidatos.reduce((s, c) => s + c.votos, 0), candidatos };
+    }),
+  });
+});
+
+// Lacrar: descarta as cédulas de quem não foi validado e apaga o vínculo eleitor-cédula das demais.
+app.post('/api/votacoes/:id/lacrar', admin, async (req, res) => {
+  const v = await votacaoCompleta(req.params.id);
+  if (v.status !== 'encerrada') throw new Erro(409, 'Encerre a votação antes de lacrar.');
+  if (v.pendentes) throw new Erro(409, `Ainda há ${v.pendentes} eleitor(es) aguardando conferência. Valide ou recuse todos antes de lacrar.`);
+  await tx(async (t) => {
+    await t.q(
+      `delete from vot_cedulas c using vot_eleitores e
+       where c.eleitor_id = e.id and c.votacao_id = $1 and e.situacao <> 'validado'`,
+      [v.id],
+    );
+    await t.q('update vot_cedulas set eleitor_id = null where votacao_id = $1', [v.id]);
+    await t.q('update votacoes set lacrada = true where id = $1', [v.id]);
+  });
+  res.json(await votacaoCompleta(v.id));
+});
+
 // ---------- Equipe ----------
 app.get('/api/equipe', admin, async (req, res) => {
   res.json(await q('select id, nome, email, papel, ativo from usuarios order by nome'));
@@ -763,6 +1011,7 @@ app.get('/', (req, res) => res.redirect('/admin'));
 app.get('/e/:slug', pagina('inscricao.html'));
 app.get('/i/:token', pagina('convite.html'));
 app.get('/c/:slug', pagina('presenca.html'));
+app.get('/v/:slug', pagina('votar.html'));
 app.get('/admin/entrada/:id', pagina('entrada.html'));
 app.get('/admin', pagina('admin.html'));
 app.get('/admin/portaria/:id', pagina('portaria.html'));

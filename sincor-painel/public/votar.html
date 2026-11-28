@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/estilo.css">
+<link rel="stylesheet" href="/publico.css">
+<title>Votação | Sincor-GO</title>
+</head>
+<body class="pub">
+<div class="tela">
+  <header class="heroi">
+    <div data-parceiro hidden></div>
+    <span class="eyebrow" data-eyebrow>Sincor-GO · Votação</span>
+    <h1 id="nome">&nbsp;</h1>
+    <ul class="meta" id="meta"></ul>
+  </header>
+  <main id="conteudo"></main>
+  <footer class="rodape">Votação oficial Sincor-GO · voto secreto</footer>
+</div>
+<script type="module">
+import { api, $, esc, mascaras, fmtDoc, cabecalhoEvento, ilha, icone, dadosForm } from '/comum.js';
+const slug = decodeURIComponent(location.pathname.split('/')[2] || '');
+const conteudo = $('#conteudo');
+let votacao = null;
+let eleitor = null;
+const votos = {};
+
+const folha = (html) => `<div class="folha"><div class="miolo">${html}</div></div>`;
+const etapas = (n) => `<div class="etapas">${[1, 2, 3].map((i) => `<span class="${i <= n ? 'feita' : ''}"></span>`).join('')}</div>`;
+const topo = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+
+function telaIdentificacao() {
+  conteudo.innerHTML = folha(`
+    ${etapas(1)}
+    <form id="form">
+      <h2>Quem está votando?</h2>
+      <p class="apoio">Vota quem tem registro de corretor na SUSEP, pessoa física ou jurídica. Seu voto é secreto: estes dados servem só para conferir o registro.</p>
+      <label class="campo">CPF ou CNPJ do corretor
+        <input type="text" name="documento" inputmode="numeric" data-mascara="doc" placeholder="CPF ou CNPJ" required value="${esc(fmtDoc(eleitor?.documento || ''))}">
+      </label>
+      <label class="campo">Nome completo ou razão social
+        <input type="text" name="nome" autocomplete="name" placeholder="Como está no registro" required value="${esc(eleitor?.nome || '')}">
+      </label>
+      <label class="campo">Número do registro SUSEP
+        <input type="text" name="susep" inputmode="numeric" placeholder="Ex.: 202012345" required value="${esc(eleitor?.susep || '')}">
+      </label>
+      <label class="campo">Celular com DDD
+        <input type="tel" name="telefone" inputmode="numeric" data-mascara="tel" autocomplete="tel" placeholder="(62) 90000-0000" required value="${esc(eleitor?.telefone || '')}">
+      </label>
+      <label class="aceite">
+        <input type="checkbox" name="consentimento" required ${eleitor ? 'checked' : ''}>
+        <span>Autorizo o Sincor-GO a usar estes dados apenas para conferir meu registro na SUSEP e validar meu voto.</span>
+      </label>
+      <div id="aviso" class="nota erro" hidden></div>
+      <button class="cta" type="submit"><span>Continuar para a cédula</span>${ilha()}</button>
+    </form>`);
+  mascaras(conteudo);
+  const form = $('#form');
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const botao = form.querySelector('button');
+    const aviso = $('#aviso');
+    aviso.hidden = true;
+    botao.disabled = true;
+    try {
+      const d = dadosForm(form);
+      await api(`/api/publico/votacao/${encodeURIComponent(slug)}/identificar`, { body: { documento: d.documento } });
+      eleitor = { documento: d.documento, nome: d.nome, susep: d.susep, telefone: d.telefone };
+      telaCedula();
+      topo();
+    } catch (e) {
+      aviso.textContent = e.message;
+      aviso.hidden = false;
+      botao.disabled = false;
+    }
+  });
+}
+
+function telaCedula() {
+  conteudo.innerHTML = folha(`
+    ${etapas(2)}
+    <h2>Sua cédula</h2>
+    <p class="apoio">Escolha um indicado em cada categoria. Você pode deixar uma categoria em branco.</p>
+    ${votacao.categorias.map((k, i) => `
+      <fieldset class="categoria" style="border:0;padding:0">
+        <div class="contagem">Categoria ${i + 1} de ${votacao.categorias.length}</div>
+        <legend style="padding:0"><h3>${esc(k.nome)}</h3></legend>
+        ${k.candidatos.map((c) => `
+          <label class="opcao">
+            <input type="radio" name="cat-${k.id}" value="${c.id}" ${votos[k.id] === c.id ? 'checked' : ''}>
+            <span><div>${esc(c.nome)}${c.detalhe ? `<small>${esc(c.detalhe)}</small>` : ''}</div></span>
+          </label>`).join('')}
+      </fieldset>`).join('')}
+    <div id="aviso" class="nota erro" hidden></div>
+    <button class="cta" id="revisar"><span>Revisar meu voto</span>${ilha()}</button>
+    <button class="voltar" id="voltar">Voltar</button>`);
+  conteudo.querySelectorAll('input[type=radio]').forEach((r) => r.addEventListener('change', () => {
+    votos[Number(r.name.slice(4))] = Number(r.value);
+  }));
+  $('#voltar').addEventListener('click', () => { telaIdentificacao(); topo(); });
+  $('#revisar').addEventListener('click', () => {
+    if (!Object.keys(votos).length) {
+      $('#aviso').textContent = 'Escolha pelo menos um indicado.';
+      $('#aviso').hidden = false;
+      return;
+    }
+    telaRevisao();
+    topo();
+  });
+}
+
+function telaRevisao() {
+  conteudo.innerHTML = folha(`
+    ${etapas(3)}
+    <h2>Confira antes de enviar</h2>
+    <p class="apoio">Depois de enviado, o voto não pode ser alterado.</p>
+    <ul class="resumo">
+      ${votacao.categorias.map((k) => {
+        const c = k.candidatos.find((x) => x.id === votos[k.id]);
+        return `<li><div class="rotulo">${esc(k.nome)}</div><div class="valor ${c ? '' : 'branco'}">${c ? esc(c.nome) : 'Em branco'}</div></li>`;
+      }).join('')}
+    </ul>
+    <div id="aviso" class="nota erro" hidden></div>
+    <button class="cta" id="enviar"><span>Confirmar meu voto</span>${ilha('certo')}</button>
+    <button class="voltar" id="voltar">Voltar e alterar</button>`);
+  $('#voltar').addEventListener('click', () => { telaCedula(); topo(); });
+  $('#enviar').addEventListener('click', async (ev) => {
+    const botao = ev.currentTarget;
+    botao.disabled = true;
+    try {
+      await api(`/api/publico/votacao/${encodeURIComponent(slug)}/voto`, { body: { eleitor, votos, consentimento: true } });
+      conteudo.innerHTML = folha(`
+        <div style="text-align:center">
+          <div class="selo-ok">${icone('certo')}</div>
+          <h2 class="confirmado">Voto registrado!</h2>
+          <p class="apoio">Obrigado, ${esc(eleitor.nome.split(' ')[0])}. Seu voto será computado assim que o Sincor-GO conferir o seu registro na SUSEP.</p>
+        </div>`);
+      topo();
+    } catch (e) {
+      $('#aviso').textContent = e.message;
+      $('#aviso').hidden = false;
+      botao.disabled = false;
+    }
+  });
+}
+
+try {
+  votacao = await api(`/api/publico/votacao/${encodeURIComponent(slug)}`);
+  cabecalhoEvento(votacao);
+  document.title = `${votacao.nome} | Votação Sincor-GO`;
+  if (votacao.descricao) $('#meta').innerHTML = `<li>${esc(votacao.descricao)}</li>`;
+  if (votacao.status === 'aberta') telaIdentificacao();
+  else conteudo.innerHTML = folha(`<h2>${votacao.status === 'encerrada' ? 'Votação encerrada' : 'A votação ainda não abriu'}</h2>
+    <p class="apoio" style="margin:0">${votacao.status === 'encerrada' ? 'Obrigado a todos que participaram. O resultado será divulgado pelo Sincor-GO.' : 'Volte em breve: o Sincor-GO avisará quando a votação começar.'}</p>`);
+} catch (e) {
+  $('#nome').textContent = 'Votação não encontrada';
+  conteudo.innerHTML = `<div class="nota erro">${esc(e.message)}</div>`;
+}
+</script>
+</body>
+</html>

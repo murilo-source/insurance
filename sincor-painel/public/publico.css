@@ -207,3 +207,38 @@ body.pub::after {
   .cta::before { display: none; }
   .cta, .cta .ilha { transition: none; }
 }
+
+/* ---------- Votação ---------- */
+.etapas { display: flex; gap: 6px; margin: 0 0 20px; }
+.etapas span { flex: 1; height: 5px; border-radius: 999px; background: #e7ebf0; transition: background .6s var(--mola); }
+.etapas span.feita { background: var(--marca); }
+.categoria { margin: 0 0 26px; }
+.categoria h3 { font-size: 1.12rem; font-weight: 800; letter-spacing: -.02em; margin: 0 0 4px; }
+.categoria .contagem { font-size: .7rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #8b96a5; margin-bottom: 10px; }
+.opcao { display: block; margin: 0 0 8px; cursor: pointer; }
+.opcao input { position: absolute; opacity: 0; }
+.opcao span {
+  display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 18px; background: #f2f4f7;
+  border: 1.5px solid transparent; font-weight: 700; font-size: 1rem; color: var(--tinta);
+  transition: background .4s var(--mola), border-color .4s var(--mola), transform .4s var(--mola), box-shadow .4s var(--mola);
+}
+.opcao span::before {
+  content: ""; box-sizing: border-box; flex: none; width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 1.5px solid #c9d1dc;
+  transition: all .4s var(--mola);
+}
+.opcao small { display: block; font-weight: 500; font-size: .82rem; color: var(--tinta-suave); }
+.opcao:hover span { background: #eceff3; }
+.opcao input:checked + span {
+  background: color-mix(in srgb, var(--marca) 8%, #fff); border-color: var(--marca);
+  box-shadow: 0 10px 22px -14px color-mix(in srgb, var(--marca) 80%, transparent);
+}
+.opcao input:checked + span::before { border: 7px solid var(--marca); }
+.opcao input:focus-visible + span { box-shadow: 0 0 0 4px color-mix(in srgb, var(--marca) 25%, transparent); }
+.opcao:active span { transform: scale(.985); }
+.resumo { list-style: none; padding: 0; margin: 0 0 20px; }
+.resumo li { padding: 12px 0; border-bottom: 1px solid #edf0f3; }
+.resumo .rotulo { font-size: .66rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #8b96a5; }
+.resumo .valor { font-weight: 800; font-size: 1.02rem; }
+.resumo .valor.branco { color: #8b96a5; font-weight: 600; }
+.voltar { display: block; width: 100%; margin-top: 12px; padding: 12px; border: 0; background: none; font: 700 .95rem var(--fonte); color: var(--tinta-suave); cursor: pointer; border-radius: 999px; }
+.voltar:hover { background: #f2f4f7; }

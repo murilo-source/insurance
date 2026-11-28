@@ -92,6 +92,55 @@ create table if not exists parceiros (
 );
 alter table eventos add column if not exists parceiro_id integer references parceiros(id) on delete set null;
 alter table eventos add column if not exists cota_associado integer not null default 2;
+create table if not exists votacoes (
+  id integer generated always as identity primary key,
+  slug text not null unique,
+  nome text not null,
+  descricao text,
+  status text not null default 'rascunho' check (status in ('rascunho','aberta','encerrada')),
+  lacrada boolean not null default false,
+  parceiro_id integer references parceiros(id) on delete set null,
+  criado_em timestamptz not null default now()
+);
+create table if not exists vot_categorias (
+  id integer generated always as identity primary key,
+  votacao_id integer not null references votacoes(id) on delete cascade,
+  nome text not null,
+  ordem integer not null default 0
+);
+create table if not exists vot_candidatos (
+  id integer generated always as identity primary key,
+  categoria_id integer not null references vot_categorias(id) on delete cascade,
+  nome text not null,
+  detalhe text,
+  ordem integer not null default 0
+);
+create table if not exists vot_eleitores (
+  id integer generated always as identity primary key,
+  votacao_id integer not null references votacoes(id) on delete cascade,
+  documento text not null,
+  nome text not null,
+  susep text not null,
+  telefone text,
+  situacao text not null default 'pendente' check (situacao in ('pendente','validado','recusado')),
+  conferido_por integer references usuarios(id),
+  conferido_em timestamptz,
+  criado_em timestamptz not null default now(),
+  unique (votacao_id, documento)
+);
+-- A cédula tem identificador aleatório e não guarda data: depois de lacrada a votação,
+-- nada liga uma cédula ao eleitor que a preencheu.
+create table if not exists vot_cedulas (
+  id text primary key,
+  votacao_id integer not null references votacoes(id) on delete cascade,
+  eleitor_id integer references vot_eleitores(id) on delete set null
+);
+create table if not exists vot_votos (
+  cedula_id text not null references vot_cedulas(id) on delete cascade,
+  categoria_id integer not null references vot_categorias(id) on delete cascade,
+  candidato_id integer not null references vot_candidatos(id) on delete cascade,
+  primary key (cedula_id, categoria_id)
+);
 alter table eventos add column if not exists segredo text;
 alter table participacoes add column if not exists associacao_doc text;
 alter table participacoes add column if not exists acompanhante boolean not null default false;
