@@ -14,19 +14,19 @@ const base = `http://localhost:${servidor.address().port}`;
 test.after(() => servidor.close());
 
 let cookieSessao = '';
-async function api(caminho, { method, body, raw, anonimo } = {}) {
+async function api(caminho, { method, body, raw, anonimo, cookie } = {}) {
   const r = await fetch(base + caminho, {
     method: method || (body || raw ? 'POST' : 'GET'),
     headers: {
       'Content-Type': raw ? 'application/octet-stream' : 'application/json',
-      ...(anonimo ? {} : { Cookie: cookieSessao }),
+      ...(cookie ? { Cookie: cookie } : anonimo ? {} : { Cookie: cookieSessao }),
     },
     body: raw ?? (body ? JSON.stringify(body) : undefined),
   });
   const set = r.headers.get('set-cookie');
   if (set && set.startsWith('sessao=') && !set.startsWith('sessao=;')) cookieSessao = set.split(';')[0];
   const tipo = r.headers.get('content-type') || '';
-  return { status: r.status, json: tipo.includes('json') ? await r.json() : await r.text() };
+  return { status: r.status, json: tipo.includes('json') ? await r.json() : await r.text(), cookie: set ? set.split(';')[0] : '' };
 }
 
 const ana = { nome: 'Ana Souza Lima', cpf: '529.982.247-25', telefone: '(62) 99999-1111', email: 'ana@x.com', consentimento: true };
@@ -214,25 +214,47 @@ test('ingresso nominal: cota por associação (PF e PJ), acompanhantes, selfie, 
   assert.ok(csv.includes('Daniela Reis Prado'));
 });
 
-test('QR da entrada: presença pelo próprio celular, código expirado e inscrição na hora', async () => {
+test('QR da entrada: presença com CPF e celular, um aparelho por pessoa, código expirado e inscrição na hora', async () => {
   const ev = (await api('/api/eventos', { body: { nome: 'Encontro Regional', tipo: 'aberto' } })).json;
   const { token } = (await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: ana, anonimo: true })).json;
+  await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: bruno, anonimo: true });
   const entrada = (await api(`/api/eventos/${ev.id}/qr-entrada`)).json;
   const codigo = new URL(entrada.url).searchParams.get('k');
   assert.ok(entrada.url.includes(`/c/${ev.slug}?k=`) && entrada.svg.includes('<svg'));
-  const presenca = (corpo) => api(`/api/publico/evento/${ev.slug}/presenca`, { body: corpo, anonimo: true });
-  assert.equal((await presenca({ cpf: ana.cpf, codigo: 'codigo-velho' })).status, 403);
-  assert.equal((await presenca({ cpf: carla.cpf, codigo })).status, 404);
-  const ok = await presenca({ cpf: ana.cpf, codigo });
+  const presenca = (corpo, cookie) => api(`/api/publico/evento/${ev.slug}/presenca`, { body: corpo, anonimo: true, cookie });
+  assert.equal((await presenca({ cpf: ana.cpf, telefone: ana.telefone, codigo: 'codigo-velho' })).status, 403);
+  assert.equal((await presenca({ cpf: carla.cpf, telefone: carla.telefone, codigo })).status, 404);
+  // Só o CPF não basta: precisa do celular usado na inscrição.
+  assert.equal((await presenca({ cpf: ana.cpf, codigo })).status, 422);
+  assert.equal((await presenca({ cpf: ana.cpf, telefone: bruno.telefone, codigo })).status, 403);
+  const ok = await presenca({ cpf: ana.cpf, telefone: ana.telefone, codigo });
   assert.deepEqual(ok.json, { nome: 'Ana', ja_estava: false });
-  assert.equal((await presenca({ cpf: ana.cpf, codigo })).json.ja_estava, true);
+  assert.ok(ok.cookie.startsWith(`presenca_${ev.id}=`));
+  assert.equal((await presenca({ cpf: ana.cpf, telefone: ana.telefone, codigo }, ok.cookie)).json.ja_estava, true);
   assert.equal((await api(`/api/publico/convite/${token}`, { anonimo: true })).json.presente, true);
-  // Quem se inscreve pelo QR da entrada já entra presente; pelo link comum, não.
-  await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: { ...carla, codigo }, anonimo: true });
-  await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: { ...bruno, codigo: 'falso' }, anonimo: true });
+  // O aparelho da Ana não confirma a presença do Bruno, nem com selo adulterado ele passa por ela.
+  assert.equal((await presenca({ cpf: bruno.cpf, telefone: bruno.telefone, codigo }, ok.cookie)).status, 403);
+  // Quem se inscreve pelo QR da entrada já entra presente; pelo link comum ou em aparelho já usado, não.
+  const naHora = await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: { ...carla, codigo }, anonimo: true });
+  assert.equal(naHora.json.recepcao, undefined);
+  const dani = { nome: 'Dani Reis Prado', cpf: '390.533.447-05', telefone: '62966664444', consentimento: true };
+  const emprestado = await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: { ...dani, codigo }, anonimo: true, cookie: ok.cookie });
+  assert.equal(emprestado.json.recepcao, true);
+  // Bruno, no próprio aparelho, confirma normalmente.
+  assert.equal((await presenca({ cpf: bruno.cpf, telefone: bruno.telefone, codigo })).status, 200);
   const depois = (await api(`/api/eventos/${ev.id}`)).json;
-  assert.deepEqual([depois.inscritos, depois.presentes], [3, 2]);
+  assert.deepEqual([depois.inscritos, depois.presentes], [4, 3]);
   assert.equal(depois.segredo, undefined);
+  // A lista mostra por onde veio a presença e não carrega a selfie.
+  const lista = (await api(`/api/eventos/${ev.id}/participantes`)).json;
+  assert.deepEqual(
+    Object.fromEntries(lista.map((p) => [p.nome.split(' ')[0], p.checkin_via])),
+    { Ana: 'entrada', Bruno: 'entrada', Carla: 'inscricao', Dani: null },
+  );
+  assert.ok(lista.every((p) => !('foto' in p) && p.tem_foto === false));
+  // Depois de 5 celulares errados, aquele CPF fica travado por alguns minutos.
+  for (let i = 0; i < 5; i++) await presenca({ cpf: dani.cpf, telefone: '62900000000', codigo });
+  assert.equal((await presenca({ cpf: dani.cpf, telefone: dani.telefone, codigo })).status, 429);
 });
 
 test('parceiro dá a identidade visual do evento', async () => {
@@ -241,7 +263,7 @@ test('parceiro dá a identidade visual do evento', async () => {
   assert.equal((await api('/api/parceiros', { body: { nome: 'Seguradora X', cor: '#004488', cor_destaque: '#ffcc00', logo: LOGO } })).status, 200);
   const lista = (await api('/api/parceiros')).json;
   // O banco novo já vem com os parceiros do sindicato, com logo e cores.
-  assert.ok(lista.find((x) => x.nome === 'Mapfre').logo.startsWith('data:image/png'));
+  assert.match(lista.find((x) => x.nome === 'Mapfre').logo, /^data:image\/svg\+xml;base64,/);
   assert.equal((await api('/api/parceiros/iniciais', { method: 'POST' })).json.novos, 0);
   const p = lista.find((x) => x.nome === 'Seguradora X');
   const ev = (await api('/api/eventos', { body: { nome: 'Noite da Seguradora X', tipo: 'aberto', parceiro_id: p.id } })).json;
@@ -302,11 +324,37 @@ test('votação: voto por CPF e CNPJ, conferência do registro, apuração secre
   const pl = (await api(`/api/votacoes/${v.id}/validar-planilha?arquivo=susep.csv`, { raw: Buffer.from('Nome;CPF/CNPJ\nAna;529.982.247-25\nCorretora;11.222.333/0001-81\n') })).json;
   assert.deepEqual(pl, { na_planilha: 2, validados: 2 });
   const idCarla = eleitores.find((e) => e.nome.startsWith('Carla')).id;
+  // Os três votos usaram o mesmo celular, e o da Ana não é o que ela usou nos eventos.
+  const eAna = eleitores.find((e) => e.nome.startsWith('Ana'));
+  assert.equal(eAna.mesmo_celular, 2);
+  assert.equal(eAna.celular_diferente, true);
+  assert.equal(eAna.contestacao, null);
+  // "Não fui eu": Carla avisa que não reconhece o voto; quem não tem voto não contesta.
+  const contestar = (corpo) => api(`/api/publico/votacao/${v.slug}/contestar`, { anonimo: true, body: corpo });
+  assert.equal((await contestar({ documento: bruno.cpf, nome: 'Bruno Alves Costa', telefone: bruno.telefone })).status, 404);
+  assert.equal((await contestar({ documento: carla.cpf, nome: 'Carla Dias Rocha', telefone: carla.telefone })).status, 200);
+  const comAviso = (await api(`/api/votacoes/${v.id}/eleitores`)).json;
+  assert.equal(comAviso[0].id, idCarla); // contestado vem primeiro
+  assert.equal(comAviso[0].contestacao.telefone, carla.telefone);
+  assert.equal((await api(`/api/votacoes/${v.id}`)).json.contestados, 1);
+  // A equipe anula: a cédula some sem ser mostrada e o CPF fica livre para votar de novo.
+  assert.equal((await api(`/api/vot-eleitores/${idCarla}/anular`, { anonimo: true, method: 'POST' })).status, 401);
+  assert.equal((await api(`/api/vot-eleitores/${idCarla}/anular`, { method: 'POST' })).status, 200);
+  assert.equal((await api(`/api/votacoes/${v.id}`)).json.contestados, 0);
+  assert.equal((await resultado()).eleitores.total, 2);
+  assert.equal((await votar({ nome: 'Carla Dias Rocha', documento: carla.cpf, telefone: carla.telefone }, { [seg.id]: B.id })).status, 200);
+  const idCarla2 = (await api(`/api/votacoes/${v.id}/eleitores`)).json.find((e) => e.nome.startsWith('Carla')).id;
+  // Contestação sem decisão segura o lacre; "manter" encerra o aviso sem mexer no voto.
+  await contestar({ documento: ana.cpf, nome: 'Ana Souza Lima', telefone: ana.telefone });
   assert.equal((await api(`/api/votacoes/${v.id}/lacrar`, { method: 'POST' })).status, 409); // ainda aberta
   await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { status: 'encerrada' } });
   assert.equal((await votar({ nome: 'Bruno Alves Costa', documento: bruno.cpf }, { [seg.id]: A.id })).status, 403);
   assert.equal((await api(`/api/votacoes/${v.id}/lacrar`, { method: 'POST' })).status, 409); // Carla pendente
-  await api(`/api/vot-eleitores/${idCarla}/situacao`, { body: { situacao: 'recusado' } });
+  await api(`/api/vot-eleitores/${idCarla2}/situacao`, { body: { situacao: 'recusado' } });
+  const travado = await api(`/api/votacoes/${v.id}/lacrar`, { method: 'POST' });
+  assert.equal(travado.status, 409); // contestação da Ana sem decisão
+  assert.match(travado.json.erro, /contestado/);
+  assert.equal((await api(`/api/vot-eleitores/${eAna.id}/manter`, { method: 'POST' })).status, 200);
   r = await resultado();
   assert.deepEqual(r.categorias[0].candidatos.map((c) => [c.nome, c.votos]), [['Seguradora A', 2], ['Seguradora B', 0]]);
   assert.equal(r.categorias[1].total, 1);
@@ -315,10 +363,32 @@ test('votação: voto por CPF e CNPJ, conferência do registro, apuração secre
   const lacrada = await api(`/api/votacoes/${v.id}/lacrar`, { method: 'POST' });
   assert.equal(lacrada.json.lacrada, true);
   assert.deepEqual((await resultado()).categorias[0].candidatos.map((c) => c.votos), [2, 0]);
-  assert.equal((await api(`/api/vot-eleitores/${idCarla}/situacao`, { body: { situacao: 'validado' } })).status, 409);
+  assert.equal((await api(`/api/vot-eleitores/${idCarla2}/situacao`, { body: { situacao: 'validado' } })).status, 409);
+  assert.equal((await api(`/api/vot-eleitores/${eAna.id}/anular`, { method: 'POST' })).status, 409);
   assert.equal((await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { status: 'aberta' } })).status, 409);
   // Rotas da votação são só de administrador.
   assert.equal((await api(`/api/votacoes/${v.id}/resultado`, { anonimo: true })).status, 401);
+});
+
+test('ícones e prévia do link: logo do sindicato e título do evento, sem o nome da pessoa', async () => {
+  for (const arq of ['/favicon.ico', '/icones/icone-180.png', '/icones/icone-192.png', '/marca/sincor-go.png', '/marca/compartilhar.png']) {
+    assert.equal((await fetch(base + arq)).status, 200, arq);
+  }
+  const ev = (await api('/api/eventos', { body: { nome: 'Noite <Especial> "40"', tipo: 'aberto', quando: '2026-12-10T19:00', local: 'Goiânia' } })).json;
+  const { token } = (await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: ana, anonimo: true })).json;
+  const html = async (c) => (await api(c, { anonimo: true })).json;
+  const inscricao = await html(`/e/${ev.slug}`);
+  assert.match(inscricao, /<meta property="og:title" content="Noite &lt;Especial&gt; &quot;40&quot; \| Sincor-GO">/);
+  assert.match(inscricao, /og:image" content="http:\/\/localhost:\d+\/marca\/compartilhar\.png"/);
+  assert.match(inscricao, /10\/12\/2026 às 19:00 · Goiânia/);
+  assert.ok(!inscricao.includes('<Especial>'));
+  const convite = await html(`/i/${token}`);
+  assert.match(convite, /Seu convite · Noite/);
+  assert.ok(!convite.includes('Ana Souza'));
+  assert.match(await html('/e/nao-existe'), /og:title" content="Eventos \| Sincor-GO"/);
+  for (const c of [`/e/${ev.slug}`, `/c/${ev.slug}`, `/i/${token}`, '/v/qualquer', '/admin', '/admin/portaria/1', '/admin/sorteio/1', '/admin/entrada/1']) {
+    assert.match(await html(c), /href="\/favicon\.ico"/, c);
+  }
 });
 
 test('usuário de portaria confere e dá entrada, mas não sorteia nem vende', async () => {

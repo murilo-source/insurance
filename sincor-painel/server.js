@@ -20,6 +20,14 @@ const CAMPOS = `${ASSOC} as associado_hoje,
   exists(select 1 from associados a where a.ativo and a.documento = p.associacao_doc) as associacao_ativa,
   (select a.nome from associados a where a.documento = p.associacao_doc) as associacao_nome`;
 
+// Colunas da lista de participantes. A selfie fica de fora (só vai "tem_foto"):
+// carregar a foto de cada linha deixava a lista e a planilha pesadas.
+const COLUNAS_LISTA = `p.id, p.evento_id, p.nome, p.cpf, p.cnpj, p.email, p.telefone, p.empresa, p.susep, p.categoria,
+  p.comprador_nome, p.checkin_em, p.checkin_via, p.status, p.criado_em, p.associacao_doc, p.acompanhante,
+  (p.foto is not null) as tem_foto`;
+
+const VERSAO = JSON.parse(await readFile(path.join(RAIZ, 'package.json'), 'utf8')).version;
+
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const novoToken = () => crypto.randomBytes(16).toString('base64url');
 
@@ -116,6 +124,7 @@ app.post('/api/logout', async (req, res) => {
   res.json({ ok: true });
 });
 app.get('/api/eu', equipe, (req, res) => res.json(req.usuario));
+app.get('/api/versao', (req, res) => res.json({ versao: VERSAO }));
 
 // ---------- Área pública ----------
 const urlBase = (req) => (process.env.URL_PUBLICA || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
@@ -141,7 +150,8 @@ app.get('/api/publico/evento/:slug', async (req, res) => {
   });
 });
 
-app.post('/api/publico/evento/:slug/inscricao', limite(30), async (req, res) => {
+// No evento muita gente sai pelo mesmo Wi-Fi (um IP só), então o limite por IP é folgado.
+app.post('/api/publico/evento/:slug/inscricao', limite(300), async (req, res) => {
   const ev = await eventoPorSlug(req.params.slug);
   if (ev.tipo !== 'aberto') throw new Erro(403, 'Este evento é só com ingresso. Procure o Sincor-GO.');
   if (!ev.inscricoes_abertas) throw new Erro(403, 'As inscrições deste evento estão encerradas.');
@@ -157,14 +167,17 @@ app.post('/api/publico/evento/:slug/inscricao', limite(30), async (req, res) => 
     throw new Erro(409, 'Este CPF já está inscrito. Se for você, use o mesmo celular da inscrição ou procure a recepção.');
   }
   const token = novoToken();
-  // Quem se inscreve a partir do QR da entrada já fica com a presença confirmada.
-  const naEntrada = codigoEntradaValido(ev, req.body?.codigo);
-  await q(
-    `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, consentimento_em, checkin_em)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9, now(), case when $10 then now() end)`,
+  // Quem se inscreve a partir do QR da entrada já fica com a presença confirmada,
+  // desde que aquele aparelho ainda não tenha confirmado a presença de outra pessoa.
+  const noLocal = codigoEntradaValido(ev, req.body?.codigo);
+  const naEntrada = noLocal && !aparelhoDe(req, ev);
+  const [novo] = await q(
+    `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, consentimento_em, checkin_em, checkin_via)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9, now(), case when $10 then now() end, case when $10 then 'inscricao' end) returning id`,
     [ev.id, token, d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, naEntrada],
   );
-  res.json({ token });
+  if (naEntrada) marcarAparelho(res, ev, novo.id);
+  res.json({ token, ...(noLocal && !naEntrada ? { recepcao: true } : {}) });
 });
 
 // ---------- Presença pelo QR da entrada ----------
@@ -180,7 +193,39 @@ function codigoEntradaValido(ev, codigo) {
   return false;
 }
 
-app.post('/api/publico/evento/:slug/presenca', limite(30), async (req, res) => {
+// Cada aparelho confirma a presença de uma pessoa só por evento. O selo fica num cookie
+// assinado com o segredo do evento; quem precisar confirmar outra pessoa vai à recepção.
+const seloAparelho = (ev, pid) =>
+  `${pid}.${crypto.createHmac('sha256', ev.segredo).update(`aparelho:${ev.id}:${pid}`).digest('base64url').slice(0, 16)}`;
+function aparelhoDe(req, ev) {
+  const c = cookie(req, `presenca_${ev.id}`);
+  const pid = Number(String(c ?? '').split('.')[0]) || 0;
+  return pid && c === seloAparelho(ev, pid) ? pid : 0;
+}
+function marcarAparelho(res, ev, pid) {
+  res.cookie(`presenca_${ev.id}`, seloAparelho(ev, pid), {
+    httpOnly: true, sameSite: 'lax', secure: PRODUCAO, maxAge: 3 * 864e5, path: '/',
+  });
+}
+
+// Celular errado para um CPF: poucas tentativas, para ninguém adivinhar o número de outra pessoa.
+const errosCelular = new Map();
+function contarErroCelular(chave) {
+  const agora = Date.now();
+  const t = errosCelular.get(chave);
+  if (!t || t.ate < agora) errosCelular.set(chave, { n: 1, ate: agora + 10 * 60_000 });
+  else t.n++;
+}
+const celularBloqueado = (chave) => {
+  const t = errosCelular.get(chave);
+  return Boolean(t && t.ate >= Date.now() && t.n >= 5);
+};
+setInterval(() => {
+  const agora = Date.now();
+  for (const [k, t] of errosCelular) if (t.ate < agora) errosCelular.delete(k);
+}, 60_000).unref();
+
+app.post('/api/publico/evento/:slug/presenca', limite(600), async (req, res) => {
   const ev = await eventoPorSlug(req.params.slug);
   if (ev.tipo !== 'aberto') throw new Erro(403, 'Neste evento a entrada é pela portaria, com o seu ingresso.');
   if (!codigoEntradaValido(ev, req.body?.codigo)) {
@@ -188,12 +233,27 @@ app.post('/api/publico/evento/:slug/presenca', limite(30), async (req, res) => {
   }
   const cpf = soDigitos(req.body?.cpf);
   if (!cpfValido(cpf)) throw new Erro(422, 'CPF inválido.');
+  const telefone = soDigitos(req.body?.telefone);
+  if (telefone.length < 10 || telefone.length > 11) throw new Erro(422, 'Informe o celular usado na inscrição, com DDD.');
   const [p] = await q(
-    `select id, nome, checkin_em from participacoes where evento_id = $1 and cpf = $2 and status = 'ativo'`,
+    `select id, nome, telefone, checkin_em from participacoes where evento_id = $1 and cpf = $2 and status = 'ativo'`,
     [ev.id, cpf],
   );
   if (!p) throw new Erro(404, 'Não encontrei inscrição com este CPF.');
-  if (!p.checkin_em) await q('update participacoes set checkin_em = now() where id = $1 and checkin_em is null', [p.id]);
+  const chave = `${ev.id}:${cpf}`;
+  if (celularBloqueado(chave)) throw new Erro(429, 'Muitas tentativas para este CPF. Procure a recepção.');
+  if (p.telefone !== telefone) {
+    contarErroCelular(chave);
+    throw new Erro(403, 'O celular não confere com o da inscrição. Confira o número ou procure a recepção.');
+  }
+  const outro = aparelhoDe(req, ev);
+  if (outro && outro !== p.id) {
+    throw new Erro(403, 'Este aparelho já confirmou a presença de outra pessoa. Procure a recepção.');
+  }
+  if (!p.checkin_em) {
+    await q(`update participacoes set checkin_em = now(), checkin_via = 'entrada' where id = $1 and checkin_em is null`, [p.id]);
+  }
+  marcarAparelho(res, ev, p.id);
   res.json({ nome: p.nome.split(' ')[0], ja_estava: Boolean(p.checkin_em) });
 });
 
@@ -319,10 +379,10 @@ app.patch('/api/eventos/:id', admin, async (req, res) => {
 // ---------- Participantes ----------
 const paraLista = (p) => ({
   id: p.id, nome: p.nome, cpf: p.cpf, empresa: p.empresa, telefone: p.telefone, email: p.email,
-  categoria: p.categoria, associado_hoje: p.associado_hoje, tem_foto: Boolean(p.foto),
+  categoria: p.categoria, associado_hoje: p.associado_hoje, tem_foto: p.tem_foto ?? Boolean(p.foto),
   comprador_nome: p.comprador_nome, checkin_em: p.checkin_em, status: p.status, criado_em: p.criado_em,
   associacao_doc: p.associacao_doc, associacao_nome: p.associacao_nome, associacao_ativa: p.associacao_ativa,
-  acompanhante: p.acompanhante,
+  acompanhante: p.acompanhante, checkin_via: p.checkin_via,
 });
 
 async function participante(id) {
@@ -371,7 +431,7 @@ app.get('/api/eventos/:id/participantes', equipe, async (req, res) => {
   const busca = texto(req.query.busca, 80);
   const digitos = soDigitos(busca);
   const linhas = await q(
-    `select p.*, ${CAMPOS} from participacoes p
+    `select ${COLUNAS_LISTA}, ${CAMPOS} from participacoes p
      where p.evento_id = $1
        and ($2 = '' or p.nome ilike '%' || $2 || '%' or coalesce(p.empresa,'') ilike '%' || $2 || '%'
             or ($3 <> '' and p.cpf like '%' || $3 || '%'))
@@ -479,7 +539,7 @@ app.post('/api/eventos/:id/verificar', equipe, async (req, res) => {
 
 app.post('/api/participantes/:id/checkin', equipe, async (req, res) => {
   const [ok] = await q(
-    `update participacoes set checkin_em = now(), checkin_por = $2
+    `update participacoes set checkin_em = now(), checkin_por = $2, checkin_via = 'portaria'
      where id = $1 and status = 'ativo' and checkin_em is null returning id`,
     [Number(req.params.id) || 0, req.usuario.id],
   );
@@ -491,7 +551,7 @@ app.post('/api/participantes/:id/desfazer-checkin', admin, async (req, res) => {
   const p = await participante(req.params.id);
   const [ganhou] = await q('select 1 as ok from sorteios where ganhador_id = $1', [p.id]);
   if (ganhou) throw new Erro(409, 'Esta pessoa já foi sorteada; a presença não pode ser desfeita.');
-  await q('update participacoes set checkin_em = null, checkin_por = null where id = $1', [p.id]);
+  await q('update participacoes set checkin_em = null, checkin_por = null, checkin_via = null where id = $1', [p.id]);
   res.json(fichaPortaria(await participante(p.id)));
 });
 app.post('/api/participantes/:id/cancelar', admin, async (req, res) => {
@@ -542,7 +602,7 @@ app.post('/api/participantes/:id/transferir', admin, async (req, res) => {
 app.get('/api/eventos/:id/exportar.csv', admin, async (req, res) => {
   const ev = await eventoPorId(req.params.id);
   const linhas = await q(
-    `select p.*, ${CAMPOS} from participacoes p where p.evento_id = $1 order by p.nome`,
+    `select ${COLUNAS_LISTA}, ${CAMPOS} from participacoes p where p.evento_id = $1 order by p.nome`,
     [ev.id],
   );
   const celula = (v) => {
@@ -551,12 +611,13 @@ app.get('/api/eventos/:id/exportar.csv', admin, async (req, res) => {
     return `"${s.replace(/"/g, '""')}"`;
   };
   const hora = (d) => (d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '');
-  const cab = ['Nome', 'CPF', 'Empresa', 'CNPJ', 'Celular', 'E-mail', 'SUSEP', 'Associado', 'Categoria', 'Associação usada', 'Documento da associação', 'Acompanhante', 'Comprador', 'Status', 'Presença'];
+  const cab = ['Nome', 'CPF', 'Empresa', 'CNPJ', 'Celular', 'E-mail', 'SUSEP', 'Associado', 'Categoria', 'Associação usada', 'Documento da associação', 'Acompanhante', 'Comprador', 'Status', 'Presença', 'Presença por'];
   const corpo = linhas.map((p) =>
     [p.nome, p.cpf, p.empresa, p.cnpj, p.telefone, p.email, p.susep, p.associado_hoje ? 'Sim' : 'Não',
       p.categoria === 'associado' ? 'Associado' : p.categoria === 'nao_associado' ? 'Não associado' : '',
       p.associacao_nome, p.associacao_doc, p.categoria === 'associado' ? (p.acompanhante ? 'Sim' : 'Não') : '',
-      p.comprador_nome, p.status, hora(p.checkin_em)].map(celula).join(';'),
+      p.comprador_nome, p.status, hora(p.checkin_em),
+      { portaria: 'Recepção', entrada: 'QR da entrada', inscricao: 'Inscrição no local' }[p.checkin_via] || ''].map(celula).join(';'),
   );
   res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${ev.slug}.csv"` });
   res.send('﻿' + [cab.map(celula).join(';'), ...corpo].join('\r\n'));
@@ -711,21 +772,27 @@ app.post('/api/parceiros', admin, async (req, res) => {
   }
   res.json({ ok: true });
 });
-// Parceiros do Sincor-GO já conhecidos (logos recortados do convite da confraternização).
-// Só inclui os que ainda não existem pelo nome; nunca sobrescreve o que a equipe editou.
+// Parceiros do Sincor-GO já conhecidos. Inclui os que ainda não existem pelo nome e
+// completa o logo de quem está só com o nome; nunca troca um logo já gravado.
 async function carregarParceirosIniciais() {
   const lista = JSON.parse(await readFile(path.join(RAIZ, 'parceiros-iniciais.json'), 'utf8'));
-  const existentes = new Set((await q('select lower(nome) as nome from parceiros')).map((p) => p.nome));
+  const existentes = new Map((await q('select id, lower(nome) as nome, logo from parceiros')).map((p) => [p.nome, p]));
   let novos = 0;
+  let completados = 0;
   for (const p of lista) {
-    if (existentes.has(p.nome.toLowerCase())) continue;
-    await q('insert into parceiros (nome, cor, cor_destaque, logo) values ($1,$2,$3,$4)', [p.nome, p.cor, p.cor_destaque, p.logo]);
-    novos++;
+    const atual = existentes.get(p.nome.toLowerCase());
+    if (!atual) {
+      await q('insert into parceiros (nome, cor, cor_destaque, logo) values ($1,$2,$3,$4)', [p.nome, p.cor, p.cor_destaque, p.logo]);
+      novos++;
+    } else if (!atual.logo && p.logo) {
+      await q('update parceiros set logo = $2, cor = $3, cor_destaque = $4 where id = $1', [atual.id, p.logo, p.cor, p.cor_destaque]);
+      completados++;
+    }
   }
-  return novos;
+  return { novos, completados };
 }
 app.post('/api/parceiros/iniciais', admin, async (req, res) => {
-  res.json({ novos: await carregarParceirosIniciais() });
+  res.json(await carregarParceirosIniciais());
 });
 app.delete('/api/parceiros/:id', admin, async (req, res) => {
   await q('delete from parceiros where id = $1', [Number(req.params.id) || 0]);
@@ -782,6 +849,23 @@ app.post('/api/publico/votacao/:slug/identificar', limite(40), async (req, res) 
   res.json({ ok: true });
 });
 
+// "Não fui eu": quem encontra um voto já registrado no próprio documento avisa a equipe.
+// Nada muda no voto; a equipe confere e decide se anula e libera um voto novo.
+app.post('/api/publico/votacao/:slug/contestar', limite(10), async (req, res) => {
+  const v = await votacaoPorSlug(req.params.slug);
+  if (v.lacrada) throw new Erro(403, 'Esta votação já foi lacrada. Procure o Sincor-GO.');
+  const doc = documentoEleitor(req.body?.documento);
+  const nome = texto(req.body?.nome, 160);
+  if (nome.length < 5) throw new Erro(422, 'Informe o seu nome completo.');
+  const telefone = soDigitos(req.body?.telefone);
+  if (telefone.length < 10 || telefone.length > 11) throw new Erro(422, 'Informe o celular com DDD.');
+  const [el] = await q('select 1 as ok from vot_eleitores where votacao_id = $1 and documento = $2', [v.id, doc]);
+  if (!el) throw new Erro(404, 'Não há voto registrado para este CPF/CNPJ.');
+  const [{ n }] = await q('select count(*)::int as n from vot_contestacoes where votacao_id = $1 and documento = $2', [v.id, doc]);
+  if (n < 3) await q('insert into vot_contestacoes (votacao_id, documento, nome, telefone) values ($1,$2,$3,$4)', [v.id, doc, nome, telefone]);
+  res.json({ ok: true });
+});
+
 app.post('/api/publico/votacao/:slug/voto', limite(20), async (req, res) => {
   const v = await votacaoPorSlug(req.params.slug);
   if (v.status !== 'aberta') throw new Erro(403, 'Esta votação não está aberta.');
@@ -827,7 +911,8 @@ const RESUMO_VOTACAO = `
     (select count(*)::int from vot_eleitores e where e.votacao_id = v.id) as eleitores,
     (select count(*)::int from vot_eleitores e where e.votacao_id = v.id and e.situacao = 'pendente') as pendentes,
     (select count(*)::int from vot_eleitores e where e.votacao_id = v.id and e.situacao = 'validado') as validados,
-    (select count(*)::int from vot_eleitores e where e.votacao_id = v.id and e.situacao = 'recusado') as recusados
+    (select count(*)::int from vot_eleitores e where e.votacao_id = v.id and e.situacao = 'recusado') as recusados,
+    (select count(distinct c.documento)::int from vot_contestacoes c where c.votacao_id = v.id and not c.resolvida) as contestados
   from votacoes v`;
 async function votacaoCompleta(id) {
   const [v] = await q(`${RESUMO_VOTACAO} where v.id = $1`, [Number(id) || 0]);
@@ -898,11 +983,22 @@ app.get('/api/votacoes/:id/eleitores', admin, async (req, res) => {
   const situacao = ['pendente', 'validado', 'recusado'].includes(req.query.situacao) ? req.query.situacao : '';
   res.json(await q(
     `select e.id, e.nome, e.documento, e.susep, e.telefone, e.situacao, e.criado_em,
-       exists(select 1 from associados a where a.ativo and a.documento = e.documento) as associado
+       exists(select 1 from associados a where a.ativo and a.documento = e.documento) as associado,
+       -- Sinais para a conferência (nenhum deles revela o voto):
+       -- quantos outros votos desta votação usaram o mesmo celular;
+       (select count(*)::int from vot_eleitores o where o.votacao_id = e.votacao_id and o.telefone = e.telefone and o.id <> e.id) as mesmo_celular,
+       -- o celular informado é diferente do que este CPF usou nos eventos;
+       (exists(select 1 from participacoes p where (p.cpf = e.documento or p.cnpj = e.documento) and p.telefone is not null)
+         and not exists(select 1 from participacoes p where (p.cpf = e.documento or p.cnpj = e.documento) and p.telefone = e.telefone)) as celular_diferente,
+       -- alguém avisou que não reconhece este voto.
+       (select json_build_object('nome', c.nome, 'telefone', c.telefone, 'quando', c.criado_em)
+          from vot_contestacoes c where c.votacao_id = e.votacao_id and c.documento = e.documento and not c.resolvida
+          order by c.id desc limit 1) as contestacao
      from vot_eleitores e
      where e.votacao_id = $1 and ($2 = '' or e.situacao = $2)
        and ($3 = '' or e.nome ilike '%' || $3 || '%' or ($4 <> '' and e.documento like '%' || $4 || '%'))
-     order by (e.situacao = 'pendente') desc, e.nome limit 3000`,
+     order by exists(select 1 from vot_contestacoes c where c.votacao_id = e.votacao_id and c.documento = e.documento and not c.resolvida) desc,
+       (e.situacao = 'pendente') desc, e.nome limit 3000`,
     [v.id, situacao, busca, soDigitos(busca)],
   ));
 });
@@ -916,6 +1012,32 @@ app.post('/api/vot-eleitores/:id/situacao', admin, async (req, res) => {
   if (!e) throw new Erro(404, 'Eleitor não encontrado.');
   if (e.lacrada) throw new Erro(409, 'Votação lacrada: a conferência está encerrada.');
   await q('update vot_eleitores set situacao = $2, conferido_por = $3, conferido_em = now() where id = $1', [e.id, situacao, req.usuario.id]);
+  res.json({ ok: true });
+});
+
+async function eleitorAberto(id) {
+  const [e] = await q(
+    'select e.id, e.votacao_id, e.documento, v.lacrada from vot_eleitores e join votacoes v on v.id = e.votacao_id where e.id = $1',
+    [Number(id) || 0],
+  );
+  if (!e) throw new Erro(404, 'Eleitor não encontrado.');
+  if (e.lacrada) throw new Erro(409, 'Votação lacrada: a conferência está encerrada.');
+  return e;
+}
+// Anula o voto (apaga a cédula sem mostrar o conteúdo) e libera o CPF/CNPJ para votar de novo.
+app.post('/api/vot-eleitores/:id/anular', admin, async (req, res) => {
+  const e = await eleitorAberto(req.params.id);
+  await tx(async (t) => {
+    await t.q('delete from vot_cedulas where eleitor_id = $1', [e.id]);
+    await t.q('delete from vot_eleitores where id = $1', [e.id]);
+    await t.q('update vot_contestacoes set resolvida = true where votacao_id = $1 and documento = $2', [e.votacao_id, e.documento]);
+  });
+  res.json({ ok: true });
+});
+// A equipe conferiu e o voto é mesmo do titular: encerra o aviso e mantém o voto.
+app.post('/api/vot-eleitores/:id/manter', admin, async (req, res) => {
+  const e = await eleitorAberto(req.params.id);
+  await q('update vot_contestacoes set resolvida = true where votacao_id = $1 and documento = $2', [e.votacao_id, e.documento]);
   res.json({ ok: true });
 });
 
@@ -968,6 +1090,7 @@ app.post('/api/votacoes/:id/lacrar', admin, async (req, res) => {
   const v = await votacaoCompleta(req.params.id);
   if (v.status !== 'encerrada') throw new Erro(409, 'Encerre a votação antes de lacrar.');
   if (v.pendentes) throw new Erro(409, `Ainda há ${v.pendentes} eleitor(es) aguardando conferência. Valide ou recuse todos antes de lacrar.`);
+  if (v.contestados) throw new Erro(409, `Há ${v.contestados} voto(s) contestado(s) sem decisão. Anule ou mantenha cada um antes de lacrar.`);
   await tx(async (t) => {
     await t.q(
       `delete from vot_cedulas c using vot_eleitores e
@@ -1007,11 +1130,48 @@ app.post('/api/equipe/:id/ativo', admin, async (req, res) => {
 
 // ---------- Páginas ----------
 const pagina = (arquivo) => (req, res) => res.sendFile(path.join(PUBLICO, arquivo));
+
+// Páginas que circulam por link: o servidor escreve título, descrição e imagem de prévia
+// (o que o WhatsApp mostra), porque ele não executa o JavaScript da página.
+const escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const quandoTexto = (v) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/.exec(v || '');
+  return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` às ${m[4]}` : ''}` : v || '';
+};
+const comPrevia = (arquivo, dados) => async (req, res) => {
+  const base = urlBase(req);
+  const d = (await dados(req.params)) || { titulo: 'Eventos | Sincor-GO', descricao: 'Eventos do Sindicato dos Corretores de Seguros de Goiás.' };
+  const metas = [
+    ['og:type', 'website'], ['og:locale', 'pt_BR'], ['og:site_name', 'Sincor-GO'],
+    ['og:title', d.titulo], ['og:description', d.descricao],
+    ['og:image', `${base}/marca/compartilhar.png`], ['og:image:width', '1200'], ['og:image:height', '630'],
+  ].map(([p, c]) => `<meta property="${p}" content="${escHtml(c)}">`);
+  metas.push(`<meta name="description" content="${escHtml(d.descricao)}">`, '<meta name="twitter:card" content="summary_large_image">');
+  const html = (await readFile(path.join(PUBLICO, arquivo), 'utf8'))
+    .replace(/<title>[^<]*<\/title>/, () => `<title>${escHtml(d.titulo)}</title>\n${metas.join('\n')}`);
+  res.type('html').send(html);
+};
+const resumoEvento = (ev) => [quandoTexto(ev.quando), ev.local].filter(Boolean).join(' · ');
+const eventoDaPrevia = async (slug) => (await q('select nome, quando, local from eventos where slug = $1', [slug]))[0];
+
 app.get('/', (req, res) => res.redirect('/admin'));
-app.get('/e/:slug', pagina('inscricao.html'));
-app.get('/i/:token', pagina('convite.html'));
-app.get('/c/:slug', pagina('presenca.html'));
-app.get('/v/:slug', pagina('votar.html'));
+app.get('/e/:slug', comPrevia('inscricao.html', async ({ slug }) => {
+  const ev = await eventoDaPrevia(slug);
+  return ev && { titulo: `${ev.nome} | Sincor-GO`, descricao: `Faça sua inscrição. ${resumoEvento(ev)}`.trim() };
+}));
+app.get('/c/:slug', comPrevia('presenca.html', async ({ slug }) => {
+  const ev = await eventoDaPrevia(slug);
+  return ev && { titulo: `Presença · ${ev.nome}`, descricao: `Confirme sua presença. ${resumoEvento(ev)}`.trim() };
+}));
+// A prévia do convite não leva o nome da pessoa: o link pode ser colado em um grupo.
+app.get('/i/:token', comPrevia('convite.html', async ({ token }) => {
+  const [ev] = await q('select e.nome, e.quando, e.local from participacoes p join eventos e on e.id = p.evento_id where p.token = $1', [token]);
+  return ev && { titulo: `Seu convite · ${ev.nome}`, descricao: resumoEvento(ev) || 'Convite do Sincor-GO.' };
+}));
+app.get('/v/:slug', comPrevia('votar.html', async ({ slug }) => {
+  const [v] = await q('select nome from votacoes where slug = $1', [slug]);
+  return v && { titulo: `${v.nome} | Votação Sincor-GO`, descricao: 'Vote pelo celular. Voto secreto, um por CPF ou CNPJ.' };
+}));
 app.get('/admin/entrada/:id', pagina('entrada.html'));
 app.get('/admin', pagina('admin.html'));
 app.get('/admin/portaria/:id', pagina('portaria.html'));

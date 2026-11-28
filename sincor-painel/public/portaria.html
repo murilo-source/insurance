@@ -2,14 +2,28 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#002e5d">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sincor Eventos">
 <meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/icones/icone-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/icones/icone-180.png">
 <title>Portaria | Sincor-GO</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/estilo.css">
 <style>
+  .topo { flex-wrap: nowrap; }
+  .topo .logo-sincor { height: 30px; }
+  .topo .marca { display: block; flex: 1; min-width: 0; line-height: 1.25; }
+  .topo .marca small { display: block; font-size: .75rem; font-weight: 500; color: var(--ouro); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topo .contador { flex: none; text-align: right; }
   .camera { position: relative; background: #0b1524; border-radius: var(--raio); overflow: hidden; aspect-ratio: 4 / 3; max-height: 46vh; margin: 0 auto 12px; }
   .camera video { width: 100%; height: 100%; object-fit: cover; display: block; }
   .camera .mira { position: absolute; inset: 14% 22%; border: 3px solid rgba(255,255,255,.85); border-radius: 16px; pointer-events: none; }
@@ -28,7 +42,8 @@
 </head>
 <body>
 <header class="topo">
-  <div class="marca">Portaria · <span id="evento">…</span></div>
+  <span class="logo-sincor" role="img" aria-label="Sincor-GO"></span>
+  <div class="marca">Portaria<small id="evento">…</small></div>
   <div class="contador" id="contador"></div>
 </header>
 <main class="pagina" style="max-width:640px">
@@ -46,7 +61,8 @@
 <canvas id="quadro" hidden></canvas>
 <script src="/vendor/jsQR.js"></script>
 <script type="module">
-import { api, esc, $, fmtCpf, fmtDoc, fmtHora } from '/comum.js';
+import { api, esc, $, fmtCpf, fmtDoc, fmtHora, registrarApp } from '/comum.js';
+registrarApp();
 const eventoId = location.pathname.split('/')[3];
 const saida = $('#saida');
 const video = $('#video');

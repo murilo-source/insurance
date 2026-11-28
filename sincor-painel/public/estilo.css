@@ -45,8 +45,9 @@ a { color: var(--azul-claro); }
   gap: 16px;
   flex-wrap: wrap;
 }
-.topo .marca { font-weight: 700; letter-spacing: .02em; }
-.topo .marca span { color: var(--ouro); }
+.topo .marca { display: inline-flex; align-items: flex-end; gap: 10px; color: #fff; text-decoration: none; font-weight: 600; }
+.topo .marca img { height: 34px; width: auto; display: block; }
+.topo a.marca > span { color: var(--ouro); font-size: .7rem; letter-spacing: .2em; text-transform: uppercase; padding-bottom: 2px; }
 .topo nav { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
 .topo nav a, .topo .sair {
   color: #dbe6f3; text-decoration: none; padding: 6px 12px; border-radius: 8px;
@@ -156,6 +157,112 @@ code.link { background: #eef2f7; padding: 6px 8px; border-radius: 6px; font-size
 }
 .parceiro img { display: block; max-height: 56px; max-width: 220px; }
 .parceiro-rotulo { display: block; font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; opacity: .8; margin-bottom: 12px; }
-.previa-tema { border-radius: 10px; padding: 14px; text-align: center; min-width: 200px; }
-.previa-tema .parceiro { min-height: 44px; padding: 6px 12px; margin: 0; }
-.previa-tema .parceiro img { max-height: 40px; max-width: 150px; }
+.previa-tema { border-radius: 10px; padding: 12px; text-align: center; min-width: 0; width: 100%; }
+/* A placa do logo tem sempre o mesmo tamanho, seja o logo largo, quadrado ou só o nome. */
+.previa-tema .parceiro { display: flex; width: 100%; height: 68px; min-height: 0; padding: 10px 14px; margin: 0; overflow: hidden; }
+.previa-tema .parceiro img { width: 100%; height: 100%; max-width: 170px; max-height: 48px; object-fit: contain; }
+.previa-tema .parceiro b { font-size: .95rem; line-height: 1.2; text-wrap: balance; }
+.previa-form { width: 250px; max-width: 100%; }
+.grade-parceiros { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); }
+.cartao-parceiro { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 0; padding: 12px; }
+.cartao-parceiro .nome { font-weight: 700; line-height: 1.3; padding: 0 2px; flex: 1; overflow-wrap: anywhere; }
+.cartao-parceiro .acoes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* Conferência de votos: avisos abaixo do nome do eleitor. */
+.alerta-voto { margin-top: 4px; font-size: .82rem; color: var(--suave); }
+
+/* ---------- Menu ---------- */
+.topo nav a { display: inline-flex; align-items: center; gap: 7px; }
+.topo nav a svg { width: 18px; height: 18px; flex: none; }
+
+/* ---------- Entrada (login) ---------- */
+body.entrada { background: #001a38; min-height: 100dvh; }
+body.entrada::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(55% 40% at 12% 0%, rgba(211, 169, 79, .36), transparent 70%),
+    radial-gradient(60% 45% at 100% 22%, rgba(38, 104, 184, .7), transparent 68%),
+    radial-gradient(80% 55% at 50% 115%, rgba(0, 8, 24, .9), transparent 70%),
+    linear-gradient(180deg, #0a3a72, #002e5d 45%, #001a38);
+}
+body.entrada .pagina {
+  position: relative; max-width: none; min-height: 100dvh; display: grid; place-items: center;
+  padding: calc(24px + env(safe-area-inset-top)) 16px calc(40px + env(safe-area-inset-bottom));
+}
+.login { width: min(400px, 100%); animation: entrar .7s cubic-bezier(.32, .72, 0, 1) both; }
+@keyframes entrar { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .login { animation: none; } }
+.login-marca { text-align: center; color: #fff; margin-bottom: 24px; }
+.login-logo { display: block; width: min(330px, 90%); height: auto; margin: 0 auto; filter: drop-shadow(0 14px 26px rgba(0, 0, 0, .35)); }
+.login-sub { font-size: .72rem; font-weight: 600; letter-spacing: .34em; text-transform: uppercase; color: var(--ouro); margin: 14px 0 0 .34em; }
+.login-cartao {
+  color: #fff; padding: 26px 22px 22px; border-radius: 28px;
+  background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .2);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4); backdrop-filter: blur(22px) saturate(1.4);
+  box-shadow: 0 30px 70px -30px rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 255, 255, .22);
+}
+.login-cartao h1 { font-size: 1.3rem; font-weight: 700; margin: 0 0 18px; }
+.login-campo { color: rgba(255, 255, 255, .82); font-size: .8rem; font-weight: 600; margin-bottom: 14px; }
+.login-campo input {
+  margin-top: 6px; padding: 14px; border-radius: 14px; border: 1px solid transparent;
+  background: rgba(255, 255, 255, .96); font-size: 16px; /* 16px: o iPhone não dá zoom ao focar */
+}
+.login-senha { position: relative; display: block; }
+.login-senha input { padding-right: 52px; }
+.login-senha button {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%); margin-top: 3px;
+  width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: none;
+  color: #5d6b7c; border-radius: 12px; cursor: pointer;
+}
+.login-senha button[aria-pressed="true"] { color: var(--azul); }
+.login-senha svg { width: 22px; height: 22px; }
+.login-cartao .aviso { margin: 0 0 14px; }
+.login-botao {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px;
+  padding: 8px 8px 8px 24px; border: 0; border-radius: 999px; cursor: pointer;
+  background: var(--ouro); color: #1c2a3f; font: inherit; font-size: 1.05rem; font-weight: 700;
+  box-shadow: 0 14px 30px -14px rgba(211, 169, 79, .9), inset 0 1px 0 rgba(255, 255, 255, .45);
+  transition: transform .2s, filter .2s;
+}
+.login-botao:hover { filter: brightness(1.06); }
+.login-botao:active { transform: scale(.985); }
+.login-botao:disabled { opacity: .6; cursor: progress; }
+.login-botao i { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--azul); color: #fff; }
+.login-botao svg { width: 20px; height: 20px; }
+
+/* ---------- Celular: menu vira barra de baixo ---------- */
+@media (max-width: 760px) {
+  .topo { flex-wrap: nowrap; position: sticky; top: 0; z-index: 20; padding: calc(10px + env(safe-area-inset-top)) 12px 10px 16px; gap: 8px; }
+  .topo .marca { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topo #quem { display: none; }
+  .topo nav {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; flex: none;
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    background: #00264d; border-top: 1px solid rgba(255, 255, 255, .14);
+  }
+  .topo nav a { flex-direction: column; gap: 3px; padding: 7px 2px; font-size: .68rem; font-weight: 600; min-width: 0; }
+  .topo nav a svg { width: 22px; height: 22px; }
+  .topo nav a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topo nav a.ativo, .topo nav a:hover { background: none; color: var(--ouro); }
+  html:has(#menu a) { --folga-rodape: 66px; }
+  html:has(#menu a) .pagina { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+  .pagina { padding-top: 16px; }
+  dialog .dentro { padding: 16px; }
+}
+
+/* Botões dentro de tabela não quebram no meio. */
+td .botao.mini { white-space: nowrap; }
+
+/* Logo oficial do Sincor-GO. É desenhada como máscara, então assume a cor do texto
+   em volta: branca sobre o azul, escura sobre a cor clara de um parceiro. */
+.logo-sincor {
+  display: inline-block; height: 28px; aspect-ratio: 797 / 285; flex: none; background: currentColor;
+  -webkit-mask: url(/marca/sincor-go.png) center / contain no-repeat; mask: url(/marca/sincor-go.png) center / contain no-repeat;
+}
+.marca-casa { margin-bottom: 20px; }
+.marca-casa .logo-sincor { height: 52px; }
+/* No telão a logo do sindicato fica no canto, sempre branca sobre o fundo escuro. */
+.marca-telao { position: fixed; left: clamp(14px, 2.4vw, 34px); top: clamp(12px, 2.2vw, 30px); z-index: 5; color: #fff; pointer-events: none; }
+.marca-telao .logo-sincor { height: clamp(38px, 6vh, 74px); }
+@media (max-width: 700px) { .marca-telao { position: static; text-align: center; padding-top: 14px; } .marca-telao .logo-sincor { height: 40px; } }

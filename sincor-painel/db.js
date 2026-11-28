@@ -144,6 +144,18 @@ create table if not exists vot_votos (
 alter table eventos add column if not exists segredo text;
 alter table participacoes add column if not exists associacao_doc text;
 alter table participacoes add column if not exists acompanhante boolean not null default false;
+-- Como a presença foi confirmada: 'portaria' (equipe), 'entrada' (QR da entrada) ou 'inscricao' (inscrição feita no local).
+alter table participacoes add column if not exists checkin_via text;
+-- Quem encontra um voto já registrado no próprio CPF/CNPJ avisa a equipe por aqui.
+create table if not exists vot_contestacoes (
+  id integer generated always as identity primary key,
+  votacao_id integer not null references votacoes(id) on delete cascade,
+  documento text not null,
+  nome text not null,
+  telefone text not null,
+  resolvida boolean not null default false,
+  criado_em timestamptz not null default now()
+);
 `;
 
 let consultar; // (sql, params) => linhas

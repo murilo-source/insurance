@@ -1,4 +1,5 @@
-import { api, esc, $, fmtCpf, fmtDoc, fmtTel, fmtQuando, fmtHora, mascaras, dadosForm, contraste } from '/comum.js';
+import { api, esc, $, fmtCpf, fmtDoc, fmtTel, fmtQuando, fmtHora, mascaras, dadosForm, contraste, registrarApp } from '/comum.js';
+registrarApp();
 
 const tela = $('#tela');
 const janela = $('#janela');
@@ -34,19 +35,41 @@ function aoEnviar(form, fn) {
 }
 
 // ---------- Login ----------
+const OLHO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const SETA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+
 function telaLogin() {
   $('#topo').hidden = true;
+  $('#menu').innerHTML = '';
+  document.body.classList.add('entrada');
   tela.innerHTML = `
-    <div class="estreita" style="margin:8vh auto 0">
-      <form class="cartao" id="login">
-        <h1>Painel de eventos</h1>
-        <p class="suave">Sincor-GO · acesso da equipe</p>
-        <label>E-mail <input type="email" name="email" autocomplete="username" required></label>
-        <label>Senha <input type="password" name="senha" autocomplete="current-password" required></label>
+    <div class="login">
+      <div class="login-marca">
+        <img class="login-logo" src="/marca/sincor-go-40-anos.png" alt="Sincor-GO 40 anos" width="1280" height="344">
+        <div class="login-sub">Eventos</div>
+      </div>
+      <form class="login-cartao" id="login">
+        <h1>Entrar</h1>
+        <label class="login-campo">E-mail
+          <input type="email" name="email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" required>
+        </label>
+        <label class="login-campo">Senha
+          <span class="login-senha">
+            <input type="password" name="senha" autocomplete="current-password" required>
+            <button type="button" id="ver-senha" aria-label="Mostrar a senha" aria-pressed="false">${OLHO}</button>
+          </span>
+        </label>
         <div class="aviso erro aviso-form" hidden></div>
-        <button class="botao grande" type="submit">Entrar</button>
+        <button class="login-botao" type="submit"><span>Entrar</span><i>${SETA}</i></button>
       </form>
     </div>`;
+  $('#ver-senha').addEventListener('click', (ev) => {
+    const campo = $('#login').senha;
+    const mostrar = campo.type === 'password';
+    campo.type = mostrar ? 'text' : 'password';
+    ev.currentTarget.setAttribute('aria-pressed', String(mostrar));
+    ev.currentTarget.setAttribute('aria-label', mostrar ? 'Esconder a senha' : 'Mostrar a senha');
+  });
   aoEnviar($('#login'), async (d) => {
     await api('/api/login', { body: d });
     await iniciar();
@@ -204,6 +227,9 @@ function seloAssociado(p) {
   return p.associado_hoje ? '<span class="selo ouro">Associado</span>' : '<span class="selo">Não associado</span>';
 }
 
+// Por onde a presença foi confirmada.
+const VIA = { portaria: 'recepção', entrada: 'QR da entrada', inscricao: 'inscrição no local' };
+
 async function abaLista(ev) {
   const aba = $('#aba');
   aba.innerHTML = `
@@ -225,7 +251,7 @@ async function abaLista(ev) {
           <td>${esc(p.empresa || '')}</td>
           <td>${seloAssociado(p)}</td>
           ${ev.tipo === 'ingresso' ? `<td>${esc(p.associacao_nome || '')}</td><td>${p.tem_foto ? '<span class="selo verde">Enviada</span>' : '<span class="selo vermelho">Pendente</span>'}</td>` : ''}
-          <td>${p.status === 'cancelado' ? 'Cancelado' : p.checkin_em ? `<span class="selo verde">${esc(fmtHora(p.checkin_em))}</span>` : '<span class="suave">—</span>'}</td>
+          <td>${p.status === 'cancelado' ? 'Cancelado' : p.checkin_em ? `<span class="selo verde">${esc(fmtHora(p.checkin_em))}</span>${VIA[p.checkin_via] ? ` <span class="suave pequeno">${VIA[p.checkin_via]}</span>` : ''}` : '<span class="suave">—</span>'}</td>
         </tr>`).join('')
       : '<tr><td colspan="7" class="suave">Ninguém por aqui ainda.</td></tr>';
   };
@@ -646,6 +672,7 @@ async function telaVotacao(id, abaInicial = 'indicados') {
         <div class="cartao">
           <h3>Como conferir</h3>
           <p class="suave" style="margin:0 0 10px">Consulte o CPF ou CNPJ na busca de corretores da SUSEP e marque <b>Válido</b> se o registro estiver ativo. Só votos de eleitores válidos entram na apuração. Esta tela nunca mostra em quem a pessoa votou.</p>
+          ${v.contestados ? `<div class="aviso atencao">${v.contestados} voto(s) contestado(s): a pessoa avisou que não reconhece o voto. Ligue no celular informado e escolha <b>Anular</b> ou <b>Manter voto</b>.</div>` : ''}
           <div class="linha" style="align-items:flex-end">
             <label style="margin:0">Ou valide em lote com uma planilha de registros ativos (CPF/CNPJ)
               <input type="file" id="planilha" accept=".xlsx,.csv,.txt" ${v.lacrada ? 'disabled' : ''} style="display:block;margin-top:4px"></label>
@@ -663,12 +690,17 @@ async function telaVotacao(id, abaInicial = 'indicados') {
       const carregar = async () => {
         const lista = await api(`/api/votacoes/${v.id}/eleitores?busca=${encodeURIComponent($('#busca').value)}&situacao=${$('#filtro').value}`);
         $('#linhas').innerHTML = lista.length ? lista.map((e) => `
-          <tr><td><b>${esc(e.nome)}</b>${e.associado ? ' <span class="selo">associado</span>' : ''}</td>
+          <tr><td><b>${esc(e.nome)}</b>${e.associado ? ' <span class="selo">associado</span>' : ''}
+              ${e.contestacao ? `<div class="alerta-voto"><span class="selo vermelho">Voto contestado</span> ${esc(e.contestacao.nome)} · ${esc(fmtTel(e.contestacao.telefone))}</div>` : ''}
+              ${e.mesmo_celular >= 2 ? `<div class="alerta-voto"><span class="selo ouro">Celular em ${e.mesmo_celular + 1} votos</span></div>` : ''}
+              ${e.celular_diferente ? '<div class="alerta-voto"><span class="selo ouro">Celular diferente do cadastro</span></div>' : ''}</td>
             <td><button class="botao claro mini" data-copiar="${esc(e.documento)}" title="Copiar para consultar na SUSEP">${esc(fmtDoc(e.documento))}</button></td>
             <td>${esc(e.susep)}</td><td>${esc(fmtTel(e.telefone))}</td><td>${sit[e.situacao]}</td>
             <td style="text-align:right;white-space:nowrap">${v.lacrada ? '' : `
               ${e.situacao !== 'validado' ? `<button class="botao mini" data-id="${e.id}" data-sit="validado">Válido</button>` : ''}
-              ${e.situacao !== 'recusado' ? `<button class="botao perigo mini" data-id="${e.id}" data-sit="recusado">Recusar</button>` : ''}`}</td></tr>`).join('')
+              ${e.situacao !== 'recusado' ? `<button class="botao perigo mini" data-id="${e.id}" data-sit="recusado">Recusar</button>` : ''}
+              ${e.contestacao ? `<button class="botao claro mini" data-id="${e.id}" data-manter>Manter voto</button>` : ''}
+              <button class="botao perigo mini" data-id="${e.id}" data-anular="${esc(e.nome)}">Anular</button>`}</td></tr>`).join('')
           : '<tr><td colspan="6" class="suave">Nenhum eleitor aqui.</td></tr>';
       };
       let espera;
@@ -677,6 +709,17 @@ async function telaVotacao(id, abaInicial = 'indicados') {
       $('#linhas').addEventListener('click', async (ev) => {
         const c = ev.target.closest('[data-copiar]');
         if (c) { await navigator.clipboard.writeText(c.dataset.copiar); return; }
+        const an = ev.target.closest('[data-anular]');
+        if (an) {
+          if (!confirm(`Anular o voto de ${an.dataset.anular}?\n\nA cédula é apagada sem ser mostrada e este CPF/CNPJ fica livre para votar de novo. Não dá para desfazer.`)) return;
+          await api(`/api/vot-eleitores/${an.dataset.id}/anular`, { method: 'POST' });
+          return telaVotacao(id, 'eleitores');
+        }
+        const mt = ev.target.closest('[data-manter]');
+        if (mt) {
+          await api(`/api/vot-eleitores/${mt.dataset.id}/manter`, { method: 'POST' });
+          return telaVotacao(id, 'eleitores');
+        }
         const b = ev.target.closest('[data-sit]');
         if (!b) return;
         await api(`/api/vot-eleitores/${b.dataset.id}/situacao`, { body: { situacao: b.dataset.sit } });
@@ -799,19 +842,19 @@ async function telaParceiros() {
             <input type="file" id="logo" accept="image/*" style="display:block;margin-top:4px">
           </label>
         </div>
-        <div><div class="pequeno suave" style="margin-bottom:4px">Prévia</div><div id="previa"></div></div>
+        <div class="previa-form"><div class="pequeno suave" style="margin-bottom:4px">Prévia</div><div id="previa"></div></div>
       </div>
       <div class="aviso erro aviso-form" hidden></div>
       <div class="linha"><button class="botao" type="submit">Salvar parceiro</button>
       <button class="botao claro" type="button" id="limpar" hidden>Cancelar edição</button></div>
     </form>
-    <div class="grade">
+    <div class="grade-parceiros">
       ${lista.map((p) => `
-        <div class="cartao" style="margin:0">
+        <div class="cartao cartao-parceiro">
           ${previaTema(p)}
-          <div class="linha entre" style="margin-top:12px"><b>${esc(p.nome)}</b>
-            <span class="linha" style="gap:6px"><button class="botao claro mini" data-editar="${p.id}">Editar</button>
-            <button class="botao perigo mini" data-remover="${p.id}">Remover</button></span></div>
+          <div class="nome">${esc(p.nome)}</div>
+          <div class="acoes"><button class="botao claro mini" data-editar="${p.id}">Editar</button>
+            <button class="botao perigo mini" data-remover="${p.id}">Remover</button></div>
         </div>`).join('')}
     </div>`;
   const form = $('#f-parceiro');
@@ -844,7 +887,7 @@ async function telaParceiros() {
   $('#limpar').addEventListener('click', telaParceiros);
   $('#iniciais').addEventListener('click', async () => {
     const r = await api('/api/parceiros/iniciais', { method: 'POST' });
-    if (r.novos) telaParceiros(); else $('#iniciais').textContent = 'Todos já estão cadastrados';
+    if (r.novos || r.completados) telaParceiros(); else $('#iniciais').textContent = 'Todos já estão cadastrados';
   });
   tela.querySelectorAll('[data-remover]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Remover este parceiro? Os eventos que o usam voltam ao visual padrão do Sincor-GO.')) return;
@@ -890,6 +933,14 @@ async function telaEquipe() {
 }
 
 // ---------- Navegação ----------
+const glifo = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const GLIFO = {
+  eventos: glifo('<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.500 10h17"/>'),
+  votacoes: glifo('<path d="M5 13.500V19a1.500 1.500 0 0 0 1.500 1.500h11A1.500 1.500 0 0 0 19 19v-5.500"/><path d="M3.500 13.500h17"/><path d="M9 9.500l2.200 2.200L15.500 7"/><rect x="7" y="3.500" width="10" height="10" rx="1.500"/>'),
+  associados: glifo('<circle cx="9" cy="9" r="3.500"/><path d="M2.500 19.500c.8-3.200 3.300-4.800 6.500-4.800s5.700 1.600 6.500 4.800"/><path d="M16 5.800a3.300 3.300 0 0 1 0 6.400M18.500 15.200c1.600.700 2.600 2.100 3 4.300"/>'),
+  parceiros: glifo('<path d="M12 3.500l7 2.800v5.200c0 4.300-2.900 7.600-7 9-4.100-1.400-7-4.700-7-9V6.300z"/><path d="M9 12l2.200 2.200L15 10.300"/>'),
+  equipe: glifo('<circle cx="12" cy="8.500" r="3.500"/><path d="M5 20c.9-3.600 3.600-5.300 7-5.300s6.100 1.700 7 5.300"/>'),
+};
 async function rota() {
   if (janela.open) janela.close();
   const [, secao, id] = location.hash.split('/');
@@ -911,14 +962,16 @@ async function iniciar() {
     return telaLogin();
   }
   $('#topo').hidden = false;
+  document.body.classList.remove('entrada');
   $('#quem').textContent = eu.nome;
   $('#menu').innerHTML = [['eventos', 'Eventos'], ...(ehAdmin() ? [['votacoes', 'Votações'], ['associados', 'Associados'], ['parceiros', 'Parceiros'], ['equipe', 'Equipe']] : [])]
-    .map(([s, r]) => `<a href="#/${s}" data-secao="${s}">${r}</a>`).join('');
+    .map(([s, r]) => `<a href="#/${s}" data-secao="${s}">${GLIFO[s]}<span>${r}</span></a>`).join('');
   rota();
 }
 $('#sair').addEventListener('click', async () => {
   await api('/api/logout', { method: 'POST' });
   eu = null;
+  location.hash = '';
   telaLogin();
 });
 window.addEventListener('hashchange', () => { if (eu) rota(); });
