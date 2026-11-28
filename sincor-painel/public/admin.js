@@ -272,10 +272,11 @@ async function telaEvento(id) {
           <button class="botao claro" id="salvar-cota">Salvar cota</button>` : ''}
         <a class="pequeno" href="#/parceiros">Cadastrar parceiros</a>
       </div>` : ''}
-    ${ehAdmin() ? '<div id="comunicacao"></div><div id="pos-evento"></div>' : ''}
+    ${ehAdmin() ? '<div id="comunicacao"></div>' : ''}
     <div class="abas">
       <button data-aba="lista" class="ativo">${ev.tipo === 'ingresso' ? 'Ingressos' : 'Inscritos'}</button>
       ${ev.tipo === 'ingresso' && ehAdmin() ? '<button data-aba="venda">Emitir ingresso</button>' : ''}
+      ${ehAdmin() ? '<button data-aba="pos">Depois do evento</button>' : ''}
     </div>
     <div id="aba"></div>`;
 
@@ -296,14 +297,14 @@ async function telaEvento(id) {
     $('#cota').value = r.cota_associado;
     e.target.textContent = 'Cota salva';
   });
-  const abas = { lista: () => abaLista(ev), venda: () => abaVenda(ev) };
+  const abas = { lista: () => abaLista(ev), venda: () => abaVenda(ev), pos: () => abaPosEvento(ev) };
   for (const b of tela.querySelectorAll('.abas button')) {
     b.addEventListener('click', () => {
       tela.querySelectorAll('.abas button').forEach((x) => x.classList.toggle('ativo', x === b));
       abas[b.dataset.aba]();
     });
   }
-  if (ehAdmin()) { cartaoComunicacao(ev); cartaoPosEvento(ev); }
+  if (ehAdmin()) cartaoComunicacao(ev);
   abaLista(ev);
 }
 
@@ -325,84 +326,165 @@ async function cartaoComunicacao(ev) {
           <div class="pequeno suave" style="margin-top:6px">${e.ligado ? 'Confirmação na inscrição e lembrete na véspera.' : 'Falta informar a chave do Resend, o remetente e o endereço do painel no servidor.'}
             ${e.ultimo_erro ? `<br>Último erro: ${esc(e.ultimo_erro)}` : ''}</div>
         </div>
-        <button class="botao claro mini" id="enviar-aviso">Enviar aviso no celular</button>
+        <div class="linha">
+          <button class="botao claro mini" id="ver-modelos">Ver os e-mails</button>
+          <button class="botao claro mini" id="enviar-aviso">Enviar aviso no celular</button>
+        </div>
       </div>
     </div>`;
   $('#enviar-aviso').addEventListener('click', () => formAviso(ev));
+  $('#ver-modelos').addEventListener('click', () => verEmails(ev, 'confirmacao', e.ligado));
 }
 
-// Depois do evento: material, certificado e agradecimento a quem esteve presente.
-const tamanho = (b) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1).replace('.', ',')} MB`);
+// Mostra como cada e-mail vai chegar, com dados de exemplo.
+const MODELOS = [['confirmacao', 'Confirmação'], ['lembrete', 'Lembrete'], ['agradecimento', 'Agradecimento']];
+function verEmails(ev, inicial, ligado) {
+  abrirJanela(`
+    <div class="linha entre"><h2 style="margin:0">Como o e-mail chega</h2><button class="botao claro mini" id="fechar-modelos">Fechar</button></div>
+    <div class="abas" style="margin:12px 0">${MODELOS.map(([t, r]) => `<button type="button" data-modelo="${t}">${r}</button>`).join('')}</div>
+    <iframe id="modelo" class="modelo-email" title="Prévia do e-mail" sandbox="allow-same-origin"></iframe>
+    <div class="linha" style="margin-top:12px">${ligado ? '<button class="botao claro mini" id="teste-email">Enviar teste para o meu e-mail</button>' : '<span class="pequeno suave">Prévia com dados de exemplo. O envio ainda não está configurado.</span>'}<span id="res-teste-email" class="pequeno"></span></div>`);
+  janela.classList.add('larga');
+  janela.addEventListener('close', () => janela.classList.remove('larga'), { once: true });
+  let atual = inicial;
+  const mostrar = async (tipo) => {
+    atual = tipo;
+    dentro.querySelectorAll('[data-modelo]').forEach((b) => b.classList.toggle('ativo', b.dataset.modelo === tipo));
+    $('#res-teste-email').textContent = '';
+    const r = await fetch(`/api/eventos/${ev.id}/email-previa?tipo=${tipo}`);
+    if (atual === tipo && $('#modelo')) $('#modelo').srcdoc = r.ok ? await r.text() : '<p>Não consegui montar a prévia.</p>';
+  };
+  dentro.querySelectorAll('[data-modelo]').forEach((b) => b.addEventListener('click', () => mostrar(b.dataset.modelo)));
+  $('#fechar-modelos').addEventListener('click', () => janela.close());
+  $('#teste-email')?.addEventListener('click', async (e) => {
+    const botao = e.currentTarget;
+    botao.disabled = true;
+    try {
+      const r = await api(`/api/eventos/${ev.id}/email-teste`, { body: { tipo: atual } });
+      $('#res-teste-email').textContent = `Enviado para ${r.para}.`;
+    } catch (x) { $('#res-teste-email').textContent = x.message; }
+    botao.disabled = false;
+  });
+  mostrar(inicial);
+}
 
-async function cartaoPosEvento(ev, aberto = false) {
+// Depois do evento: documentos da apresentação, certificado e agradecimento a quem esteve presente.
+const tamanho = (b) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1).replace('.', ',')} MB`);
+const SUBIR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V5M7.500 9.500L12 5l4.500 4.500"/><path d="M4.500 15v2.500A2.500 2.500 0 0 0 7 20h10a2.500 2.500 0 0 0 2.500-2.500V15"/></svg>';
+
+async function abaPosEvento(ev) {
   const d = await api(`/api/eventos/${ev.id}/agradecimento`);
-  const lugar = $('#pos-evento');
-  if (!lugar) return;
+  const aba = $('#aba');
+  if (!aba || !tela.querySelector('.abas [data-aba="pos"].ativo')) return;
   const c = d.config;
   const total = d.materiais.reduce((s, m) => s + m.tamanho, 0);
-  lugar.innerHTML = `
-    <details class="cartao pos-evento" ${aberto ? 'open' : ''}>
-      <summary><b>Depois do evento: agradecimento, material e certificado</b>
-        <span class="linha" style="gap:6px">${d.enviados ? `<span class="selo verde">${d.enviados} enviados</span>` : ''}${d.pendentes ? `<span class="selo ouro">${d.pendentes} na fila</span>` : ''}${d.erros ? `<span class="selo vermelho">${d.erros} com erro</span>` : ''}</span></summary>
-      <h3 style="margin-top:16px">Material da apresentação</h3>
-      ${d.materiais.map((m) => `<div class="arquivo"><a href="/api/materiais/${m.id}">${esc(m.nome)}</a> <span class="suave pequeno">${tamanho(m.tamanho)}</span>
-        <button class="botao perigo mini" data-tirar="${m.id}">Remover</button></div>`).join('')}
-      <label>Anexar arquivo <span class="opcional">(PDF, PowerPoint, Keynote, Word, Excel ou imagem; até 25 MB)</span>
-        <input type="file" id="material" accept=".pdf,.ppt,.pptx,.key,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png" style="display:block;margin-top:4px"></label>
-      ${total ? `<p class="pequeno suave">${total <= d.anexo_maximo ? 'Os arquivos vão anexados ao e-mail e também como link.' : `Somam ${tamanho(total)}: acima de ${tamanho(d.anexo_maximo)} o e-mail leva só os links para baixar.`}</p>` : ''}
-      <form id="f-agradecimento">
-        <h3 style="margin-top:16px">E-mail de agradecimento</h3>
-        <label>Assunto <input type="text" name="assunto" maxlength="120" value="${esc(c.assunto)}" placeholder="Obrigado pela presença: ${esc(ev.nome)}"></label>
-        <label>Mensagem <textarea name="mensagem" rows="5" maxlength="2000" placeholder="Foi uma alegria ter você no evento ${esc(ev.nome)}. Obrigado por participar!">${esc(c.mensagem)}</textarea></label>
-        <label class="marcar"><input type="checkbox" name="certificado" ${c.certificado ? 'checked' : ''}><span>Enviar certificado de participação</span></label>
-        <div class="grade" id="dados-certificado">
-          <label>Carga horária <span class="opcional">(horas)</span><input type="text" name="horas" inputmode="numeric" value="${c.horas || ''}"></label>
-          <label>Quem assina <input type="text" name="assinante" maxlength="80" value="${esc(c.assinante)}"></label>
-          <label>Cargo de quem assina <input type="text" name="cargo" maxlength="80" value="${esc(c.cargo)}"></label>
+  const presentes = d.presentes_com_email + d.presentes_sem_email;
+  const aEnviar = d.a_enviar + d.erros;
+  aba.innerHTML = `
+    <div class="cartao">
+      <h2>Documentos da apresentação</h2>
+      <p class="suave">O que for anexado aqui segue no e-mail de agradecimento.</p>
+      <label class="soltar" id="soltar">${SUBIR}<b>Arraste os arquivos ou toque para escolher</b>
+        <span class="pequeno suave">PDF, PowerPoint, Keynote, Word, Excel ou imagem · até 25 MB cada</span>
+        <input type="file" id="material" multiple accept=".pdf,.ppt,.pptx,.key,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png" hidden></label>
+      <div id="res-material"></div>
+      ${d.materiais.map((m) => {
+        const ext = m.nome.split('.').pop().toUpperCase().slice(0, 4);
+        return `<div class="arquivo"><span class="extensao" data-ext="${esc(ext)}">${esc(ext)}</span>
+          <div class="info"><a href="/api/materiais/${m.id}">${esc(m.nome)}</a><span class="suave pequeno">${tamanho(m.tamanho)}</span></div>
+          <button type="button" class="botao perigo mini" data-tirar="${m.id}">Remover</button></div>`;
+      }).join('')}
+      ${total ? `<p class="pequeno suave" style="margin:10px 0 0">${total <= d.anexo_maximo ? 'Os arquivos vão anexados ao e-mail e também como link.' : `Somam ${tamanho(total)}: acima de ${tamanho(d.anexo_maximo)} o e-mail leva só os botões para baixar.`}</p>` : ''}
+    </div>
+    <form id="f-agradecimento">
+      <div class="cartao">
+        <h2>Certificado de participação</h2>
+        <label class="marcar"><input type="checkbox" name="certificado" ${c.certificado ? 'checked' : ''}><span>Enviar o certificado em PDF junto com o agradecimento</span></label>
+        <label style="max-width:220px">Carga horária <span class="opcional">(horas)</span><input type="text" name="horas" inputmode="numeric" value="${c.horas || ''}"></label>
+        ${[['', 'Primeira assinatura'], ['2', 'Segunda assinatura']].map(([n, titulo]) => `
+          <fieldset class="assinatura">
+            <legend>${titulo}${n ? ' <span class="opcional">(opcional)</span>' : ''}</legend>
+            <div class="grade">
+              <label>Escolher da diretoria
+                <select data-assina="${n}"><option value="">Outra pessoa (digitar)</option>
+                  ${d.diretoria.map((g) => `<optgroup label="${esc(g.grupo)}">${g.pessoas.map((x) =>
+                    `<option value="${esc(x.nome)}" data-cargo="${esc(x.cargo)}" ${x.nome === c[`assinante${n}`] ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</optgroup>`).join('')}
+                </select></label>
+              <label>Nome <input type="text" name="assinante${n}" maxlength="80" value="${esc(c[`assinante${n}`])}"></label>
+              <label>Cargo <input type="text" name="cargo${n}" maxlength="80" value="${esc(c[`cargo${n}`])}"></label>
+            </div>
+          </fieldset>`).join('')}
+        <div class="linha">
+          <button class="botao claro" type="button" data-pdf="certificado-previa">Ver modelo em PDF</button>
+          <button class="botao claro" type="button" data-pdf="certificados.pdf" ${presentes ? '' : 'disabled'}>Gerar PDF dos ${presentes} presente(s)</button>
         </div>
+      </div>
+      <div class="cartao">
+        <div class="linha entre"><h2 style="margin:0">E-mail de agradecimento</h2>
+          <span class="linha" style="gap:6px">${d.enviados ? `<span class="selo verde">${d.enviados} enviados</span>` : ''}${d.pendentes ? `<span class="selo ouro">${d.pendentes} na fila</span>` : ''}${d.erros ? `<span class="selo vermelho">${d.erros} com erro</span>` : ''}</span></div>
+        <label style="margin-top:14px">Assunto <input type="text" name="assunto" maxlength="120" value="${esc(c.assunto)}" placeholder="Obrigado pela presença: ${esc(ev.nome)}"></label>
+        <label>Mensagem <textarea name="mensagem" rows="5" maxlength="2000" placeholder="Foi uma alegria ter você no evento ${esc(ev.nome)}. Obrigado por participar!">${esc(c.mensagem)}</textarea></label>
         <div class="aviso erro aviso-form" hidden></div>
         <div id="res-agradecimento"></div>
         <div class="linha">
           <button class="botao claro" type="submit">Salvar</button>
-          <a class="botao claro" id="previa-certificado" href="/api/eventos/${ev.id}/certificado-previa" target="_blank" rel="noopener">Ver certificado</a>
-          <button class="botao" type="button" id="enviar-agradecimento" ${d.ligado && (d.a_enviar || d.erros) ? '' : 'disabled'}>Enviar para ${d.a_enviar + d.erros} presente(s)</button>
+          <button class="botao claro" type="button" id="ver-agradecimento">Ver como o e-mail fica</button>
+          <button class="botao" type="button" id="enviar-agradecimento" ${d.ligado && aEnviar ? '' : 'disabled'}>Enviar para ${aEnviar} presente(s)</button>
         </div>
         <p class="pequeno suave" style="margin-bottom:0">${d.ligado ? 'Vai só para quem confirmou presença; cada pessoa recebe uma vez.' : 'O envio de e-mail ainda não está configurado no servidor.'}${d.presentes_sem_email ? ` ${d.presentes_sem_email} presente(s) sem e-mail.` : ''}</p>
-      </form>
-    </details>`;
+      </div>
+    </form>`;
   const form = $('#f-agradecimento');
-  const erro = (e) => { $('#res-agradecimento').innerHTML = erroHtml(e); };
-  const alternar = () => {
-    $('#dados-certificado').hidden = !form.certificado.checked;
-    $('#previa-certificado').hidden = !form.certificado.checked;
-  };
-  form.certificado.addEventListener('change', alternar);
-  alternar();
+  const erro = (x) => { $('#res-agradecimento').innerHTML = erroHtml(x); };
   const salvar = () => api(`/api/eventos/${ev.id}/agradecimento`, { method: 'PUT', body: { ...dadosForm(form), certificado: form.certificado.checked } });
   aoEnviar(form, async () => { await salvar(); $('#res-agradecimento').innerHTML = '<div class="aviso ok">Salvo.</div>'; });
-  $('#previa-certificado').addEventListener('click', async (e) => {
-    // Salva antes de abrir, para a prévia sair com o que está na tela.
-    e.preventDefault();
-    const aba = window.open('', '_blank');
-    try { await salvar(); aba.location = `/api/eventos/${ev.id}/certificado-previa`; } catch (x) { aba?.close(); erro(x); }
+  // Escolher alguém da diretoria preenche nome e cargo.
+  aba.querySelectorAll('[data-assina]').forEach((s) => s.addEventListener('change', () => {
+    const n = s.dataset.assina;
+    form.elements[`assinante${n}`].value = s.value;
+    form.elements[`cargo${n}`].value = s.selectedOptions[0].dataset.cargo || '';
+  }));
+
+  // PDF: salva o que está na tela e abre em outra guia (a guia é aberta no próprio toque).
+  aba.querySelectorAll('[data-pdf]').forEach((b) => b.addEventListener('click', async () => {
+    const guia = window.open('', '_blank');
+    const endereco = `/api/eventos/${ev.id}/${b.dataset.pdf}`;
+    try { await salvar(); if (guia) guia.location = endereco; else location.href = endereco; } catch (x) { guia?.close(); erro(x); }
+  }));
+  $('#ver-agradecimento').addEventListener('click', async () => {
+    try { await salvar(); verEmails(ev, 'agradecimento', d.ligado); } catch (x) { erro(x); }
   });
-  $('#material').addEventListener('change', async (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
-    $('#res-agradecimento').innerHTML = '<div class="aviso atencao">Enviando o arquivo…</div>';
+
+  const anexar = async (arquivos) => {
+    const aviso = $('#res-material');
     try {
       await salvar();
-      await api(`/api/eventos/${ev.id}/materiais?nome=${encodeURIComponent(f.name)}`, { raw: f });
-      cartaoPosEvento(ev, true);
-    } catch (x) { erro(x); }
+      for (const [i, f] of [...arquivos].entries()) {
+        aviso.innerHTML = `<div class="aviso atencao">Enviando ${i + 1} de ${arquivos.length}: ${esc(f.name)}</div>`;
+        await api(`/api/eventos/${ev.id}/materiais?nome=${encodeURIComponent(f.name)}`, { raw: f });
+      }
+      await abaPosEvento(ev);
+    } catch (x) {
+      await abaPosEvento(ev);
+      $('#res-material').innerHTML = erroHtml(x);
+    }
+  };
+  $('#material').addEventListener('change', (e) => { if (e.target.files.length) anexar(e.target.files); });
+  const soltar = $('#soltar');
+  for (const nome of ['dragenter', 'dragover']) soltar.addEventListener(nome, (e) => { e.preventDefault(); soltar.classList.add('em-cima'); });
+  soltar.addEventListener('dragleave', () => soltar.classList.remove('em-cima'));
+  soltar.addEventListener('drop', (e) => {
+    e.preventDefault();
+    soltar.classList.remove('em-cima');
+    if (e.dataTransfer.files.length) anexar(e.dataTransfer.files);
   });
-  lugar.querySelectorAll('[data-tirar]').forEach((b) => b.addEventListener('click', async () => {
+  aba.querySelectorAll('[data-tirar]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Remover este arquivo?')) return;
-    try { await salvar(); await api(`/api/materiais/${b.dataset.tirar}`, { method: 'DELETE' }); cartaoPosEvento(ev, true); } catch (x) { erro(x); }
+    try { await salvar(); await api(`/api/materiais/${b.dataset.tirar}`, { method: 'DELETE' }); await abaPosEvento(ev); } catch (x) { erro(x); }
   }));
   $('#enviar-agradecimento').addEventListener('click', async () => {
-    if (!confirm(`Enviar o agradecimento para ${d.a_enviar + d.erros} presente(s)? Confira o material e a mensagem antes.`)) return;
-    try { await salvar(); await api(`/api/eventos/${ev.id}/agradecimento/enviar`, { method: 'POST' }); cartaoPosEvento(ev, true); } catch (x) { erro(x); }
+    if (!confirm(`Enviar o agradecimento para ${aEnviar} presente(s)? Confira os documentos e a mensagem antes.`)) return;
+    try { await salvar(); await api(`/api/eventos/${ev.id}/agradecimento/enviar`, { method: 'POST' }); await abaPosEvento(ev); } catch (x) { erro(x); }
   });
 }
 
@@ -601,6 +683,7 @@ async function fichaParticipante(id, ev, aoMudar) {
         ${acao('Copiar mensagem', 'mensagem')}
         ${acao('Copiar link', 'copiar')}
         ${ehAdmin() && p.email ? acao('Reenviar e-mail', 'email') : ''}
+        ${ehAdmin() && p.checkin_em ? `<a class="botao claro mini" href="/api/participantes/${p.id}/certificado" target="_blank" rel="noopener">Certificado em PDF</a>` : ''}
       </div>` : ''}
     <div id="ficha-erro"></div>
     <div class="linha" style="margin-top:18px;border-top:1px solid var(--borda);padding-top:14px">

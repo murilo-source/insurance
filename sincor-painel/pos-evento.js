@@ -2,8 +2,12 @@
 import express from 'express';
 import { q } from './db.js';
 import { Erro, texto } from './validar.js';
-import { gerarCertificado } from './certificado.js';
-import { emailLigado, enfileirarAgradecimentos, lerAgradecimento, ANEXO_MAXIMO } from './email.js';
+import { certificadoDe } from './certificado.js';
+import { DIRETORIA } from './diretoria.js';
+import { somarDia } from './datas.js';
+import {
+  emailLigado, enfileirarAgradecimentos, lerAgradecimento, montarEmail, exemploParaPrevia, enviarEmailTeste, ANEXO_MAXIMO,
+} from './email.js';
 
 const ARQUIVO_MAXIMO = 25 * 1024 * 1024;
 const TOTAL_MAXIMO = 40 * 1024 * 1024;
@@ -28,14 +32,45 @@ async function baixar(res, linha) {
   res.send(Buffer.from(linha.conteudo));
 }
 
-const certificadoDe = (cfg, ev, nome) =>
-  gerarCertificado({ nome, evento: ev.nome, quando: ev.quando, local: ev.local, horas: cfg.horas, assinante: cfg.assinante, cargo: cfg.cargo });
+const TIPOS_DE_EMAIL = ['confirmacao', 'lembrete', 'agradecimento'];
 const enviarPdf = (res, pdf, nome) => {
   res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${nome}.pdf"` });
   res.send(pdf);
 };
 
-export function rotasPosEvento(app, { admin, eventoPorId }) {
+export function rotasPosEvento(app, { admin, eventoPorId, limite }) {
+  // Logo do apoio para os e-mails (programas de e-mail não aceitam a imagem embutida).
+  app.get('/logo/parceiro/:id', async (req, res) => {
+    const [p] = await q('select logo from parceiros where id = $1', [Number(req.params.id) || 0]);
+    const imagem = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(p?.logo || '');
+    if (!imagem) throw new Erro(404, 'Logo não encontrado.');
+    res.set({ 'Content-Type': imagem[1], 'Cache-Control': 'public, max-age=86400' });
+    res.send(Buffer.from(imagem[2], 'base64'));
+  });
+
+  // Modelo de cada e-mail com dados de exemplo, antes mesmo de haver inscritos.
+  app.get('/api/eventos/:id/email-previa', admin, async (req, res) => {
+    const tipo = TIPOS_DE_EMAIL.includes(req.query.tipo) ? req.query.tipo : 'confirmacao';
+    const d = await exemploParaPrevia(Number(req.params.id) || 0);
+    if (!d) throw new Erro(404, 'Evento não encontrado.');
+    // O lembrete é mostrado como chegaria na véspera.
+    const dia = /^\d{4}-\d{2}-\d{2}/.exec(d.ev_quando || '')?.[0];
+    const agora = tipo === 'lembrete' && dia ? new Date(`${somarDia(dia, -1)}T15:00:00Z`) : new Date();
+    // Endereço completo: a prévia abre em um quadro isolado, onde caminho relativo não carrega as imagens.
+    res.type('html').send(montarEmail(tipo, d, agora, `${req.protocol}://${req.get('host')}`).html);
+  });
+  app.post('/api/eventos/:id/email-teste', admin, limite(10), async (req, res) => {
+    const ev = await eventoPorId(req.params.id);
+    if (!emailLigado()) throw new Erro(409, 'O envio de e-mail ainda não está configurado neste painel.');
+    const tipo = TIPOS_DE_EMAIL.includes(req.body?.tipo) ? req.body.tipo : 'confirmacao';
+    try {
+      await enviarEmailTeste(ev.id, tipo, req.usuario.email); // vai só para quem pediu
+    } catch (e) {
+      throw new Erro(502, `O teste não saiu: ${e.message}`);
+    }
+    res.json({ para: req.usuario.email });
+  });
+
   app.get('/api/eventos/:id/agradecimento', admin, async (req, res) => {
     const ev = await eventoPorId(req.params.id);
     const [c] = await q(
@@ -49,7 +84,10 @@ export function rotasPosEvento(app, { admin, eventoPorId }) {
        where p.evento_id = $1 and p.status = 'ativo'`,
       [ev.id],
     );
-    res.json({ ligado: emailLigado(), anexo_maximo: ANEXO_MAXIMO, config: lerAgradecimento(ev.agradecimento), materiais: await listar(ev.id), ...c });
+    res.json({
+      ligado: emailLigado(), anexo_maximo: ANEXO_MAXIMO, diretoria: DIRETORIA,
+      config: lerAgradecimento(ev.agradecimento), materiais: await listar(ev.id), ...c,
+    });
   });
 
   app.put('/api/eventos/:id/agradecimento', admin, async (req, res) => {
@@ -62,6 +100,8 @@ export function rotasPosEvento(app, { admin, eventoPorId }) {
       horas: Math.max(0, Math.min(200, Math.trunc(Number(b.horas)) || 0)),
       assinante: texto(b.assinante, 80),
       cargo: texto(b.cargo, 80),
+      assinante2: texto(b.assinante2, 80),
+      cargo2: texto(b.cargo2, 80),
     };
     await q('update eventos set agradecimento = $2 where id = $1', [ev.id, JSON.stringify(cfg)]);
     res.json(cfg);
@@ -89,7 +129,23 @@ export function rotasPosEvento(app, { admin, eventoPorId }) {
 
   app.get('/api/eventos/:id/certificado-previa', admin, async (req, res) => {
     const ev = await eventoPorId(req.params.id);
-    enviarPdf(res, await certificadoDe(lerAgradecimento(ev.agradecimento), ev, 'Nome do Participante'), 'certificado-previa');
+    enviarPdf(res, await certificadoDe(ev.id, ['Nome do Participante']), 'certificado-modelo');
+  });
+  // Um PDF com o certificado de todos os presentes, para imprimir ou arquivar.
+  app.get('/api/eventos/:id/certificados.pdf', admin, async (req, res) => {
+    const ev = await eventoPorId(req.params.id);
+    const presentes = await q(
+      `select nome from participacoes where evento_id = $1 and status = 'ativo' and checkin_em is not null order by nome`,
+      [ev.id],
+    );
+    if (!presentes.length) throw new Erro(409, 'Ainda não há presença confirmada neste evento.');
+    enviarPdf(res, await certificadoDe(ev.id, presentes.map((p) => p.nome)), `certificados-${ev.slug}`);
+  });
+  app.get('/api/participantes/:id/certificado', admin, async (req, res) => {
+    const [p] = await q(`select nome, evento_id, checkin_em, status from participacoes where id = $1`, [Number(req.params.id) || 0]);
+    if (!p) throw new Erro(404, 'Participante não encontrado.');
+    if (!p.checkin_em || p.status !== 'ativo') throw new Erro(409, 'O certificado é só para quem confirmou presença.');
+    enviarPdf(res, await certificadoDe(p.evento_id, [p.nome]), 'certificado');
   });
 
   app.post('/api/eventos/:id/agradecimento/enviar', admin, async (req, res) => {
@@ -123,6 +179,6 @@ export function rotasPosEvento(app, { admin, eventoPorId }) {
     const p = await presente(req.params.token);
     const cfg = lerAgradecimento(p.agradecimento);
     if (!cfg.certificado) throw new Erro(404, 'Este evento não emite certificado.');
-    enviarPdf(res, await certificadoDe(cfg, { nome: p.ev_nome, quando: p.quando, local: p.local }, p.nome), 'certificado');
+    enviarPdf(res, await certificadoDe(p.evento_id, [p.nome]), 'certificado');
   });
 }

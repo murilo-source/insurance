@@ -225,9 +225,43 @@ test('pós-evento: material, certificado e agradecimento só para quem esteve pr
   assert.equal((await api(`/api/eventos/${ev.id}/materiais?nome=x.pdf`, { raw: arquivo, anonimo: true })).status, 401);
   const [m] = (await api(`/api/eventos/${ev.id}/materiais?nome=${encodeURIComponent('Apresentação.pdf')}`, { raw: arquivo })).json;
   assert.deepEqual([m.nome, m.tamanho], ['Apresentação.pdf', arquivo.length]);
+  // Evento novo já vem com o presidente como assinatura; a diretoria vai para a tela escolher.
+  const inicial = (await api(`/api/eventos/${ev.id}/agradecimento`)).json;
+  assert.deepEqual([inicial.config.assinante, inicial.config.cargo], ['Vinícius de Araújo Porto', 'Presidente do Sincor-GO']);
+  assert.equal(inicial.diretoria[0].pessoas.length, 7);
   await api(`/api/eventos/${ev.id}/agradecimento`, { method: 'PUT', body: { mensagem: 'Obrigado!\n\nSegue o material.', certificado: true, horas: 2, assinante: 'Pessoa Que Assina', cargo: 'Presidência' } });
   const previa = await api(`/api/eventos/${ev.id}/certificado-previa`);
   assert.equal(previa.json.subarray(0, 5).toString(), '%PDF-');
+  // Um PDF só com o certificado de cada presente; e um por pessoa na ficha.
+  const todos = await api(`/api/eventos/${ev.id}/certificados.pdf`);
+  assert.equal(todos.status, 200);
+  assert.equal(todos.json.subarray(0, 5).toString(), '%PDF-');
+  const [pBruno] = await q('select id from participacoes where evento_id = $1 and token = $2', [ev.id, t.bruno]);
+  assert.equal((await api(`/api/participantes/${pAna.id}/certificado`)).status, 200);
+  assert.equal((await api(`/api/participantes/${pBruno.id}/certificado`)).status, 409);
+  assert.equal((await api(`/api/eventos/${ev.id}/certificados.pdf`, { anonimo: true })).status, 401);
+  // Modelos dos três e-mails, com o apoio do parceiro.
+  const [parceiro] = (await api('/api/parceiros')).json.filter((x) => x.logo);
+  await api(`/api/eventos/${ev.id}`, { method: 'PATCH', body: { parceiro_id: parceiro.id } });
+  for (const [tipo, trecho] of [['confirmacao', /Inscrição confirmada/], ['lembrete', /é amanhã/], ['agradecimento', /obrigado pela presença/]]) {
+    const r = await api(`/api/eventos/${ev.id}/email-previa?tipo=${tipo}`);
+    const html = r.json.toString();
+    assert.match(html, trecho, tipo);
+    assert.match(html, new RegExp(`/logo/parceiro/${parceiro.id}`));
+    assert.ok(!html.includes('undefined') && !html.includes('NaN'), tipo);
+  }
+  assert.match((await api(`/api/eventos/${ev.id}/email-previa?tipo=agradecimento`)).json.toString(), /Apresentação\.pdf[\s\S]*Seu certificado está pronto/);
+  const logo = await api(`/logo/parceiro/${parceiro.id}`, { anonimo: true });
+  assert.deepEqual([logo.status, logo.tipo], [200, 'image/png']);
+  assert.equal((await api('/logo/parceiro/999999', { anonimo: true })).status, 404);
+  assert.equal((await api(`/api/eventos/${ev.id}/certificado-previa`)).status, 200);
+  // Data escrita fora do padrão não derruba a prévia.
+  const solto = await criarEvento('Sem data certa', 'dezembro');
+  assert.equal((await api(`/api/eventos/${solto.id}/email-previa?tipo=lembrete`)).status, 200);
+  // O teste de e-mail vai só para quem está logado.
+  const teste = await api(`/api/eventos/${ev.id}/email-teste`, { body: { tipo: 'agradecimento', para: 'outra@pessoa.test' } });
+  assert.deepEqual(teste.json, { para: 'admin@teste.local' });
+  assert.deepEqual(emails.pop().to, ['admin@teste.local']);
   // Antes do envio o link do material não abre.
   assert.equal((await api(`/i/${t.ana}/material/${m.id}`, { anonimo: true })).status, 404);
 

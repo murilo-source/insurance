@@ -90,7 +90,15 @@ A equipe ativa em **Eventos** e o participante no próprio convite. A equipe é 
 
 ## Depois do evento
 
-Na tela do evento, em **Depois do evento**: anexe a apresentação (até 25 MB por arquivo, 40 MB por evento), escreva a mensagem, marque se quer **certificado de participação** (carga horária e assinatura opcionais) e envie. Vai só para quem confirmou presença, uma vez cada. Anexos até 10 MB no total seguem junto com o e-mail; acima disso vão como links. Os links só abrem para quem esteve presente.
+Na tela do evento, aba **Depois do evento**:
+
+- **Documentos da apresentação:** arraste ou escolha os arquivos (até 25 MB cada, 40 MB por evento).
+- **Certificado em PDF:** carga horária e até duas assinaturas, com a marca do sindicato e o logo do apoio. **Ver modelo**, **Gerar PDF dos presentes** (um arquivo com todos) e, na ficha da pessoa, o certificado individual.
+- **E-mail de agradecimento:** assunto, mensagem, prévia e envio. Vai só para quem confirmou presença, uma vez cada. Anexos até 10 MB no total seguem junto; acima disso vão como botões para baixar. Os links só abrem para quem esteve presente.
+
+O certificado já vem assinado pelo presidente; a segunda assinatura é opcional. Os nomes e cargos para escolher estão em `diretoria.js` (gestão 2026/2029, conforme o site do sindicato) e precisam ser atualizados na troca de gestão. O desenho dos e-mails fica em `email-modelos.js` e o do certificado em `certificado.js`.
+
+**Ver os e-mails**, no mesmo evento, mostra como chegam a confirmação, o lembrete e o agradecimento. Com o envio configurado, dá para mandar um teste para o próprio e-mail de quem está logado.
 
 ## Cópia de segurança
 
@@ -135,7 +143,7 @@ Variáveis de ambiente (a lista completa, com e-mail e WhatsApp, está em `.env.
 
 - A logo do Sincor-GO vem do site do sindicato (www.sincorgo.com), com as cores do convite oficial (dourado e branco). Os arquivos estão em `public/marca/`; o ícone do painel é a asa da marca.
 - Os links que circulam (inscrição, convite, presença e votação) levam título, descrição e imagem de prévia, que aparecem no WhatsApp quando o painel está hospedado.
-- Logos dos parceiros (`parceiros-iniciais.json`), em alta resolução: sites oficiais (Sicoob Credseguro, Sindseg, Sompo, Maxpar, Fenacor, ENS, Icatu, Ibracor via Fenacor, Consórcio Bancorbrás, Capemisa por relatório publicado pela própria seguradora, HDI), Wikimedia Commons (HDI, Tokio Marine) e o acervo da MG (Allianz, Bradesco, Junto, Mapfre, Porto, Pottencial, Sancor, Yelum, Zurich). Em Sicoob Credseguro e Bancorbrás o arquivo oficial era para fundo escuro e foi colorido para fundo claro; o da Tokio Marine, empilhado, foi remontado na horizontal.
+- Logos dos parceiros (`parceiros-iniciais.json`), em alta resolução e todos em PNG (é o que o e-mail e o certificado conseguem mostrar): sites oficiais (Sicoob Credseguro, Sindseg, Sompo, Maxpar, Fenacor, ENS, Icatu, Ibracor via Fenacor, Consórcio Bancorbrás, Capemisa por relatório publicado pela própria seguradora, HDI), Wikimedia Commons (HDI, Tokio Marine) e o acervo da MG (Allianz, Bradesco, Junto, Mapfre, Porto, Pottencial, Sancor, Yelum, Zurich). Em Sicoob Credseguro e Bancorbrás o arquivo oficial era para fundo escuro e foi colorido para fundo claro; o da Tokio Marine, empilhado, foi remontado na horizontal.
 - **Sem logo ainda:** Cerrado Assessoria, Machado Assessoria, Nuvo Assessoria e Pac Assessoria. Peça o arquivo a cada uma e envie na tela Parceiros.
 - Antes do primeiro evento real, vale confirmar com cada parceiro se o arquivo é o da identidade atual dele.
 

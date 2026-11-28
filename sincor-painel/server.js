@@ -1198,11 +1198,11 @@ app.get('/api/participantes/:id/email-previa', admin, async (req, res) => {
   const d = await dadosDoEmail(Number(req.params.id) || 0);
   if (!d) throw new Erro(404, 'Participante não encontrado.');
   const tipo = ['lembrete', 'agradecimento'].includes(req.query.tipo) ? req.query.tipo : 'confirmacao';
-  res.type('html').send(montarEmail(tipo, d).html);
+  res.type('html').send(montarEmail(tipo, d, new Date(), `${req.protocol}://${req.get('host')}`).html);
 });
 
 // ---------- Depois do evento ----------
-rotasPosEvento(app, { admin, eventoPorId });
+rotasPosEvento(app, { admin, eventoPorId, limite });
 
 // ---------- WhatsApp ----------
 // Mensagem pronta para a equipe copiar ou abrir no WhatsApp (funciona mesmo sem o envio automático).

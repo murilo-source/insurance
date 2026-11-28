@@ -271,7 +271,8 @@ test('parceiro dá a identidade visual do evento', async () => {
   assert.equal((await api('/api/parceiros', { body: { nome: 'Seguradora X', cor: '#004488', cor_destaque: '#ffcc00', logo: LOGO } })).status, 200);
   const lista = (await api('/api/parceiros')).json;
   // O banco novo já vem com os parceiros do sindicato, com logo e cores.
-  assert.match(lista.find((x) => x.nome === 'Mapfre').logo, /^data:image\/svg\+xml;base64,/);
+  // Todos em PNG: é o que o e-mail e o certificado em PDF conseguem mostrar.
+  assert.ok(lista.filter((x) => x.logo && x.nome !== 'Seguradora X').every((x) => x.logo.startsWith('data:image/png;base64,')));
   assert.equal((await api('/api/parceiros/iniciais', { method: 'POST' })).json.novos, 0);
   const p = lista.find((x) => x.nome === 'Seguradora X');
   const ev = (await api('/api/eventos', { body: { nome: 'Noite da Seguradora X', tipo: 'aberto', parceiro_id: p.id } })).json;

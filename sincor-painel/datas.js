@@ -17,6 +17,19 @@ export function quandoPorExtenso(quando) {
   return `${texto.charAt(0).toUpperCase()}${texto.slice(1)}${m[2] ? `, às ${m[2]}` : ''}`;
 }
 
+// Pedaços da data para o cartão do e-mail e o certificado.
+export function partesDaData(quando) {
+  const m = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}))?/.exec(quando || '');
+  if (!m) return null;
+  const d = new Date(`${m[1]}T12:00:00Z`);
+  const f = (opcoes) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', ...opcoes }).format(d).replace('.', '');
+  return { dia: m[1].slice(8), mes: f({ month: 'short' }), semana: f({ weekday: 'short' }), ano: m[1].slice(0, 4), hora: m[2] || null };
+}
+export const dataPorExtenso = (quando) =>
+  /^\d{4}-\d{2}-\d{2}/.test(quando || '')
+    ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(`${quando.slice(0, 10)}T12:00:00Z`))
+    : '';
+
 // "hoje", "amanhã" ou "em breve", em relação a agora.
 export function proximidadeDe(quando, agora = new Date()) {
   const dia = String(quando || '').slice(0, 10);

@@ -272,13 +272,25 @@ td .botao.mini { white-space: nowrap; }
 .qr-whats img { width: min(280px, 100%); height: auto; padding: 10px; background: #fff; border: 1px solid var(--borda); border-radius: 14px; }
 .qr-whats ol { margin: 0; padding-left: 20px; flex: 1; min-width: 220px; display: grid; gap: 8px; }
 
-/* Depois do evento: bloco que abre e fecha. */
-.pos-evento summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; list-style: none; }
-.pos-evento summary::-webkit-details-marker { display: none; }
-.pos-evento summary b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 10px; vertical-align: 2px; border: solid var(--azul); border-width: 2px 2px 0 0; transform: rotate(45deg); transition: transform .2s; }
-.pos-evento[open] summary b::before { transform: rotate(135deg); }
-.arquivo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--borda); margin-bottom: 8px; }
-.arquivo a { flex: 1; min-width: 160px; overflow-wrap: anywhere; font-weight: 600; }
+/* Depois do evento: área para soltar arquivos e lista dos anexos. */
+.soltar {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; cursor: pointer;
+  padding: 26px 16px; margin: 0 0 12px; border: 2px dashed #b9c6d8; border-radius: 16px; background: #f7f9fc;
+  transition: border-color .2s, background .2s;
+}
+.soltar svg { width: 34px; height: 34px; color: var(--azul); }
+.soltar:hover, .soltar.em-cima, .soltar:focus-within { border-color: var(--ouro); background: #fdf8ec; }
+.arquivo { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--borda); border-radius: 12px; margin-bottom: 8px; }
+.arquivo .info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.arquivo .info a { font-weight: 600; overflow-wrap: anywhere; }
+.extensao { flex: none; width: 44px; height: 50px; border-radius: 8px; display: grid; place-items: center; background: #475467; color: #fff; font-size: .7rem; font-weight: 700; }
+.extensao[data-ext="PDF"] { background: #c4322b; }
+.extensao[data-ext^="PPT"] { background: #d35230; }
+.extensao[data-ext="KEY"] { background: #1673e6; }
+.extensao[data-ext^="DOC"] { background: #2b579a; }
+.extensao[data-ext^="XLS"] { background: #217346; }
+dialog.larga { width: min(680px, calc(100vw - 16px)); }
+.modelo-email { display: block; width: 100%; height: min(68vh, 760px); border: 1px solid var(--borda); border-radius: 12px; background: #e8ecf3; }
 
 /* Telas médias: o menu cabe em uma linha. */
 @media (min-width: 761px) and (max-width: 1180px) {
@@ -287,3 +299,8 @@ td .botao.mini { white-space: nowrap; }
   .topo nav a, .topo .sair { padding: 6px 8px; font-size: .86rem; gap: 5px; }
   .topo nav a svg { width: 16px; height: 16px; }
 }
+.assinatura { border: 1px solid var(--borda); border-radius: 12px; padding: 4px 14px 0; margin: 0 0 14px; min-width: 0; }
+.assinatura legend { font-weight: 700; font-size: .9rem; padding: 0 6px; }
+.assinatura legend .opcional { font-weight: 400; color: var(--suave); }
+/* O cargo mais longo da diretoria não pode alargar a tela no celular. */
+.assinatura select { max-width: 100%; }
