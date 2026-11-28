@@ -68,7 +68,7 @@ async function atualizar() {
     $('#evento').textContent = ev.nome;
     $('#qr').innerHTML = qr.svg;
     $('#presentes').textContent = ev.presentes;
-    $('#de').textContent = `de ${ev.inscritos} inscritos confirmaram presença`;
+    $('#de').textContent = `de ${ev.inscritos} ${ev.inscritos === 1 ? 'inscrito' : 'inscritos'} ${ev.presentes === 1 ? 'confirmou' : 'confirmaram'} presença`;
     aviso.hidden = true;
   } catch (e) {
     if (e.status === 401) return (location.href = '/admin');
