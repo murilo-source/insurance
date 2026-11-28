@@ -110,3 +110,79 @@ export function cabecalhoEvento(ev) {
   if (ev.local) itens.push(`<li>${icone('local')}${esc(ev.local)}</li>`);
   document.querySelector('#meta').innerHTML = itens.join('');
 }
+
+// ---------- Versão no canto e aviso de atualização ----------
+// Toda tela mostra a versão em uso. Quando o servidor passa a responder outra versão,
+// aparece um aviso com o botão "Atualizar", que busca os arquivos novos e recarrega.
+let versaoEmUso = null;
+function mostrarVersao(versao) {
+  const el = document.createElement('div');
+  el.id = 'versao';
+  el.textContent = `v${versao}`;
+  el.style.cssText = `position:fixed;right:10px;bottom:calc(8px + env(safe-area-inset-bottom, 0px) + var(--folga-rodape, 0px));
+    z-index:40;pointer-events:none;padding:3px 9px;border-radius:999px;font:600 11px/1.4 Poppins,system-ui,sans-serif;
+    letter-spacing:.02em;color:rgba(255,255,255,.92);background:rgba(0,26,56,.58);`;
+  document.body.append(el);
+}
+function avisarAtualizacao(versao) {
+  if (document.getElementById('atualizar')) return;
+  const el = document.createElement('div');
+  el.id = 'atualizar';
+  el.setAttribute('role', 'status');
+  el.style.cssText = `position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom, 0px) + var(--folga-rodape, 0px));
+    z-index:60;margin:0 auto;max-width:420px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:10px 10px 10px 18px;border-radius:999px;background:#001a38;color:#fff;font:600 14px/1.3 Poppins,system-ui,sans-serif;
+    box-shadow:0 18px 40px -14px rgba(0,0,0,.6),inset 0 0 0 1px rgba(255,255,255,.16);`;
+  el.innerHTML = `<span>Nova versão ${esc(versao)}</span>
+    <button type="button" style="border:0;border-radius:999px;padding:9px 18px;background:#d3a94f;color:#1c2a3f;font:inherit;font-weight:700;cursor:pointer">Atualizar</button>`;
+  el.querySelector('button').addEventListener('click', async () => {
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      await reg?.update();
+    } catch { /* sem service worker, basta recarregar */ }
+    location.reload();
+  });
+  document.body.append(el);
+}
+async function conferirVersao() {
+  try {
+    const r = await fetch('/api/versao', { cache: 'no-store' });
+    if (!r.ok) return;
+    const { versao } = await r.json();
+    if (!versaoEmUso) { versaoEmUso = versao; mostrarVersao(versao); }
+    else if (versao !== versaoEmUso) avisarAtualizacao(versao);
+  } catch { /* sem sinal: tenta de novo depois */ }
+}
+conferirVersao();
+setInterval(conferirVersao, 5 * 60_000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) conferirVersao(); });
+
+// Painel instalável no celular (tela de início). Chamado só pelas telas da equipe.
+export function registrarApp() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
+}
+
+// ---------- Avisos no celular (push) ----------
+export const temAvisos = () => window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+// No iPhone os avisos só existem com a página adicionada à tela de início.
+export const iphoneSemAvisos = () => !temAvisos() && /iPhone|iPad|iPod/.test(navigator.userAgent);
+const emBytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+export async function assinaturaAtual() {
+  if (!temAvisos()) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return (await reg?.pushManager.getSubscription()) ?? null;
+}
+// Pede a permissão (precisa partir de um toque) e registra o aparelho no destino informado.
+export async function ativarAvisos(destino) {
+  if (!temAvisos()) throw new Error('Este navegador não recebe avisos.');
+  if ((await Notification.requestPermission()) !== 'granted') {
+    throw new Error('A permissão de notificações não foi dada. Libere nas configurações do navegador.');
+  }
+  await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' });
+  const reg = await navigator.serviceWorker.ready;
+  const { chave } = await api('/api/avisos/chave');
+  const assinatura = (await reg.pushManager.getSubscription())
+    ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: emBytes(chave) }));
+  await api(destino, { body: { assinatura: assinatura.toJSON() } });
+}

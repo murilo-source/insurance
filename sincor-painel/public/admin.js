@@ -1,4 +1,5 @@
-import { api, esc, $, fmtCpf, fmtDoc, fmtTel, fmtQuando, fmtHora, mascaras, dadosForm, contraste } from '/comum.js';
+import { api, esc, $, fmtCpf, fmtDoc, fmtTel, fmtQuando, fmtHora, mascaras, dadosForm, contraste, registrarApp, temAvisos, iphoneSemAvisos, assinaturaAtual, ativarAvisos } from '/comum.js';
+registrarApp();
 
 const tela = $('#tela');
 const janela = $('#janela');
@@ -34,23 +35,130 @@ function aoEnviar(form, fn) {
 }
 
 // ---------- Login ----------
+const OLHO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const SETA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+
 function telaLogin() {
   $('#topo').hidden = true;
+  $('#menu').innerHTML = '';
+  document.body.classList.add('entrada');
   tela.innerHTML = `
-    <div class="estreita" style="margin:8vh auto 0">
-      <form class="cartao" id="login">
-        <h1>Painel de eventos</h1>
-        <p class="suave">Sincor-GO · acesso da equipe</p>
-        <label>E-mail <input type="email" name="email" autocomplete="username" required></label>
-        <label>Senha <input type="password" name="senha" autocomplete="current-password" required></label>
+    <div class="login">
+      <div class="login-marca">
+        <img class="login-logo" src="/marca/sincor-go-40-anos.png" alt="Sincor-GO 40 anos" width="1280" height="344">
+        <div class="login-sub">Eventos</div>
+      </div>
+      <form class="login-cartao" id="login">
+        <h1>Entrar</h1>
+        <label class="login-campo">E-mail
+          <input type="email" name="email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" required>
+        </label>
+        <label class="login-campo">Senha
+          <span class="login-senha">
+            <input type="password" name="senha" autocomplete="current-password" required>
+            <button type="button" id="ver-senha" aria-label="Mostrar a senha" aria-pressed="false">${OLHO}</button>
+          </span>
+        </label>
         <div class="aviso erro aviso-form" hidden></div>
-        <button class="botao grande" type="submit">Entrar</button>
+        <button class="login-botao" type="submit"><span>Entrar</span><i>${SETA}</i></button>
       </form>
     </div>`;
+  $('#ver-senha').addEventListener('click', (ev) => {
+    const campo = $('#login').senha;
+    const mostrar = campo.type === 'password';
+    campo.type = mostrar ? 'text' : 'password';
+    ev.currentTarget.setAttribute('aria-pressed', String(mostrar));
+    ev.currentTarget.setAttribute('aria-label', mostrar ? 'Esconder a senha' : 'Mostrar a senha');
+  });
   aoEnviar($('#login'), async (d) => {
     await api('/api/login', { body: d });
     await iniciar();
   });
+}
+
+// ---------- Avisos neste aparelho ----------
+async function cartaoAvisos() {
+  const lugar = $('#avisos-aparelho');
+  if (!lugar) return;
+  if (!temAvisos()) {
+    if (iphoneSemAvisos()) {
+      lugar.innerHTML = '<div class="cartao pequeno suave">Para receber avisos no iPhone: toque em Compartilhar › <b>Adicionar à Tela de Início</b> e abra o painel por lá.</div>';
+    }
+    return;
+  }
+  const ativo = Notification.permission === 'granted' && (await assinaturaAtual().catch(() => null));
+  // Quem já ativou registra o aparelho de novo no usuário que está logado.
+  if (ativo) await api('/api/avisos/assinar', { body: { assinatura: ativo.toJSON() } }).catch(() => {});
+  lugar.innerHTML = `
+    <div class="cartao linha entre">
+      <div style="flex:1;min-width:200px"><b>Avisos neste aparelho</b>
+        <div class="pequeno suave" id="avisos-estado">${ativo ? 'Ativados.' : ehAdmin() ? 'Receba um alerta quando um voto for contestado.' : 'Ative para receber alertas do painel.'}</div></div>
+      <button class="botao ${ativo ? 'claro' : ''} mini" id="avisos-botao">${ativo ? 'Enviar teste' : 'Ativar avisos'}</button>
+    </div>`;
+  $('#avisos-botao').addEventListener('click', async (e) => {
+    const botao = e.currentTarget;
+    botao.disabled = true;
+    try {
+      if (ativo) {
+        const r = await api('/api/avisos/teste', { method: 'POST' });
+        $('#avisos-estado').textContent = r.enviados ? 'Teste enviado. Deve aparecer em instantes.' : 'Não consegui enviar para este aparelho.';
+      } else {
+        await ativarAvisos('/api/avisos/assinar');
+        return cartaoAvisos();
+      }
+    } catch (erro) {
+      $('#avisos-estado').textContent = erro.message;
+    }
+    botao.disabled = false;
+  });
+}
+
+// Aviso para os participantes de um evento que ativaram o recebimento no convite.
+async function formAviso(ev) {
+  const c = await api(`/api/eventos/${ev.id}/aviso`);
+  abrirJanela(`
+    <form id="f-aviso">
+      <h2>Enviar aviso</h2>
+      <p class="suave">${c.pessoas ? `${c.pessoas} participante(s) ativaram os avisos (${c.aparelhos} aparelho(s)).` : 'Nenhum participante ativou os avisos ainda. O botão para ativar fica no convite de cada um.'}</p>
+      <label>Título <input type="text" name="titulo" maxlength="60" placeholder="Ex.: O sorteio vai começar" required></label>
+      <label>Mensagem <textarea name="mensagem" rows="3" maxlength="180" required></textarea></label>
+      <div class="aviso erro aviso-form" hidden></div>
+      <div id="aviso-enviado"></div>
+      <div class="linha"><button class="botao" type="submit" ${c.pessoas ? '' : 'disabled'}>Enviar agora</button>
+        <button class="botao claro" type="button" id="fechar-aviso">Fechar</button></div>
+    </form>`);
+  $('#fechar-aviso').addEventListener('click', () => janela.close());
+  const form = $('#f-aviso');
+  aoEnviar(form, async (d) => {
+    if (!confirm(`Enviar este aviso para ${c.pessoas} participante(s)?`)) return;
+    const r = await api(`/api/eventos/${ev.id}/aviso`, { body: d });
+    $('#aviso-enviado').innerHTML = `<div class="aviso ok">Enviado para ${r.enviados} aparelho(s)${r.falhas ? `; ${r.falhas} não receberam` : ''}.</div>`;
+    form.reset();
+  });
+}
+
+// Copia a mensagem pronta de WhatsApp. A busca vai dentro do próprio toque, como o iPhone exige.
+async function copiarMensagem(botao, id) {
+  const rotulo = botao.textContent;
+  const busca = api(`/api/participantes/${id}/mensagem`);
+  try {
+    if (window.ClipboardItem && navigator.clipboard?.write) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': busca.then((m) => new Blob([m.texto], { type: 'text/plain' })) })]);
+    } else {
+      await navigator.clipboard.writeText((await busca).texto);
+    }
+    botao.textContent = 'Copiada!';
+    setTimeout(() => { botao.textContent = rotulo; }, 1800);
+  } catch {
+    // Sem acesso à área de transferência (endereço sem https): mostra o texto para copiar à mão.
+    try {
+      const m = await busca;
+      abrirJanela(`<h2>Mensagem pronta</h2><textarea rows="12" readonly id="msg-pronta">${esc(m.texto)}</textarea>
+        <div class="linha" style="margin-top:12px"><a class="botao" href="${esc(m.link)}" target="_blank" rel="noopener">Abrir no WhatsApp</a>
+        <button class="botao claro" onclick="this.closest('dialog').close()">Fechar</button></div>`);
+      $('#msg-pronta').select();
+    } catch (e) { alert(e.message); }
+  }
 }
 
 // ---------- Eventos ----------
@@ -67,6 +175,7 @@ async function telaEventos() {
       <h1 style="margin:0">Eventos</h1>
       ${ehAdmin() ? '<button class="botao" id="novo">Novo evento</button>' : ''}
     </div>
+    <div id="avisos-aparelho"></div>
     ${eventos.length ? '' : '<div class="cartao suave">Nenhum evento ainda. Crie o primeiro.</div>'}
     ${eventos.map((e) => `
       <a class="cartao" href="#/evento/${e.id}" style="display:block;text-decoration:none;color:inherit">
@@ -78,6 +187,7 @@ async function telaEventos() {
           <div class="linha">${seloTipo(e.tipo)}<span class="selo verde">${e.presentes} de ${e.inscritos} presentes</span></div>
         </div>
       </a>`).join('')}`;
+  cartaoAvisos().catch(() => {});
   $('#novo')?.addEventListener('click', () => {
     abrirJanela(`
       <form id="f-evento">
@@ -162,9 +272,11 @@ async function telaEvento(id) {
           <button class="botao claro" id="salvar-cota">Salvar cota</button>` : ''}
         <a class="pequeno" href="#/parceiros">Cadastrar parceiros</a>
       </div>` : ''}
+    ${ehAdmin() ? '<div id="comunicacao"></div>' : ''}
     <div class="abas">
       <button data-aba="lista" class="ativo">${ev.tipo === 'ingresso' ? 'Ingressos' : 'Inscritos'}</button>
       ${ev.tipo === 'ingresso' && ehAdmin() ? '<button data-aba="venda">Emitir ingresso</button>' : ''}
+      ${ehAdmin() ? '<button data-aba="pos">Depois do evento</button>' : ''}
     </div>
     <div id="aba"></div>`;
 
@@ -185,14 +297,195 @@ async function telaEvento(id) {
     $('#cota').value = r.cota_associado;
     e.target.textContent = 'Cota salva';
   });
-  const abas = { lista: () => abaLista(ev), venda: () => abaVenda(ev) };
+  const abas = { lista: () => abaLista(ev), venda: () => abaVenda(ev), pos: () => abaPosEvento(ev) };
   for (const b of tela.querySelectorAll('.abas button')) {
     b.addEventListener('click', () => {
       tela.querySelectorAll('.abas button').forEach((x) => x.classList.toggle('ativo', x === b));
       abas[b.dataset.aba]();
     });
   }
+  if (ehAdmin()) cartaoComunicacao(ev);
   abaLista(ev);
+}
+
+// Situação dos e-mails do evento e envio de aviso para o celular dos participantes.
+async function cartaoComunicacao(ev) {
+  const e = await api(`/api/eventos/${ev.id}/emails`);
+  const lugar = $('#comunicacao');
+  if (!lugar) return;
+  lugar.innerHTML = `
+    <div class="cartao">
+      <div class="linha entre">
+        <div style="flex:1;min-width:220px">
+          <h3 style="margin-bottom:6px">E-mails aos inscritos</h3>
+          <div class="linha" style="gap:6px">
+            ${e.ligado ? `<span class="selo verde">${e.enviados} enviados</span>${e.pendentes ? `<span class="selo ouro">${e.pendentes} na fila</span>` : ''}${e.erros ? `<span class="selo vermelho">${e.erros} com erro</span>` : ''}`
+              : '<span class="selo vermelho">Envio não configurado</span>'}
+            ${e.sem_email ? `<span class="selo">${e.sem_email} sem e-mail</span>` : ''}
+          </div>
+          <div class="pequeno suave" style="margin-top:6px">${e.ligado ? 'Confirmação na inscrição e lembrete na véspera.' : 'Falta informar a chave do Resend, o remetente e o endereço do painel no servidor.'}
+            ${e.ultimo_erro ? `<br>Último erro: ${esc(e.ultimo_erro)}` : ''}</div>
+        </div>
+        <div class="linha">
+          <button class="botao claro mini" id="ver-modelos">Ver os e-mails</button>
+          <button class="botao claro mini" id="enviar-aviso">Enviar aviso no celular</button>
+        </div>
+      </div>
+    </div>`;
+  $('#enviar-aviso').addEventListener('click', () => formAviso(ev));
+  $('#ver-modelos').addEventListener('click', () => verEmails(ev, 'confirmacao', e.ligado));
+}
+
+// Mostra como cada e-mail vai chegar, com dados de exemplo.
+const MODELOS = [['confirmacao', 'Confirmação'], ['lembrete', 'Lembrete'], ['agradecimento', 'Agradecimento']];
+function verEmails(ev, inicial, ligado) {
+  abrirJanela(`
+    <div class="linha entre"><h2 style="margin:0">Como o e-mail chega</h2><button class="botao claro mini" id="fechar-modelos">Fechar</button></div>
+    <div class="abas" style="margin:12px 0">${MODELOS.map(([t, r]) => `<button type="button" data-modelo="${t}">${r}</button>`).join('')}</div>
+    <iframe id="modelo" class="modelo-email" title="Prévia do e-mail" sandbox="allow-same-origin"></iframe>
+    <div class="linha" style="margin-top:12px">${ligado ? '<button class="botao claro mini" id="teste-email">Enviar teste para o meu e-mail</button>' : '<span class="pequeno suave">Prévia com dados de exemplo. O envio ainda não está configurado.</span>'}<span id="res-teste-email" class="pequeno"></span></div>`);
+  janela.classList.add('larga');
+  janela.addEventListener('close', () => janela.classList.remove('larga'), { once: true });
+  let atual = inicial;
+  const mostrar = async (tipo) => {
+    atual = tipo;
+    dentro.querySelectorAll('[data-modelo]').forEach((b) => b.classList.toggle('ativo', b.dataset.modelo === tipo));
+    $('#res-teste-email').textContent = '';
+    const r = await fetch(`/api/eventos/${ev.id}/email-previa?tipo=${tipo}`);
+    if (atual === tipo && $('#modelo')) $('#modelo').srcdoc = r.ok ? await r.text() : '<p>Não consegui montar a prévia.</p>';
+  };
+  dentro.querySelectorAll('[data-modelo]').forEach((b) => b.addEventListener('click', () => mostrar(b.dataset.modelo)));
+  $('#fechar-modelos').addEventListener('click', () => janela.close());
+  $('#teste-email')?.addEventListener('click', async (e) => {
+    const botao = e.currentTarget;
+    botao.disabled = true;
+    try {
+      const r = await api(`/api/eventos/${ev.id}/email-teste`, { body: { tipo: atual } });
+      $('#res-teste-email').textContent = `Enviado para ${r.para}.`;
+    } catch (x) { $('#res-teste-email').textContent = x.message; }
+    botao.disabled = false;
+  });
+  mostrar(inicial);
+}
+
+// Depois do evento: documentos da apresentação, certificado e agradecimento a quem esteve presente.
+const tamanho = (b) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1).replace('.', ',')} MB`);
+const SUBIR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V5M7.500 9.500L12 5l4.500 4.500"/><path d="M4.500 15v2.500A2.500 2.500 0 0 0 7 20h10a2.500 2.500 0 0 0 2.500-2.500V15"/></svg>';
+
+async function abaPosEvento(ev) {
+  const d = await api(`/api/eventos/${ev.id}/agradecimento`);
+  const aba = $('#aba');
+  if (!aba || !tela.querySelector('.abas [data-aba="pos"].ativo')) return;
+  const c = d.config;
+  const total = d.materiais.reduce((s, m) => s + m.tamanho, 0);
+  const presentes = d.presentes_com_email + d.presentes_sem_email;
+  const aEnviar = d.a_enviar + d.erros;
+  aba.innerHTML = `
+    <div class="cartao">
+      <h2>Documentos da apresentação</h2>
+      <p class="suave">O que for anexado aqui segue no e-mail de agradecimento.</p>
+      <label class="soltar" id="soltar">${SUBIR}<b>Arraste os arquivos ou toque para escolher</b>
+        <span class="pequeno suave">PDF, PowerPoint, Keynote, Word, Excel ou imagem · até 25 MB cada</span>
+        <input type="file" id="material" multiple accept=".pdf,.ppt,.pptx,.key,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png" hidden></label>
+      <div id="res-material"></div>
+      ${d.materiais.map((m) => {
+        const ext = m.nome.split('.').pop().toUpperCase().slice(0, 4);
+        return `<div class="arquivo"><span class="extensao" data-ext="${esc(ext)}">${esc(ext)}</span>
+          <div class="info"><a href="/api/materiais/${m.id}">${esc(m.nome)}</a><span class="suave pequeno">${tamanho(m.tamanho)}</span></div>
+          <button type="button" class="botao perigo mini" data-tirar="${m.id}">Remover</button></div>`;
+      }).join('')}
+      ${total ? `<p class="pequeno suave" style="margin:10px 0 0">${total <= d.anexo_maximo ? 'Os arquivos vão anexados ao e-mail e também como link.' : `Somam ${tamanho(total)}: acima de ${tamanho(d.anexo_maximo)} o e-mail leva só os botões para baixar.`}</p>` : ''}
+    </div>
+    <form id="f-agradecimento">
+      <div class="cartao">
+        <h2>Certificado de participação</h2>
+        <label class="marcar"><input type="checkbox" name="certificado" ${c.certificado ? 'checked' : ''}><span>Enviar o certificado em PDF junto com o agradecimento</span></label>
+        <label style="max-width:220px">Carga horária <span class="opcional">(horas)</span><input type="text" name="horas" inputmode="numeric" value="${c.horas || ''}"></label>
+        ${[['', 'Primeira assinatura'], ['2', 'Segunda assinatura']].map(([n, titulo]) => `
+          <fieldset class="assinatura">
+            <legend>${titulo}${n ? ' <span class="opcional">(opcional)</span>' : ''}</legend>
+            <div class="grade">
+              <label>Escolher da diretoria
+                <select data-assina="${n}"><option value="">Outra pessoa (digitar)</option>
+                  ${d.diretoria.map((g) => `<optgroup label="${esc(g.grupo)}">${g.pessoas.map((x) =>
+                    `<option value="${esc(x.nome)}" data-cargo="${esc(x.cargo)}" ${x.nome === c[`assinante${n}`] ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</optgroup>`).join('')}
+                </select></label>
+              <label>Nome <input type="text" name="assinante${n}" maxlength="80" value="${esc(c[`assinante${n}`])}"></label>
+              <label>Cargo <input type="text" name="cargo${n}" maxlength="80" value="${esc(c[`cargo${n}`])}"></label>
+            </div>
+          </fieldset>`).join('')}
+        <div class="linha">
+          <button class="botao claro" type="button" data-pdf="certificado-previa">Ver modelo em PDF</button>
+          <button class="botao claro" type="button" data-pdf="certificados.pdf" ${presentes ? '' : 'disabled'}>Gerar PDF dos ${presentes} presente(s)</button>
+        </div>
+      </div>
+      <div class="cartao">
+        <div class="linha entre"><h2 style="margin:0">E-mail de agradecimento</h2>
+          <span class="linha" style="gap:6px">${d.enviados ? `<span class="selo verde">${d.enviados} enviados</span>` : ''}${d.pendentes ? `<span class="selo ouro">${d.pendentes} na fila</span>` : ''}${d.erros ? `<span class="selo vermelho">${d.erros} com erro</span>` : ''}</span></div>
+        <label style="margin-top:14px">Assunto <input type="text" name="assunto" maxlength="120" value="${esc(c.assunto)}" placeholder="Obrigado pela presença: ${esc(ev.nome)}"></label>
+        <label>Mensagem <textarea name="mensagem" rows="5" maxlength="2000" placeholder="Foi uma alegria ter você no evento ${esc(ev.nome)}. Obrigado por participar!">${esc(c.mensagem)}</textarea></label>
+        <div class="aviso erro aviso-form" hidden></div>
+        <div id="res-agradecimento"></div>
+        <div class="linha">
+          <button class="botao claro" type="submit">Salvar</button>
+          <button class="botao claro" type="button" id="ver-agradecimento">Ver como o e-mail fica</button>
+          <button class="botao" type="button" id="enviar-agradecimento" ${d.ligado && aEnviar ? '' : 'disabled'}>Enviar para ${aEnviar} presente(s)</button>
+        </div>
+        <p class="pequeno suave" style="margin-bottom:0">${d.ligado ? 'Vai só para quem confirmou presença; cada pessoa recebe uma vez.' : 'O envio de e-mail ainda não está configurado no servidor.'}${d.presentes_sem_email ? ` ${d.presentes_sem_email} presente(s) sem e-mail.` : ''}</p>
+      </div>
+    </form>`;
+  const form = $('#f-agradecimento');
+  const erro = (x) => { $('#res-agradecimento').innerHTML = erroHtml(x); };
+  const salvar = () => api(`/api/eventos/${ev.id}/agradecimento`, { method: 'PUT', body: { ...dadosForm(form), certificado: form.certificado.checked } });
+  aoEnviar(form, async () => { await salvar(); $('#res-agradecimento').innerHTML = '<div class="aviso ok">Salvo.</div>'; });
+  // Escolher alguém da diretoria preenche nome e cargo.
+  aba.querySelectorAll('[data-assina]').forEach((s) => s.addEventListener('change', () => {
+    const n = s.dataset.assina;
+    form.elements[`assinante${n}`].value = s.value;
+    form.elements[`cargo${n}`].value = s.selectedOptions[0].dataset.cargo || '';
+  }));
+
+  // PDF: salva o que está na tela e abre em outra guia (a guia é aberta no próprio toque).
+  aba.querySelectorAll('[data-pdf]').forEach((b) => b.addEventListener('click', async () => {
+    const guia = window.open('', '_blank');
+    const endereco = `/api/eventos/${ev.id}/${b.dataset.pdf}`;
+    try { await salvar(); if (guia) guia.location = endereco; else location.href = endereco; } catch (x) { guia?.close(); erro(x); }
+  }));
+  $('#ver-agradecimento').addEventListener('click', async () => {
+    try { await salvar(); verEmails(ev, 'agradecimento', d.ligado); } catch (x) { erro(x); }
+  });
+
+  const anexar = async (arquivos) => {
+    const aviso = $('#res-material');
+    try {
+      await salvar();
+      for (const [i, f] of [...arquivos].entries()) {
+        aviso.innerHTML = `<div class="aviso atencao">Enviando ${i + 1} de ${arquivos.length}: ${esc(f.name)}</div>`;
+        await api(`/api/eventos/${ev.id}/materiais?nome=${encodeURIComponent(f.name)}`, { raw: f });
+      }
+      await abaPosEvento(ev);
+    } catch (x) {
+      await abaPosEvento(ev);
+      $('#res-material').innerHTML = erroHtml(x);
+    }
+  };
+  $('#material').addEventListener('change', (e) => { if (e.target.files.length) anexar(e.target.files); });
+  const soltar = $('#soltar');
+  for (const nome of ['dragenter', 'dragover']) soltar.addEventListener(nome, (e) => { e.preventDefault(); soltar.classList.add('em-cima'); });
+  soltar.addEventListener('dragleave', () => soltar.classList.remove('em-cima'));
+  soltar.addEventListener('drop', (e) => {
+    e.preventDefault();
+    soltar.classList.remove('em-cima');
+    if (e.dataTransfer.files.length) anexar(e.dataTransfer.files);
+  });
+  aba.querySelectorAll('[data-tirar]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Remover este arquivo?')) return;
+    try { await salvar(); await api(`/api/materiais/${b.dataset.tirar}`, { method: 'DELETE' }); await abaPosEvento(ev); } catch (x) { erro(x); }
+  }));
+  $('#enviar-agradecimento').addEventListener('click', async () => {
+    if (!confirm(`Enviar o agradecimento para ${aEnviar} presente(s)? Confira os documentos e a mensagem antes.`)) return;
+    try { await salvar(); await api(`/api/eventos/${ev.id}/agradecimento/enviar`, { method: 'POST' }); await abaPosEvento(ev); } catch (x) { erro(x); }
+  });
 }
 
 function seloAssociado(p) {
@@ -204,6 +497,9 @@ function seloAssociado(p) {
   return p.associado_hoje ? '<span class="selo ouro">Associado</span>' : '<span class="selo">Não associado</span>';
 }
 
+// Por onde a presença foi confirmada.
+const VIA = { portaria: 'recepção', entrada: 'QR da entrada', inscricao: 'inscrição no local' };
+
 async function abaLista(ev) {
   const aba = $('#aba');
   aba.innerHTML = `
@@ -212,7 +508,7 @@ async function abaLista(ev) {
       ${ehAdmin() ? `<a class="botao claro" href="/api/eventos/${ev.id}/exportar.csv">Baixar planilha</a>` : ''}
     </div>
     <div class="cartao rolagem" style="padding:6px 10px"><table>
-      <thead><tr><th>Nome</th><th>CPF</th><th>Empresa</th><th>${ev.tipo === 'ingresso' ? 'Ingresso' : 'Associado'}</th>${ev.tipo === 'ingresso' ? '<th>Cota de</th><th>Selfie</th>' : ''}<th>Presença</th></tr></thead>
+      <thead><tr><th>Nome</th><th>CPF</th><th>Empresa</th><th>${ev.tipo === 'ingresso' ? 'Ingresso' : 'Associado'}</th>${ev.tipo === 'ingresso' ? '<th>Cota de</th><th>Selfie</th>' : ''}<th>Presença</th><th>WhatsApp</th></tr></thead>
       <tbody id="linhas"></tbody>
     </table></div>`;
   const carregar = async () => {
@@ -225,13 +521,16 @@ async function abaLista(ev) {
           <td>${esc(p.empresa || '')}</td>
           <td>${seloAssociado(p)}</td>
           ${ev.tipo === 'ingresso' ? `<td>${esc(p.associacao_nome || '')}</td><td>${p.tem_foto ? '<span class="selo verde">Enviada</span>' : '<span class="selo vermelho">Pendente</span>'}</td>` : ''}
-          <td>${p.status === 'cancelado' ? 'Cancelado' : p.checkin_em ? `<span class="selo verde">${esc(fmtHora(p.checkin_em))}</span>` : '<span class="suave">—</span>'}</td>
+          <td>${p.status === 'cancelado' ? 'Cancelado' : p.checkin_em ? `<span class="selo verde">${esc(fmtHora(p.checkin_em))}</span>${VIA[p.checkin_via] ? ` <span class="suave pequeno">${VIA[p.checkin_via]}</span>` : ''}` : '<span class="suave">—</span>'}</td>
+          <td>${p.status === 'cancelado' ? '' : `<button class="botao claro mini" data-copiar-msg="${p.id}">Copiar mensagem</button>`}</td>
         </tr>`).join('')
-      : '<tr><td colspan="7" class="suave">Ninguém por aqui ainda.</td></tr>';
+      : '<tr><td colspan="8" class="suave">Ninguém por aqui ainda.</td></tr>';
   };
   let espera;
   $('#busca').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(carregar, 250); });
   $('#linhas').addEventListener('click', (e) => {
+    const msg = e.target.closest('[data-copiar-msg]');
+    if (msg) return copiarMensagem(msg, msg.dataset.copiarMsg);
     const tr = e.target.closest('tr[data-id]');
     if (tr) fichaParticipante(tr.dataset.id, ev, carregar);
   });
@@ -243,8 +542,8 @@ const camposPessoa = (prefixo = '') => `
     <label>Nome completo <input type="text" name="${prefixo}nome" required></label>
     <label>CPF <input type="text" name="${prefixo}cpf" inputmode="numeric" data-mascara="cpf" required></label>
     <label>Celular com DDD <input type="tel" name="${prefixo}telefone" inputmode="numeric" data-mascara="tel" required></label>
-    <label>E-mail <span class="opcional">(opcional)</span><input type="email" name="${prefixo}email"></label>
-    <label>Corretora ou empresa <span class="opcional">(opcional)</span><input type="text" name="${prefixo}empresa"></label>
+    <label>E-mail <input type="email" name="${prefixo}email" required></label>
+    <label>Corretora <input type="text" name="${prefixo}empresa" minlength="2" required></label>
     <label>CNPJ da empresa <span class="opcional">(opcional)</span><input type="text" name="${prefixo}cnpj" inputmode="numeric" data-mascara="cnpj"></label>
   </div>`;
 const pessoaDe = (d, prefixo = '') => ({
@@ -289,12 +588,6 @@ function ligarCategoria(form, ev, ignorarId = 0) {
 }
 const vinculoDe = (d) => ({ categoria: d.categoria, associacao: d.associacao, acompanhante: d.vinculo !== 'proprio' });
 
-function linkWhats(p, evNome) {
-  const convite = `${location.origin}/i/${p.token}`;
-  const msg = `Olá, ${p.nome.split(' ')[0]}! Aqui é do Sincor-GO. Seu ingresso para "${evNome}" está neste link. Abra, envie sua selfie e guarde o QR Code para a entrada: ${convite}`;
-  return { convite, whats: `https://wa.me/55${p.telefone}?text=${encodeURIComponent(msg)}` };
-}
-
 function abaVenda(ev) {
   const aba = $('#aba');
   aba.innerHTML = `
@@ -327,7 +620,8 @@ function abaVenda(ev) {
       ? { nome: titular.nome, cpf: titular.cpf, telefone: titular.telefone }
       : { nome: d.c_nome, cpf: d.c_cpf, telefone: d.c_telefone };
     const r = await api(`/api/eventos/${ev.id}/ingressos`, { body: { titular, comprador, ...vinculoDe(d) } });
-    const { convite, whats } = linkWhats(r.participante, ev.nome);
+    const convite = `${location.origin}/i/${r.participante.token}`;
+    const msg = await api(`/api/participantes/${r.participante.id}/mensagem`);
     $('#f-venda').reset();
     $('#comprador').hidden = true;
     $('#bloco-assoc').hidden = false;
@@ -338,10 +632,12 @@ function abaVenda(ev) {
         <p>Envie o convite ao titular. Ele abre o link, tira a selfie e recebe o QR Code.</p>
         <code class="link">${esc(convite)}</code>
         <div class="linha" style="margin-top:12px">
-          <a class="botao" href="${esc(whats)}" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+          <a class="botao" href="${esc(msg.link)}" target="_blank" rel="noopener">Abrir no WhatsApp</a>
+          <button class="botao claro" id="copiar-msg">Copiar mensagem</button>
           <button class="botao claro" id="copiar-convite">Copiar link</button>
         </div>
       </div>`;
+    $('#copiar-msg').addEventListener('click', (e) => copiarMensagem(e.currentTarget, r.participante.id));
     $('#copiar-convite').addEventListener('click', async (e) => {
       await navigator.clipboard.writeText(convite);
       e.target.textContent = 'Copiado!';
@@ -354,7 +650,7 @@ async function fichaParticipante(id, ev, aoMudar) {
   const f = await api(`/api/participantes/${id}`);
   const p = f.participante;
   const ingresso = ev.tipo === 'ingresso';
-  const { convite, whats } = linkWhats(p, ev.nome);
+  const convite = `${location.origin}/i/${p.token}`;
   const acao = (rotulo, nome, classe = 'claro') => `<button class="botao ${classe} mini" data-acao="${nome}">${rotulo}</button>`;
   abrirJanela(`
     <div class="linha" style="align-items:flex-start;flex-wrap:nowrap">
@@ -368,7 +664,7 @@ async function fichaParticipante(id, ev, aoMudar) {
           <dt>CPF</dt><dd>${esc(fmtCpf(p.cpf))}</dd>
           <dt>Celular</dt><dd>${esc(fmtTel(p.telefone))}</dd>
           ${p.email ? `<dt>E-mail</dt><dd>${esc(p.email)}</dd>` : ''}
-          ${p.empresa ? `<dt>Empresa</dt><dd>${esc(p.empresa)}</dd>` : ''}
+          ${p.empresa ? `<dt>Corretora</dt><dd>${esc(p.empresa)}</dd>` : ''}
           ${p.cnpj ? `<dt>CNPJ</dt><dd>${esc(fmtDoc(p.cnpj))}</dd>` : ''}
           ${p.associacao_doc ? `<dt>Cota de</dt><dd>${esc(p.associacao_nome || 'fora da lista')} · ${esc(fmtDoc(p.associacao_doc))} · ${p.acompanhante ? 'acompanhante' : 'o próprio'}</dd>` : ''}
           ${ingresso ? `<dt>Comprador</dt><dd>${esc(p.comprador_nome || '')}${p.comprador_cpf ? ` · ${esc(fmtCpf(p.comprador_cpf))}` : ''}</dd>` : ''}
@@ -383,8 +679,11 @@ async function fichaParticipante(id, ev, aoMudar) {
       <h3 style="margin-top:14px">Convite</h3>
       <code class="link">${esc(convite)}</code>
       <div class="linha" style="margin-top:10px">
-        <a class="botao mini" href="${esc(whats)}" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+        <a class="botao mini" id="abrir-whats" target="_blank" rel="noopener">Abrir no WhatsApp</a>
+        ${acao('Copiar mensagem', 'mensagem')}
         ${acao('Copiar link', 'copiar')}
+        ${ehAdmin() && p.email ? acao('Reenviar e-mail', 'email') : ''}
+        ${ehAdmin() && p.checkin_em ? `<a class="botao claro mini" href="/api/participantes/${p.id}/certificado" target="_blank" rel="noopener">Certificado em PDF</a>` : ''}
       </div>` : ''}
     <div id="ficha-erro"></div>
     <div class="linha" style="margin-top:18px;border-top:1px solid var(--borda);padding-top:14px">
@@ -396,10 +695,22 @@ async function fichaParticipante(id, ev, aoMudar) {
       <button class="botao claro mini" style="margin-left:auto" onclick="this.closest('dialog').close()">Fechar</button>
     </div>`);
 
+  if (p.status === 'ativo') {
+    api(`/api/participantes/${p.id}/mensagem`).then((m) => { const el = $('#abrir-whats'); if (el) el.href = m.link; }).catch(() => {});
+  }
   dentro.querySelectorAll('[data-acao]').forEach((b) => b.addEventListener('click', async () => {
     const a = b.dataset.acao;
+    if (a === 'mensagem') return copiarMensagem(b, p.id);
     if (a === 'copiar') { await navigator.clipboard.writeText(convite); b.textContent = 'Copiado!'; return; }
     if (a === 'transferir') return formRepasse(p, ev, aoMudar);
+    if (a === 'email') {
+      try {
+        await api(`/api/participantes/${p.id}/email`, { method: 'POST' });
+        b.textContent = 'E-mail na fila';
+        b.disabled = true;
+      } catch (e) { $('#ficha-erro').innerHTML = erroHtml(e); }
+      return;
+    }
     if (a === 'cancelar' && !confirm(`Cancelar ${ingresso ? 'o ingresso' : 'a inscrição'} de ${p.nome}? O QR Code deixa de valer.`)) return;
     if (a === 'resetar-foto' && !confirm('Apagar a selfie atual? O titular terá de enviar outra para ver o QR Code.')) return;
     try {
@@ -646,6 +957,7 @@ async function telaVotacao(id, abaInicial = 'indicados') {
         <div class="cartao">
           <h3>Como conferir</h3>
           <p class="suave" style="margin:0 0 10px">Consulte o CPF ou CNPJ na busca de corretores da SUSEP e marque <b>Válido</b> se o registro estiver ativo. Só votos de eleitores válidos entram na apuração. Esta tela nunca mostra em quem a pessoa votou.</p>
+          ${v.contestados ? `<div class="aviso atencao">${v.contestados} voto(s) contestado(s): a pessoa avisou que não reconhece o voto. Ligue no celular informado e escolha <b>Anular</b> ou <b>Manter voto</b>.</div>` : ''}
           <div class="linha" style="align-items:flex-end">
             <label style="margin:0">Ou valide em lote com uma planilha de registros ativos (CPF/CNPJ)
               <input type="file" id="planilha" accept=".xlsx,.csv,.txt" ${v.lacrada ? 'disabled' : ''} style="display:block;margin-top:4px"></label>
@@ -663,12 +975,17 @@ async function telaVotacao(id, abaInicial = 'indicados') {
       const carregar = async () => {
         const lista = await api(`/api/votacoes/${v.id}/eleitores?busca=${encodeURIComponent($('#busca').value)}&situacao=${$('#filtro').value}`);
         $('#linhas').innerHTML = lista.length ? lista.map((e) => `
-          <tr><td><b>${esc(e.nome)}</b>${e.associado ? ' <span class="selo">associado</span>' : ''}</td>
+          <tr><td><b>${esc(e.nome)}</b>${e.associado ? ' <span class="selo">associado</span>' : ''}
+              ${e.contestacao ? `<div class="alerta-voto"><span class="selo vermelho">Voto contestado</span> ${esc(e.contestacao.nome)} · ${esc(fmtTel(e.contestacao.telefone))}</div>` : ''}
+              ${e.mesmo_celular >= 2 ? `<div class="alerta-voto"><span class="selo ouro">Celular em ${e.mesmo_celular + 1} votos</span></div>` : ''}
+              ${e.celular_diferente ? '<div class="alerta-voto"><span class="selo ouro">Celular diferente do cadastro</span></div>' : ''}</td>
             <td><button class="botao claro mini" data-copiar="${esc(e.documento)}" title="Copiar para consultar na SUSEP">${esc(fmtDoc(e.documento))}</button></td>
             <td>${esc(e.susep)}</td><td>${esc(fmtTel(e.telefone))}</td><td>${sit[e.situacao]}</td>
             <td style="text-align:right;white-space:nowrap">${v.lacrada ? '' : `
               ${e.situacao !== 'validado' ? `<button class="botao mini" data-id="${e.id}" data-sit="validado">Válido</button>` : ''}
-              ${e.situacao !== 'recusado' ? `<button class="botao perigo mini" data-id="${e.id}" data-sit="recusado">Recusar</button>` : ''}`}</td></tr>`).join('')
+              ${e.situacao !== 'recusado' ? `<button class="botao perigo mini" data-id="${e.id}" data-sit="recusado">Recusar</button>` : ''}
+              ${e.contestacao ? `<button class="botao claro mini" data-id="${e.id}" data-manter>Manter voto</button>` : ''}
+              <button class="botao perigo mini" data-id="${e.id}" data-anular="${esc(e.nome)}">Anular</button>`}</td></tr>`).join('')
           : '<tr><td colspan="6" class="suave">Nenhum eleitor aqui.</td></tr>';
       };
       let espera;
@@ -677,6 +994,17 @@ async function telaVotacao(id, abaInicial = 'indicados') {
       $('#linhas').addEventListener('click', async (ev) => {
         const c = ev.target.closest('[data-copiar]');
         if (c) { await navigator.clipboard.writeText(c.dataset.copiar); return; }
+        const an = ev.target.closest('[data-anular]');
+        if (an) {
+          if (!confirm(`Anular o voto de ${an.dataset.anular}?\n\nA cédula é apagada sem ser mostrada e este CPF/CNPJ fica livre para votar de novo. Não dá para desfazer.`)) return;
+          await api(`/api/vot-eleitores/${an.dataset.id}/anular`, { method: 'POST' });
+          return telaVotacao(id, 'eleitores');
+        }
+        const mt = ev.target.closest('[data-manter]');
+        if (mt) {
+          await api(`/api/vot-eleitores/${mt.dataset.id}/manter`, { method: 'POST' });
+          return telaVotacao(id, 'eleitores');
+        }
         const b = ev.target.closest('[data-sit]');
         if (!b) return;
         await api(`/api/vot-eleitores/${b.dataset.id}/situacao`, { body: { situacao: b.dataset.sit } });
@@ -799,19 +1127,19 @@ async function telaParceiros() {
             <input type="file" id="logo" accept="image/*" style="display:block;margin-top:4px">
           </label>
         </div>
-        <div><div class="pequeno suave" style="margin-bottom:4px">Prévia</div><div id="previa"></div></div>
+        <div class="previa-form"><div class="pequeno suave" style="margin-bottom:4px">Prévia</div><div id="previa"></div></div>
       </div>
       <div class="aviso erro aviso-form" hidden></div>
       <div class="linha"><button class="botao" type="submit">Salvar parceiro</button>
       <button class="botao claro" type="button" id="limpar" hidden>Cancelar edição</button></div>
     </form>
-    <div class="grade">
+    <div class="grade-parceiros">
       ${lista.map((p) => `
-        <div class="cartao" style="margin:0">
+        <div class="cartao cartao-parceiro">
           ${previaTema(p)}
-          <div class="linha entre" style="margin-top:12px"><b>${esc(p.nome)}</b>
-            <span class="linha" style="gap:6px"><button class="botao claro mini" data-editar="${p.id}">Editar</button>
-            <button class="botao perigo mini" data-remover="${p.id}">Remover</button></span></div>
+          <div class="nome">${esc(p.nome)}</div>
+          <div class="acoes"><button class="botao claro mini" data-editar="${p.id}">Editar</button>
+            <button class="botao perigo mini" data-remover="${p.id}">Remover</button></div>
         </div>`).join('')}
     </div>`;
   const form = $('#f-parceiro');
@@ -844,7 +1172,7 @@ async function telaParceiros() {
   $('#limpar').addEventListener('click', telaParceiros);
   $('#iniciais').addEventListener('click', async () => {
     const r = await api('/api/parceiros/iniciais', { method: 'POST' });
-    if (r.novos) telaParceiros(); else $('#iniciais').textContent = 'Todos já estão cadastrados';
+    if (r.novos || r.completados) telaParceiros(); else $('#iniciais').textContent = 'Todos já estão cadastrados';
   });
   tela.querySelectorAll('[data-remover]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Remover este parceiro? Os eventos que o usam voltam ao visual padrão do Sincor-GO.')) return;
@@ -854,6 +1182,111 @@ async function telaParceiros() {
   aoEnviar(form, async (d) => {
     await api('/api/parceiros', { body: { ...d, logo } });
     telaParceiros();
+  });
+}
+
+// ---------- WhatsApp ----------
+let relogioWhats;
+const ESTADOS_WHATS = {
+  open: ['verde', 'Conectado'], connecting: ['ouro', 'Aguardando leitura do QR Code'], close: ['vermelho', 'Desconectado'],
+  inexistente: ['vermelho', 'Desconectado'], indisponivel: ['vermelho', 'Sem comunicação com o Evolution'], nao_configurado: ['vermelho', 'Não configurado'],
+};
+const fmtNumero = (n) => (n ? `+${n.slice(0, 2)} ${fmtTel(n.slice(2))}` : '');
+const duracao = (seg) => (seg < 3600 ? `${Math.ceil(seg / 60)} min` : `${Math.floor(seg / 3600)} h ${Math.ceil((seg % 3600) / 60)} min`);
+
+async function telaWhatsApp() {
+  clearTimeout(relogioWhats);
+  const w = await api('/api/whatsapp');
+  const [cor, rotulo] = ESTADOS_WHATS[w.estado] || ESTADOS_WHATS.close;
+  tela.innerHTML = `
+    <h1>WhatsApp do sindicato</h1>
+    <p class="suave">O painel envia a confirmação na inscrição e o lembrete no dia do evento, uma mensagem a cada ${w.intervalo} segundos, das ${w.janela[0]}h às ${w.janela[1]}h.</p>
+    <div class="cartao">
+      <div class="linha entre">
+        <div><h3 style="margin-bottom:6px">Conexão</h3><span class="selo ${cor}" id="estado-whats">${rotulo}</span>
+          ${w.numero ? ` <b>${esc(fmtNumero(w.numero))}</b>` : ''}</div>
+        <div class="linha">
+          ${w.configurado && w.estado !== 'open' ? '<button class="botao" id="conectar">Gerar QR Code</button>' : ''}
+          ${w.estado === 'open' ? '<button class="botao perigo" id="desconectar">Desconectar</button>' : ''}
+        </div>
+      </div>
+      ${w.detalhe ? `<div class="aviso erro">${esc(w.detalhe)}</div>` : ''}
+      ${!w.configurado ? '<div class="aviso atencao">Falta informar no servidor o endereço e a chave do Evolution (EVOLUTION_URL e EVOLUTION_API_KEY). Veja o README.</div>' : ''}
+      <div id="area-qr"></div>
+      <div id="erro-whats"></div>
+    </div>
+    ${w.configurado ? `
+    <div class="cartao">
+      <div class="linha entre">
+        <div style="flex:1;min-width:220px"><h3 style="margin-bottom:6px">Envio automático</h3>
+          <span class="selo ${w.ativo ? 'verde' : 'ouro'}">${w.ativo ? 'Ligado' : 'Pausado'}</span>
+          <div class="pequeno suave" style="margin-top:6px">Lembrete a partir das ${w.hora_lembrete}h do dia do evento. Limite de ${w.limite_dia} mensagens por dia.</div></div>
+        <button class="botao ${w.ativo ? 'claro' : ''}" id="alternar-envio">${w.ativo ? 'Pausar' : 'Ligar envio automático'}</button>
+      </div>
+      ${!w.url_publica ? '<div class="aviso atencao">Falta o endereço público do painel (URL_PUBLICA): sem ele o link do convite não funciona.</div>' : ''}
+      <div class="numeros" style="margin-top:14px">
+        <div class="numero"><b>${w.hoje}</b><span>enviadas hoje</span></div>
+        <div class="numero"><b>${w.pendentes}</b><span>na fila${w.pendentes ? ` (cerca de ${duracao(w.pendentes * w.intervalo)})` : ''}</span></div>
+        <div class="numero"><b>${w.erros}</b><span>com erro</span></div>
+      </div>
+      ${w.ultimo_erro ? `<p class="pequeno suave">Último erro: ${esc(w.ultimo_erro)}</p>` : ''}
+    </div>
+    ${w.estado === 'open' ? `
+    <form class="cartao" id="f-teste">
+      <h3>Mensagem de teste</h3>
+      <label>Seu celular com DDD <input type="tel" name="telefone" inputmode="numeric" data-mascara="tel" required></label>
+      <div class="aviso erro aviso-form" hidden></div>
+      <button class="botao claro" type="submit">Enviar teste</button> <span id="res-teste" class="pequeno"></span>
+    </form>` : ''}` : ''}
+    <div class="aviso atencao">A conexão por QR Code não é a API oficial do WhatsApp. O intervalo e o limite reduzem o risco de bloqueio, mas não o eliminam. Use um número do sindicato dedicado a isso, que já tenha conversas, e nunca o número pessoal de alguém.</div>`;
+  mascaras(tela);
+  const erro = (e) => { $('#erro-whats').innerHTML = erroHtml(e); };
+  $('#alternar-envio')?.addEventListener('click', async () => {
+    if (!w.ativo && w.pendentes && !confirm(`Há ${w.pendentes} mensagem(ns) na fila. Ligar o envio agora?`)) return;
+    try { await api('/api/whatsapp/envio', { body: { ativo: !w.ativo } }); telaWhatsApp(); } catch (e) { erro(e); }
+  });
+  $('#desconectar')?.addEventListener('click', async () => {
+    if (!confirm('Desconectar o WhatsApp? O envio automático para e é preciso ler um QR Code novo.')) return;
+    try { await api('/api/whatsapp/desconectar', { method: 'POST' }); telaWhatsApp(); } catch (e) { erro(e); }
+  });
+  const form = $('#f-teste');
+  if (form) aoEnviar(form, async (d) => { await api('/api/whatsapp/teste', { body: d }); $('#res-teste').textContent = 'Enviada.'; });
+
+  // Mostra o QR Code, renova a cada 30 segundos e acompanha até conectar.
+  $('#conectar')?.addEventListener('click', async (ev) => {
+    ev.currentTarget.hidden = true;
+    $('#erro-whats').innerHTML = '';
+    let tentativa = 0;
+    const aqui = () => location.hash === '#/whatsapp' && $('#area-qr');
+    const renovar = async () => {
+      if (!aqui()) return;
+      if (tentativa >= 6) {
+        $('#area-qr').innerHTML = '<div class="aviso atencao">O QR Code expirou. <button class="botao claro mini" id="outro">Gerar de novo</button></div>';
+        $('#outro').addEventListener('click', () => { tentativa = 0; renovar(); });
+        return;
+      }
+      tentativa++;
+      try {
+        const r = await api('/api/whatsapp/conectar', { method: 'POST' });
+        if (r.estado === 'open') return telaWhatsApp();
+        if (!aqui()) return;
+        $('#estado-whats').className = 'selo ouro';
+        $('#estado-whats').textContent = 'Aguardando leitura do QR Code';
+        $('#area-qr').innerHTML = r.qr
+          ? `<div class="qr-whats"><img src="${esc(r.qr)}" alt="QR Code para conectar o WhatsApp" width="280" height="280">
+              <ol><li>No celular do sindicato, abra o WhatsApp.</li><li>Toque em <b>Aparelhos conectados</b> › <b>Conectar um aparelho</b>.</li><li>Aponte a câmera para este código.</li></ol></div>`
+          : '<div class="aviso atencao">Preparando o QR Code…</div>';
+      } catch (e) { erro(e); return; }
+      const vigiar = async (voltas) => {
+        if (!aqui()) return;
+        const s = await api('/api/whatsapp').catch(() => null);
+        if (s?.estado === 'open') return telaWhatsApp();
+        if (voltas >= 10) return renovar();
+        relogioWhats = setTimeout(() => vigiar(voltas + 1), 3000);
+      };
+      relogioWhats = setTimeout(() => vigiar(1), 3000);
+    };
+    renovar();
   });
 }
 
@@ -890,10 +1323,19 @@ async function telaEquipe() {
 }
 
 // ---------- Navegação ----------
+const glifo = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const GLIFO = {
+  eventos: glifo('<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.500 10h17"/>'),
+  votacoes: glifo('<path d="M5 13.500V19a1.500 1.500 0 0 0 1.500 1.500h11A1.500 1.500 0 0 0 19 19v-5.500"/><path d="M3.500 13.500h17"/><path d="M9 9.500l2.200 2.200L15.500 7"/><rect x="7" y="3.500" width="10" height="10" rx="1.500"/>'),
+  associados: glifo('<circle cx="9" cy="9" r="3.500"/><path d="M2.500 19.500c.8-3.200 3.300-4.800 6.500-4.800s5.700 1.600 6.500 4.800"/><path d="M16 5.800a3.300 3.300 0 0 1 0 6.400M18.500 15.200c1.600.700 2.600 2.100 3 4.300"/>'),
+  parceiros: glifo('<path d="M12 3.500l7 2.800v5.200c0 4.300-2.900 7.600-7 9-4.100-1.400-7-4.700-7-9V6.300z"/><path d="M9 12l2.200 2.200L15 10.300"/>'),
+  whatsapp: glifo('<path d="M4 20l1.300-4.200A8 8 0 1 1 8.500 19z"/><path d="M9.200 8.800c-.200 2.900 3 6.200 5.900 6l.900-1.500-2-1-.900.900c-1.100-.400-2.100-1.400-2.600-2.500l.900-.9-.900-2z"/>'),
+  equipe: glifo('<circle cx="12" cy="8.500" r="3.500"/><path d="M5 20c.9-3.600 3.600-5.300 7-5.300s6.100 1.700 7 5.300"/>'),
+};
 async function rota() {
   if (janela.open) janela.close();
   const [, secao, id] = location.hash.split('/');
-  const telas = { eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id), associados: telaAssociados, parceiros: telaParceiros, equipe: telaEquipe };
+  const telas = { eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id), associados: telaAssociados, parceiros: telaParceiros, whatsapp: telaWhatsApp, equipe: telaEquipe };
   const atual = telas[secao] && (ehAdmin() || ['eventos', 'evento'].includes(secao)) ? secao : 'eventos';
   document.querySelectorAll('#menu a').forEach((a) => a.classList.toggle('ativo', a.dataset.secao === ({ evento: 'eventos', votacao: 'votacoes' }[atual] || atual)));
   try {
@@ -911,14 +1353,18 @@ async function iniciar() {
     return telaLogin();
   }
   $('#topo').hidden = false;
+  document.body.classList.remove('entrada');
   $('#quem').textContent = eu.nome;
-  $('#menu').innerHTML = [['eventos', 'Eventos'], ...(ehAdmin() ? [['votacoes', 'Votações'], ['associados', 'Associados'], ['parceiros', 'Parceiros'], ['equipe', 'Equipe']] : [])]
-    .map(([s, r]) => `<a href="#/${s}" data-secao="${s}">${r}</a>`).join('');
+  $('#menu').innerHTML = [['eventos', 'Eventos'], ...(ehAdmin() ? [['votacoes', 'Votações'], ['associados', 'Associados'], ['parceiros', 'Parceiros'], ['whatsapp', 'WhatsApp'], ['equipe', 'Equipe']] : [])]
+    .map(([s, r]) => `<a href="#/${s}" data-secao="${s}">${GLIFO[s]}<span>${r}</span></a>`).join('');
   rota();
 }
 $('#sair').addEventListener('click', async () => {
+  const assinatura = await assinaturaAtual().catch(() => null);
+  if (assinatura) await api('/api/avisos/sair', { body: { endpoint: assinatura.endpoint } }).catch(() => {});
   await api('/api/logout', { method: 'POST' });
   eu = null;
+  location.hash = '';
   telaLogin();
 });
 window.addEventListener('hashchange', () => { if (eu) rota(); });

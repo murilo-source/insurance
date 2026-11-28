@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/icones/icone-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/icones/icone-180.png">
+<meta name="theme-color" content="#002e5d">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -14,6 +18,7 @@
 <body class="pub">
 <div class="tela">
   <header class="heroi">
+    <div class="marca-casa"><span class="logo-sincor" role="img" aria-label="Sincor-GO"></span></div>
     <div data-parceiro hidden></div>
     <span class="eyebrow" data-eyebrow>Sincor-GO</span>
     <h1 id="nome">&nbsp;</h1>
@@ -23,7 +28,7 @@
   <footer class="rodape">Evento oficial Sincor-GO</footer>
 </div>
 <script type="module">
-import { api, $, esc, fmtQuando, cabecalhoEvento, ilha, icone } from '/comum.js';
+import { api, $, esc, fmtQuando, cabecalhoEvento, ilha, icone, temAvisos, iphoneSemAvisos, assinaturaAtual, ativarAvisos } from '/comum.js';
 const token = location.pathname.split('/')[2] || '';
 const conteudo = $('#conteudo');
 let fotoPronta = null;
@@ -96,8 +101,40 @@ async function carregar() {
             ? 'Uso único. A portaria confere sua foto e seus dados.'
             : 'Só quem confirma presença participa dos sorteios. Guarde este link ou tire um print.'}</p>
         </div>
-      </div></div>`;
+      </div></div>
+      <div id="avisos" style="margin-top:14px"></div>`;
+    ligarAvisos();
   }
+}
+
+// Quem quiser recebe no celular os avisos do evento e o resultado do próprio sorteio.
+async function ligarAvisos() {
+  const lugar = $('#avisos');
+  if (!temAvisos()) {
+    if (iphoneSemAvisos()) lugar.innerHTML = '';
+    return;
+  }
+  lugar.innerHTML = `
+    <button class="cta suave" type="button" id="ativar-avisos"><span>Receber avisos neste celular</span>${ilha()}</button>
+    <div class="nota erro" id="aviso-push" hidden></div>`;
+  const botao = $('#ativar-avisos');
+  const destino = `/api/publico/convite/${encodeURIComponent(token)}/avisos`;
+  const pronto = () => { botao.disabled = true; botao.querySelector('span').textContent = 'Avisos ativados neste celular'; };
+  const atual = Notification.permission === 'granted' && (await assinaturaAtual().catch(() => null));
+  if (atual) await api(destino, { body: { assinatura: atual.toJSON() } }).then(pronto).catch(() => {});
+  botao.addEventListener('click', async () => {
+    const nota = $('#aviso-push');
+    nota.hidden = true;
+    botao.disabled = true;
+    try {
+      await ativarAvisos(destino);
+      pronto();
+    } catch (e) {
+      nota.textContent = e.message;
+      nota.hidden = false;
+      botao.disabled = false;
+    }
+  });
 }
 
 function ligarFoto() {

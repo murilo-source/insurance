@@ -49,16 +49,19 @@ export function validarPessoa(b = {}) {
   const telefone = soDigitos(b.telefone);
   if (telefone.length < 10 || telefone.length > 11) throw new Erro(422, 'Informe o celular com DDD.');
   const email = texto(b.email, 160).toLowerCase();
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Erro(422, 'E-mail inválido.');
+  if (!email) throw new Erro(422, 'Informe o e-mail.');
+  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/.test(email)) throw new Erro(422, 'E-mail inválido.');
+  const empresa = texto(b.empresa, 160);
+  if (empresa.length < 2) throw new Erro(422, 'Informe a corretora.');
   const cnpj = soDigitos(b.cnpj);
   if (cnpj && !cnpjValido(cnpj)) throw new Erro(422, 'CNPJ inválido.');
   return {
     nome,
     cpf,
     telefone,
-    email: email || null,
+    email,
     cnpj: cnpj || null,
-    empresa: texto(b.empresa, 160) || null,
+    empresa,
     susep: texto(b.susep, 40) || null,
   };
 }

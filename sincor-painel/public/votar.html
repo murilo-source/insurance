@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/icones/icone-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/icones/icone-180.png">
+<meta name="theme-color" content="#002e5d">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -14,6 +18,7 @@
 <body class="pub">
 <div class="tela">
   <header class="heroi">
+    <div class="marca-casa"><span class="logo-sincor" role="img" aria-label="Sincor-GO"></span></div>
     <div data-parceiro hidden></div>
     <span class="eyebrow" data-eyebrow>Sincor-GO · Votação</span>
     <h1 id="nome">&nbsp;</h1>
@@ -75,7 +80,55 @@ function telaIdentificacao() {
       topo();
     } catch (e) {
       aviso.textContent = e.message;
+      if (e.status === 409) {
+        // Já existe voto neste documento: quem não reconhece avisa o Sincor-GO.
+        const d = dadosForm(form);
+        aviso.innerHTML = `${esc(e.message)} <button type="button" class="voltar" id="nao-fui-eu" style="display:block;margin:8px 0 0;padding:0">Não fui eu que votei</button>`;
+        $('#nao-fui-eu').addEventListener('click', () => { telaContestacao(d); topo(); });
+      }
       aviso.hidden = false;
+      botao.disabled = false;
+    }
+  });
+}
+
+function telaContestacao(d) {
+  conteudo.innerHTML = folha(`
+    <form id="form">
+      <h2>Não reconhece este voto?</h2>
+      <p class="apoio">Avise o Sincor-GO. A equipe confere com você e, se for o caso, anula o voto e libera um novo.</p>
+      <label class="campo">CPF ou CNPJ
+        <input type="text" name="documento" inputmode="numeric" data-mascara="doc" required value="${esc(fmtDoc(d.documento || ''))}">
+      </label>
+      <label class="campo">Seu nome completo
+        <input type="text" name="nome" autocomplete="name" required value="${esc(d.nome || '')}">
+      </label>
+      <label class="campo">Seu celular com DDD
+        <input type="tel" name="telefone" inputmode="numeric" data-mascara="tel" autocomplete="tel" placeholder="(62) 90000-0000" required value="${esc(d.telefone || '')}">
+      </label>
+      <div id="aviso" class="nota erro" hidden></div>
+      <button class="cta" type="submit"><span>Avisar o Sincor-GO</span>${ilha()}</button>
+      <button type="button" class="voltar" id="voltar">Voltar</button>
+    </form>`);
+  mascaras(conteudo);
+  $('#voltar').addEventListener('click', () => { telaIdentificacao(); topo(); });
+  const form = $('#form');
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const botao = form.querySelector('button[type=submit]');
+    botao.disabled = true;
+    try {
+      await api(`/api/publico/votacao/${encodeURIComponent(slug)}/contestar`, { body: dadosForm(form) });
+      conteudo.innerHTML = folha(`
+        <div style="text-align:center">
+          <div class="selo-ok">${icone('certo')}</div>
+          <h2 class="confirmado">Aviso recebido</h2>
+          <p class="apoio">O Sincor-GO vai entrar em contato pelo celular informado.</p>
+        </div>`);
+      topo();
+    } catch (e) {
+      $('#aviso').textContent = e.message;
+      $('#aviso').hidden = false;
       botao.disabled = false;
     }
   });

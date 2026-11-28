@@ -1,0 +1,32 @@
+# Painel + Postgres em um servidor próprio. Preencha o arquivo .env (veja .env.example),
+# acrescentando BANCO_SENHA, e rode: docker compose up -d --build
+# O painel responde na porta 3000 só para o próprio servidor; coloque um proxy com https na frente.
+services:
+  painel:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://sincor:${BANCO_SENHA:?defina BANCO_SENHA no .env}@banco:5432/sincor?sslmode=disable
+      NODE_ENV: production
+      PORT: 3000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      banco:
+        condition: service_healthy
+  banco:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sincor
+      POSTGRES_DB: sincor
+      POSTGRES_PASSWORD: ${BANCO_SENHA:?defina BANCO_SENHA no .env}
+    volumes:
+      - banco:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sincor -d sincor"]
+      interval: 5s
+      retries: 20
+volumes:
+  banco:
