@@ -77,7 +77,7 @@ export function aplicarTema(tema) {
   if (contraste(tema.cor_destaque, '#101010') >= 4.5) raiz.setProperty('--destaque-telao', tema.cor_destaque);
   document.body.classList.add('tematico');
   const marca = tema.logo ? `<img src="${esc(tema.logo)}" alt="${esc(tema.nome)}">` : esc(tema.nome);
-  const publico = document.body.classList.contains('pub');
+  const publico = document.body.classList.contains('pub') || document.body.classList.contains('telao');
   for (const el of document.querySelectorAll('[data-parceiro]')) {
     el.innerHTML = publico
       ? `<span class="selo-parceiro"><span>${marca}</span></span>`

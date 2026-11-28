@@ -4,82 +4,98 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Sorteio | Sincor-GO</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/estilo.css">
+<link rel="stylesheet" href="/telao.css">
+<title>Sorteio | Sincor-GO</title>
 <style>
-  body { background: radial-gradient(ellipse at 50% 0%, #1c4f8a 0%, #0d2b4e 45%, #071a31 100%) fixed; color: #fff; min-height: 100vh; }
-  body.tematico { background: linear-gradient(180deg, color-mix(in srgb, var(--marca) 45%, #000) 0%, color-mix(in srgb, var(--marca) 26%, #000) 50%, color-mix(in srgb, var(--marca) 12%, #000) 100%) fixed; --fade: color-mix(in srgb, var(--marca) 20%, #000); --ouro: var(--destaque-telao, #e0a526); }
-  .palco [data-parceiro] .parceiro img { max-height: clamp(48px, 8vh, 90px); max-width: 320px; }
-  .palco .parceiro-rotulo { display: none; }
-  .palco { max-width: 1100px; margin: 0 auto; padding: 3vh 20px 40px; text-align: center; }
-  .sobre { color: var(--ouro); font-weight: 700; letter-spacing: .16em; text-transform: uppercase; font-size: clamp(.8rem, 1.4vw, 1.1rem); }
-  h1 { font-size: clamp(1.6rem, 4vw, 3rem); margin: .2em 0 .1em; }
-  #premio-titulo { font-size: clamp(1.1rem, 2.4vw, 1.8rem); color: #cfdcec; min-height: 1.4em; }
+  .palco { max-width: 1280px; margin: 0 auto; padding: 4vh 24px 6vh; text-align: center; min-height: 100dvh; }
+  .topo-telao { display: flex; flex-direction: column; align-items: center; gap: 2vh; animation: subir 1s var(--mola) both; }
+  h1 { font-size: clamp(1.8rem, 4.6vw, 4.2rem); font-weight: 800; letter-spacing: -.04em; line-height: 1; margin: 2vh 0 1vh; text-wrap: balance; }
+  #premio-titulo { font-size: clamp(1rem, 2.1vw, 1.7rem); font-weight: 600; opacity: .85; min-height: 1.5em; }
+  #premio-titulo b { color: var(--luz); }
 
-  .roleta { position: relative; height: calc(var(--h) * 5); overflow: hidden; margin: 3vh auto; max-width: 900px;
-    border-radius: 20px; background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.14); --h: clamp(56px, 9vh, 92px); }
+  /* Roleta */
+  .roleta-moldura { margin: 3.5vh auto 0; max-width: 980px; }
+  .roleta { --h: clamp(58px, 9.4vh, 104px); position: relative; height: calc(var(--h) * 5); overflow: hidden; border-radius: 28px; }
   .roleta::before, .roleta::after { content: ""; position: absolute; left: 0; right: 0; height: calc(var(--h) * 2); z-index: 2; pointer-events: none; }
-  .roleta::before { top: 0; background: linear-gradient(var(--fade, #0a2140), transparent); }
-  .roleta::after { bottom: 0; background: linear-gradient(transparent, var(--fade, #0a2140)); }
-  .roleta .marca-centro { position: absolute; left: 0; right: 0; top: calc(var(--h) * 2); height: var(--h); z-index: 1;
-    border-block: 3px solid var(--ouro); background: rgba(224,165,38,.14); }
-  .fita { will-change: transform; }
-  .fita div { height: var(--h); line-height: var(--h); font-size: calc(var(--h) * .46); font-weight: 700; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis; padding: 0 24px; }
-  .roleta.parada .fita div.vencedor { color: var(--ouro); }
+  .roleta::before { top: 0; background: linear-gradient(rgba(4, 8, 16, .96), transparent); }
+  .roleta::after { bottom: 0; background: linear-gradient(transparent, rgba(4, 8, 16, .96)); }
+  .faixa-centro { position: absolute; left: 14px; right: 14px; top: calc(var(--h) * 2); height: var(--h); z-index: 1; border-radius: 20px;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--luz) 26%, transparent), color-mix(in srgb, var(--luz) 9%, transparent) 50%, color-mix(in srgb, var(--luz) 26%, transparent));
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--luz) 75%, transparent), 0 0 60px -10px color-mix(in srgb, var(--luz) 70%, transparent); }
+  .faixa-centro::before, .faixa-centro::after { content: ""; position: absolute; top: 50%; width: 0; height: 0; border: 9px solid transparent; transform: translateY(-50%); }
+  .faixa-centro::before { left: -3px; border-left-color: var(--luz); }
+  .faixa-centro::after { right: -3px; border-right-color: var(--luz); }
+  .fita { position: relative; z-index: 1; will-change: transform; }
+  .fita div { height: var(--h); line-height: var(--h); font-size: calc(var(--h) * .47); font-weight: 800; letter-spacing: -.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 44px; }
+  .roleta.parada .fita div.vencedor { color: var(--luz); }
 
-  .controles { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; align-items: stretch; }
-  .controles input[type=text] { width: min(320px, 100%); margin: 0; }
-  .opcoes { display: flex; border-radius: 10px; overflow: hidden; border: 1px solid rgba(255,255,255,.3); }
-  .opcoes label { margin: 0; font-weight: 600; cursor: pointer; }
+  /* Painel de comando */
+  .comando { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; margin-top: 4vh; padding: 10px; border-radius: 44px;
+    background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .13); animation: subir 1s var(--mola) .15s both; }
+  .comando input[type=text] { width: min(300px, 78vw); margin: 0; min-height: 60px; padding: 0 24px; border-radius: 999px; border: 0; background: rgba(255, 255, 255, .1);
+    color: #fff; font: 600 1.02rem var(--fonte); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+  .comando input[type=text]::placeholder { color: rgba(255, 255, 255, .55); }
+  .comando input[type=text]:focus-visible { outline: 3px solid var(--luz); outline-offset: 2px; }
+  .opcoes { display: flex; padding: 5px; border-radius: 999px; background: rgba(0, 0, 0, .3); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); }
+  .opcoes label { margin: 0; cursor: pointer; }
   .opcoes input { position: absolute; opacity: 0; }
-  .opcoes span { display: block; padding: 11px 16px; color: #dbe6f3; }
-  .opcoes input:checked + span { background: #fff; color: var(--azul); }
-  .opcoes input:focus-visible + span { outline: 3px solid var(--ouro); outline-offset: -3px; }
-  .sortear { background: var(--ouro); border-color: var(--ouro); color: #2a1c00; font-size: 1.15rem; padding: 12px 34px; }
-  .sortear:hover { filter: brightness(1.1); }
+  .opcoes span { display: block; padding: 14px 20px; border-radius: 999px; font: 700 .95rem var(--fonte); color: rgba(255, 255, 255, .75); transition: background .5s var(--mola), color .5s var(--mola); }
+  .opcoes input:checked + span { background: #fff; color: #0e1622; }
+  .opcoes input:focus-visible + span { outline: 3px solid var(--luz); outline-offset: 2px; }
 
-  .vencedor-caixa { margin: 2vh auto 0; max-width: 900px; animation: surgir .6s ease-out; }
-  .vencedor-caixa .nome { font-size: clamp(2.2rem, 7vw, 5.5rem); font-weight: 800; line-height: 1.05; color: var(--ouro); text-wrap: balance; }
-  .vencedor-caixa .empresa { font-size: clamp(1.1rem, 2.6vw, 2rem); color: #dbe6f3; margin-top: .4em; }
-  @keyframes surgir { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
+  /* Ganhador */
+  .ganhador { position: relative; margin: 5vh auto 0; max-width: 1100px; animation: revelar 1s var(--mola) both; }
+  .ganhador::before { content: ""; position: absolute; left: 50%; top: 42%; width: min(900px, 90vw); aspect-ratio: 1; transform: translate(-50%, -50%); z-index: -1;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--luz) 38%, transparent), transparent 70%); animation: respirar 3s var(--mola) infinite alternate; }
+  @keyframes revelar { from { opacity: 0; transform: scale(.82); filter: blur(14px); } to { opacity: 1; transform: none; filter: none; } }
+  @keyframes respirar { from { opacity: .5; } to { opacity: 1; } }
+  .ganhador .nome { font-size: clamp(2.6rem, 8.6vw, 7.4rem); font-weight: 800; letter-spacing: -.045em; line-height: .98; margin: 2.4vh 0 0; text-wrap: balance;
+    background: linear-gradient(180deg, #fff 10%, var(--luz) 78%); -webkit-background-clip: text; background-clip: text; color: transparent; padding-bottom: .12em; }
+  .ganhador .empresa { font-size: clamp(1.1rem, 2.6vw, 2.2rem); font-weight: 600; opacity: .85; margin-top: 1vh; }
+  .ganhador .acoes { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 5vh; }
 
-  .historico { margin: 5vh auto 0; max-width: 700px; text-align: left; }
-  .historico h2 { color: #cfdcec; font-size: 1rem; text-transform: uppercase; letter-spacing: .08em; }
-  .historico li { padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.12); display: flex; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
-  .historico ul { list-style: none; padding: 0; margin: 0; }
-  .historico .ausente { opacity: .5; text-decoration: line-through; }
-  .canto { position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; z-index: 5; }
-  .canto .botao { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.25); color: #fff; }
-  .vencedor-caixa .botao.claro { background: rgba(255,255,255,.92); }
+  .historico { margin: 7vh auto 0; max-width: 980px; text-align: left; }
+  .historico h2 { font-size: .74rem; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; opacity: .65; margin: 0 0 12px; }
+  .historico ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+  .historico li { padding: 14px 18px; border-radius: 20px; background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
+  .historico li b { display: block; font-size: 1.05rem; letter-spacing: -.01em; }
+  .historico li span { font-size: .84rem; opacity: .7; }
+  .historico .ausente { opacity: .45; }
+  .historico .ausente b { text-decoration: line-through; }
+  .canto { position: fixed; top: 14px; right: 14px; z-index: 5; }
+  .canto .fantasma { min-height: 40px; padding: 0 16px; font-size: .82rem; }
   #confete { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
-  .aviso { max-width: 600px; margin: 12px auto; }
-  @media (prefers-reduced-motion: reduce) { .vencedor-caixa { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .topo-telao, .comando, .ganhador, .ganhador::before { animation: none; } }
 </style>
 </head>
-<body>
+<body class="telao">
 <canvas id="confete"></canvas>
-<div class="canto"><button class="botao mini" id="cheia">Tela cheia</button></div>
+<div class="canto"><button class="fantasma" id="cheia">Tela cheia</button></div>
 <main class="palco">
-  <div data-parceiro hidden></div>
-  <div class="sobre">Sincor-GO · Sorteio</div>
-  <h1 id="evento">…</h1>
+  <header class="topo-telao">
+    <div data-parceiro hidden></div>
+    <span class="eyebrow" data-eyebrow>Sincor-GO</span>
+  </header>
+  <h1 id="evento">&nbsp;</h1>
   <div id="premio-titulo"></div>
 
-  <div class="roleta" id="roleta" hidden>
-    <div class="marca-centro"></div>
-    <div class="fita" id="fita"></div>
-  </div>
+  <div class="roleta-moldura vidro" id="moldura" hidden><div class="nucleo">
+    <div class="roleta" id="roleta"><div class="faixa-centro"></div><div class="fita" id="fita"></div></div>
+  </div></div>
   <div id="resultado"></div>
-  <div id="aviso" class="aviso erro" hidden></div>
+  <div id="aviso" class="nota-telao" hidden></div>
 
-  <div class="controles" id="controles">
+  <div class="comando" id="controles">
     <input type="text" id="premio" placeholder="Prêmio (ex.: Smart TV)" aria-label="Prêmio">
     <div class="opcoes" role="radiogroup" aria-label="Quem participa">
-      <label><input type="radio" name="publico" value="todos" checked><span>Todos os presentes (<b id="n-todos">0</b>)</span></label>
-      <label><input type="radio" name="publico" value="associados"><span>Só associados (<b id="n-assoc">0</b>)</span></label>
+      <label><input type="radio" name="publico" value="todos" checked><span>Todos os presentes · <b id="n-todos">0</b></span></label>
+      <label><input type="radio" name="publico" value="associados"><span>Só associados · <b id="n-assoc">0</b></span></label>
     </div>
-    <button class="botao sortear" id="sortear">Sortear</button>
+    <button class="pilula" id="sortear"><span>Sortear</span><span id="ilha-sortear"></span></button>
   </div>
 
   <section class="historico" id="historico" hidden>
@@ -88,16 +104,18 @@
   </section>
 </main>
 <script type="module">
-import { api, esc, $, aplicarTema } from '/comum.js';
-let temaAplicado = false;
+import { api, esc, $, aplicarTema, ilha } from '/comum.js';
 const eventoId = location.pathname.split('/')[3];
+const moldura = $('#moldura');
 const roleta = $('#roleta');
 const fita = $('#fita');
 const resultado = $('#resultado');
 const aviso = $('#aviso');
 const controles = $('#controles');
 const semMovimento = matchMedia('(prefers-reduced-motion: reduce)').matches;
+$('#ilha-sortear').outerHTML = ilha();
 let girando = false;
+let temaAplicado = false;
 
 async function carregar() {
   try {
@@ -109,8 +127,8 @@ async function carregar() {
     $('#historico').hidden = !d.historico.length;
     $('#lista').innerHTML = d.historico.map((s) => `
       <li class="${s.ausente ? 'ausente' : ''}">
-        <span><b>${esc(s.nome)}</b>${s.empresa ? ` · ${esc(s.empresa)}` : ''}</span>
-        <span>${esc(s.titulo)}${s.publico === 'associados' ? ' · associados' : ''}${s.ausente ? ' · ausente' : ''}</span>
+        <b>${esc(s.nome)}</b>
+        <span>${esc(s.titulo)}${s.publico === 'associados' ? ' · associados' : ''}${s.empresa ? ` · ${esc(s.empresa)}` : ''}${s.ausente ? ' · ausente' : ''}</span>
       </li>`).join('');
   } catch (e) {
     if (e.status === 401) location.href = '/admin';
@@ -127,7 +145,7 @@ function girar(s) {
     const alvo = antes.length;
     fita.innerHTML = nomes.map((n, i) => `<div class="${i === alvo ? 'vencedor' : ''}">${esc(n)}</div>`).join('');
     roleta.classList.remove('parada');
-    roleta.hidden = false;
+    moldura.hidden = false;
     const h = fita.firstElementChild.getBoundingClientRect().height;
     const destino = -(alvo - 2) * h;
     fita.style.transition = 'none';
@@ -142,7 +160,7 @@ function girar(s) {
     fita.style.transform = `translateY(${destino}px)`;
     fita.addEventListener('transitionend', () => {
       roleta.classList.add('parada');
-      setTimeout(resolve, 700);
+      setTimeout(resolve, 900);
     }, { once: true });
   });
 }
@@ -153,10 +171,11 @@ function confete() {
   const ctx = tela.getContext('2d');
   tela.width = innerWidth;
   tela.height = innerHeight;
-  const cores = ['#e0a526', '#ffffff', '#5aa0e6', '#f6d27a', '#2fbf71'];
-  const pecas = Array.from({ length: 180 }, () => ({
-    x: Math.random() * tela.width, y: -20 - Math.random() * tela.height * .5,
-    vx: (Math.random() - .5) * 4, vy: 2 + Math.random() * 5, l: 6 + Math.random() * 8,
+  const luz = getComputedStyle(document.body).getPropertyValue('--luz').trim() || '#dcb663';
+  const cores = [luz, luz, '#ffffff', '#f4e3b5', 'rgba(255,255,255,.6)'];
+  const pecas = Array.from({ length: 220 }, () => ({
+    x: Math.random() * tela.width, y: -20 - Math.random() * tela.height * .6,
+    vx: (Math.random() - .5) * 4, vy: 2 + Math.random() * 5, l: 6 + Math.random() * 9,
     r: Math.random() * Math.PI, vr: (Math.random() - .5) * .3, cor: cores[Math.floor(Math.random() * cores.length)],
   }));
   const inicio = performance.now();
@@ -167,7 +186,7 @@ function confete() {
       ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r);
       ctx.fillStyle = p.cor; ctx.fillRect(-p.l / 2, -p.l / 4, p.l, p.l / 2); ctx.restore();
     }
-    if (agora - inicio < 6000) requestAnimationFrame(quadro);
+    if (agora - inicio < 7000) requestAnimationFrame(quadro);
     else ctx.clearRect(0, 0, tela.width, tela.height);
   })(inicio);
 }
@@ -182,18 +201,18 @@ $('#sortear').addEventListener('click', async () => {
   try {
     const s = await api(`/api/eventos/${eventoId}/sorteios`, { body: { publico, titulo } });
     controles.hidden = true;
-    $('#premio-titulo').textContent = `${s.titulo}${publico === 'associados' ? ' · exclusivo para associados' : ''} · ${s.total} concorrendo`;
+    $('#premio-titulo').innerHTML = `<b>${esc(s.titulo)}</b>${publico === 'associados' ? ' · exclusivo para associados' : ''} · ${s.total} concorrendo`;
     await girar(s);
-    roleta.hidden = true;
+    moldura.hidden = true;
     confete();
     resultado.innerHTML = `
-      <div class="vencedor-caixa">
-        <div class="sobre">Parabéns!</div>
+      <div class="ganhador vencedor-caixa">
+        <span class="eyebrow"><i>★</i> Parabéns</span>
         <div class="nome">${esc(s.ganhador.nome)}</div>
         ${s.ganhador.empresa ? `<div class="empresa">${esc(s.ganhador.empresa)}</div>` : ''}
-        <div class="controles" style="margin-top:4vh">
-          <button class="botao sortear" id="seguinte">Próximo sorteio</button>
-          <button class="botao claro" id="ausente">Não está na sala: sortear outro</button>
+        <div class="acoes">
+          <button class="pilula" id="seguinte"><span>Próximo sorteio</span>${ilha()}</button>
+          <button class="fantasma" id="ausente">Não está na sala: sortear outro</button>
         </div>
       </div>`;
     $('#seguinte').addEventListener('click', () => {
