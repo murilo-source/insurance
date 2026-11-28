@@ -1,7 +1,7 @@
 /* Telas de projeção (sorteio e QR da entrada): palco escuro tingido pela cor da marca.
    O fundo é sempre escuro, então o texto claro funciona com a cor de qualquer parceiro. */
 :root {
-  --fonte: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fonte: "Poppins", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mola: cubic-bezier(.32, .72, 0, 1);
 }
 html { overflow-x: hidden; }

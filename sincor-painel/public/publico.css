@@ -2,7 +2,7 @@
    Tudo deriva de três variáveis que o tema do parceiro troca:
    --marca, --sobre-marca (texto sobre a marca) e --marca-destaque. */
 :root {
-  --fonte: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fonte: "Poppins", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --tinta: #0e1622;
   --tinta-suave: #5a6677;
   --mola: cubic-bezier(.32, .72, 0, 1);
