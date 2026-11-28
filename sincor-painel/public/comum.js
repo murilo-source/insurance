@@ -76,9 +76,37 @@ export function aplicarTema(tema) {
   // No telão o fundo é sempre escuro: o destaque só entra se aparecer bem sobre ele.
   if (contraste(tema.cor_destaque, '#101010') >= 4.5) raiz.setProperty('--destaque-telao', tema.cor_destaque);
   document.body.classList.add('tematico');
+  const marca = tema.logo ? `<img src="${esc(tema.logo)}" alt="${esc(tema.nome)}">` : esc(tema.nome);
+  const publico = document.body.classList.contains('pub');
   for (const el of document.querySelectorAll('[data-parceiro]')) {
-    el.innerHTML = `<span class="parceiro">${tema.logo ? `<img src="${esc(tema.logo)}" alt="${esc(tema.nome)}">` : `<b>${esc(tema.nome)}</b>`}</span>
-      <span class="parceiro-rotulo">Oferecimento ${esc(tema.nome)}</span>`;
+    el.innerHTML = publico
+      ? `<span class="selo-parceiro"><span>${marca}</span></span>`
+      : `<span class="parceiro">${tema.logo ? marca : `<b>${marca}</b>`}</span><span class="parceiro-rotulo">Oferecimento ${esc(tema.nome)}</span>`;
     el.hidden = false;
   }
+  for (const el of document.querySelectorAll('[data-eyebrow]')) el.innerHTML = `Sincor-GO <i>×</i> ${esc(tema.nome)}`;
+}
+
+// ---------- Peças das telas públicas ----------
+const TRACOS = {
+  data: '<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/>',
+  local: '<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>',
+  seta: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  camera: '<path d="M4 8.500A2.500 2.500 0 0 1 6.500 6h1.600l1.200-2h5.400l1.200 2h1.600A2.500 2.500 0 0 1 20 8.500v8A2.500 2.500 0 0 1 17.500 19h-11A2.500 2.500 0 0 1 4 16.500z"/><circle cx="12" cy="12.500" r="3.500"/>',
+  certo: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+  rosto: '<circle cx="12" cy="9" r="4"/><path d="M4.500 20c1.200-3.600 4.100-5 7.500-5s6.300 1.400 7.500 5"/>',
+};
+export const icone = (nome) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TRACOS[nome]}</svg>`;
+
+export const ilha = (nome = 'seta') => `<span class="ilha">${icone(nome)}</span>`;
+
+// Preenche o cabeçalho comum (tema, título, data e local) das telas públicas.
+export function cabecalhoEvento(ev) {
+  aplicarTema(ev.tema);
+  document.querySelector('#nome').textContent = ev.nome;
+  const itens = [];
+  if (ev.quando) itens.push(`<li>${icone('data')}${esc(fmtQuando(ev.quando))}</li>`);
+  if (ev.local) itens.push(`<li>${icone('local')}${esc(ev.local)}</li>`);
+  document.querySelector('#meta').innerHTML = itens.join('');
 }

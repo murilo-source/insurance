@@ -2,47 +2,53 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>Confirmar presença | Sincor-GO</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/estilo.css">
+<link rel="stylesheet" href="/publico.css">
+<title>Confirmar presença | Sincor-GO</title>
 </head>
-<body>
-<header class="faixa">
-  <div data-parceiro hidden></div>
-  <div class="sobre">Sincor-GO</div>
-  <h1 id="nome">Carregando…</h1>
-  <p id="detalhe"></p>
-</header>
-<main class="pagina estreita" id="conteudo">
-  <form id="form" class="cartao" hidden>
-    <h2>Confirme sua presença</h2>
-    <p class="suave">Digite o CPF usado na inscrição.</p>
-    <label>CPF
-      <input type="text" name="cpf" inputmode="numeric" data-mascara="cpf" placeholder="000.000.000-00" autocomplete="off" required>
-    </label>
-    <div id="aviso" class="aviso erro" hidden></div>
-    <button class="botao grande" type="submit">Confirmar presença</button>
-  </form>
-</main>
+<body class="pub">
+<div class="tela">
+  <header class="heroi">
+    <div data-parceiro hidden></div>
+    <span class="eyebrow" data-eyebrow>Sincor-GO</span>
+    <h1 id="nome">&nbsp;</h1>
+    <ul class="meta" id="meta"></ul>
+  </header>
+  <main id="conteudo">
+    <div class="folha" id="folha" hidden><form id="form" class="miolo">
+      <h2>Você chegou!</h2>
+      <p class="apoio">Digite o CPF usado na inscrição para confirmar sua presença e entrar nos sorteios.</p>
+      <label class="campo">CPF
+        <input type="text" name="cpf" inputmode="numeric" data-mascara="cpf" placeholder="000.000.000-00" autocomplete="off" required>
+      </label>
+      <div id="aviso" class="nota erro" hidden></div>
+      <button class="cta" type="submit"><span>Confirmar presença</span><span id="ilha"></span></button>
+    </form></div>
+  </main>
+  <footer class="rodape">Evento oficial Sincor-GO</footer>
+</div>
 <script type="module">
-import { api, $, esc, mascaras, fmtQuando, aplicarTema } from '/comum.js';
+import { api, $, esc, mascaras, cabecalhoEvento, ilha, icone } from '/comum.js';
 const slug = decodeURIComponent(location.pathname.split('/')[2] || '');
 const codigo = new URLSearchParams(location.search).get('k') || '';
 const form = $('#form');
 const aviso = $('#aviso');
 const conteudo = $('#conteudo');
+$('#ilha').outerHTML = ilha('certo');
 
 try {
   const ev = await api(`/api/publico/evento/${encodeURIComponent(slug)}`);
-  aplicarTema(ev.tema);
-  $('#nome').textContent = ev.nome;
+  cabecalhoEvento(ev);
   document.title = `Presença · ${ev.nome}`;
-  $('#detalhe').textContent = [fmtQuando(ev.quando), ev.local].filter(Boolean).join(' · ');
-  form.hidden = false;
+  $('#folha').hidden = false;
 } catch (e) {
   $('#nome').textContent = 'Evento não encontrado';
-  conteudo.innerHTML = `<div class="aviso erro">${esc(e.message)}</div>`;
+  conteudo.innerHTML = `<div class="nota erro">${esc(e.message)}</div>`;
 }
 mascaras();
 
@@ -54,14 +60,15 @@ form.addEventListener('submit', async (ev) => {
   try {
     const r = await api(`/api/publico/evento/${encodeURIComponent(slug)}/presenca`, { body: { cpf: form.cpf.value, codigo } });
     conteudo.innerHTML = `
-      <div class="cartao centro">
-        <div class="aviso ok" style="font-size:1.15rem">${r.ja_estava ? 'Sua presença já estava confirmada' : 'Presença confirmada'}, ${esc(r.nome)}!</div>
-        <p>Você já está concorrendo aos sorteios. Bom evento!</p>
-      </div>`;
+      <div class="folha"><div class="miolo" style="text-align:center">
+        <div class="selo-ok">${icone('certo')}</div>
+        <h2 class="confirmado">${r.ja_estava ? 'Sua presença já estava confirmada' : 'Presença confirmada'}, ${esc(r.nome)}!</h2>
+        <p class="apoio">Você já está concorrendo aos sorteios. Bom evento!</p>
+      </div></div>`;
   } catch (e) {
     if (e.status === 404) {
       // CPF sem inscrição: oferece a inscrição na hora, que já vale como presença.
-      aviso.innerHTML = `${esc(e.message)} <a href="/e/${encodeURIComponent(slug)}?k=${encodeURIComponent(codigo)}"><b>Fazer minha inscrição agora</b></a>`;
+      aviso.innerHTML = `${esc(e.message)} <a href="/e/${encodeURIComponent(slug)}?k=${encodeURIComponent(codigo)}">Fazer minha inscrição agora</a>`;
     } else {
       aviso.textContent = e.message;
     }
