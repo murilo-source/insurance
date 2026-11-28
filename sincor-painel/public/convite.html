@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Meu convite | Sincor-GO</title>
+<link rel="stylesheet" href="/estilo.css">
+</head>
+<body>
+<header class="faixa">
+  <div class="sobre">Sincor-GO</div>
+  <h1 id="evento">Carregando…</h1>
+  <p id="detalhe"></p>
+</header>
+<main class="pagina estreita" id="conteudo"></main>
+<script type="module">
+import { api, $, esc, fmtQuando } from '/comum.js';
+const token = location.pathname.split('/')[2] || '';
+const conteudo = $('#conteudo');
+let fotoPronta = null;
+
+async function carregar() {
+  let c;
+  try {
+    c = await api(`/api/publico/convite/${encodeURIComponent(token)}`);
+  } catch (e) {
+    $('#evento').textContent = 'Convite indisponível';
+    conteudo.innerHTML = `<div class="aviso erro">${esc(e.message)}</div>`;
+    return;
+  }
+  $('#evento').textContent = c.evento.nome;
+  $('#detalhe').textContent = [fmtQuando(c.evento.quando), c.evento.local].filter(Boolean).join(' · ');
+  const ingresso = c.evento.tipo === 'ingresso';
+  const categoria = c.categoria === 'associado' ? 'de associado' : c.categoria === 'nao_associado' ? 'preço cheio' : '';
+
+  if (c.status !== 'ativo') {
+    conteudo.innerHTML = `<div class="cartao"><div class="aviso erro">Este ingresso foi cancelado. Fale com o Sincor-GO.</div></div>`;
+  } else if (c.precisa_foto) {
+    conteudo.innerHTML = `
+      <div class="cartao">
+        <h2>Olá, ${esc(c.nome.split(' ')[0])}! Falta só a sua foto</h2>
+        <p>Este ingresso é <b>pessoal e intransferível</b>. Tire uma selfie agora: ela aparece para a portaria na hora da entrada, junto com o seu nome.</p>
+        <p class="suave pequeno">Rosto de frente, sem óculos escuros nem boné. Depois de enviada, a foto só pode ser trocada pelo Sincor-GO.</p>
+        <div class="centro" style="margin:16px 0">
+          <img id="previa" class="foto" alt="Prévia da sua foto" hidden>
+        </div>
+        <label class="botao claro grande" style="margin-bottom:12px">
+          <span id="rotulo">Tirar selfie</span>
+          <input id="arquivo" type="file" accept="image/*" capture="user" hidden>
+        </label>
+        <label class="marcar">
+          <input type="checkbox" id="termo">
+          <span>Autorizo o Sincor-GO a usar minha foto e meus dados apenas para conferir minha identidade na entrada deste evento.</span>
+        </label>
+        <div id="aviso" class="aviso erro" hidden></div>
+        <button id="enviar" class="botao grande" disabled>Enviar foto e liberar ingresso</button>
+      </div>`;
+    ligarFoto();
+  } else {
+    conteudo.innerHTML = `
+      <div class="cartao convite">
+        ${c.presente ? '<div class="aviso ok">Presença confirmada. Bom evento!</div>' : ''}
+        ${ingresso && c.foto ? `<img class="foto" src="${esc(c.foto)}" alt="Sua foto">` : ''}
+        <h2 style="margin-top:10px">${esc(c.nome)}</h2>
+        <div class="suave">CPF ${esc(c.cpf)}</div>
+        ${categoria ? `<div style="margin-top:6px"><span class="selo ouro">Ingresso ${esc(categoria)}</span></div>` : ''}
+        <div class="qr">${c.qr}</div>
+        <p><b>${ingresso ? 'Apresente este QR Code na entrada.' : 'Mostre este QR Code na recepção para confirmar sua presença.'}</b></p>
+        <p class="suave pequeno">${ingresso
+          ? 'Ingresso nominal e de uso único. A portaria confere sua foto e seus dados.'
+          : 'Só quem confirma presença participa dos sorteios. Guarde este link ou tire um print da tela.'}</p>
+      </div>`;
+  }
+}
+
+function ligarFoto() {
+  const arquivo = $('#arquivo');
+  const termo = $('#termo');
+  const enviar = $('#enviar');
+  const aviso = $('#aviso');
+  const atualizar = () => { enviar.disabled = !(fotoPronta && termo.checked); };
+  termo.addEventListener('change', atualizar);
+  arquivo.addEventListener('change', async () => {
+    const f = arquivo.files[0];
+    if (!f) return;
+    aviso.hidden = true;
+    try {
+      // Reduz a foto no próprio celular antes de enviar.
+      const img = await createImageBitmap(f, { imageOrientation: 'from-image' });
+      const escala = Math.min(1, 480 / Math.max(img.width, img.height));
+      const tela = document.createElement('canvas');
+      tela.width = Math.round(img.width * escala);
+      tela.height = Math.round(img.height * escala);
+      tela.getContext('2d').drawImage(img, 0, 0, tela.width, tela.height);
+      fotoPronta = tela.toDataURL('image/jpeg', 0.8);
+      $('#previa').src = fotoPronta;
+      $('#previa').hidden = false;
+      $('#rotulo').textContent = 'Tirar outra';
+    } catch {
+      fotoPronta = null;
+      aviso.textContent = 'Não consegui abrir essa imagem. Tente tirar outra foto.';
+      aviso.hidden = false;
+    }
+    atualizar();
+  });
+  enviar.addEventListener('click', async () => {
+    enviar.disabled = true;
+    try {
+      await api(`/api/publico/convite/${encodeURIComponent(token)}/foto`, { body: { foto: fotoPronta, consentimento: true } });
+      await carregar();
+    } catch (e) {
+      aviso.textContent = e.message;
+      aviso.hidden = false;
+      enviar.disabled = false;
+    }
+  });
+}
+
+carregar();
+</script>
+</body>
+</html>

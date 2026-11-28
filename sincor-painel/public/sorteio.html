@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Sorteio | Sincor-GO</title>
+<link rel="stylesheet" href="/estilo.css">
+<style>
+  body { background: radial-gradient(ellipse at 50% 0%, #1c4f8a 0%, #0d2b4e 45%, #071a31 100%) fixed; color: #fff; min-height: 100vh; }
+  .palco { max-width: 1100px; margin: 0 auto; padding: 3vh 20px 40px; text-align: center; }
+  .sobre { color: var(--ouro); font-weight: 700; letter-spacing: .16em; text-transform: uppercase; font-size: clamp(.8rem, 1.4vw, 1.1rem); }
+  h1 { font-size: clamp(1.6rem, 4vw, 3rem); margin: .2em 0 .1em; }
+  #premio-titulo { font-size: clamp(1.1rem, 2.4vw, 1.8rem); color: #cfdcec; min-height: 1.4em; }
+
+  .roleta { position: relative; height: calc(var(--h) * 5); overflow: hidden; margin: 3vh auto; max-width: 900px;
+    border-radius: 20px; background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.14); --h: clamp(56px, 9vh, 92px); }
+  .roleta::before, .roleta::after { content: ""; position: absolute; left: 0; right: 0; height: calc(var(--h) * 2); z-index: 2; pointer-events: none; }
+  .roleta::before { top: 0; background: linear-gradient(#0a2140, transparent); }
+  .roleta::after { bottom: 0; background: linear-gradient(transparent, #0a2140); }
+  .roleta .marca-centro { position: absolute; left: 0; right: 0; top: calc(var(--h) * 2); height: var(--h); z-index: 1;
+    border-block: 3px solid var(--ouro); background: rgba(224,165,38,.14); }
+  .fita { will-change: transform; }
+  .fita div { height: var(--h); line-height: var(--h); font-size: calc(var(--h) * .46); font-weight: 700; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; padding: 0 24px; }
+  .roleta.parada .fita div.vencedor { color: var(--ouro); }
+
+  .controles { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; align-items: stretch; }
+  .controles input[type=text] { width: min(320px, 100%); margin: 0; }
+  .opcoes { display: flex; border-radius: 10px; overflow: hidden; border: 1px solid rgba(255,255,255,.3); }
+  .opcoes label { margin: 0; font-weight: 600; cursor: pointer; }
+  .opcoes input { position: absolute; opacity: 0; }
+  .opcoes span { display: block; padding: 11px 16px; color: #dbe6f3; }
+  .opcoes input:checked + span { background: #fff; color: var(--azul); }
+  .opcoes input:focus-visible + span { outline: 3px solid var(--ouro); outline-offset: -3px; }
+  .sortear { background: var(--ouro); border-color: var(--ouro); color: #2a1c00; font-size: 1.15rem; padding: 12px 34px; }
+  .sortear:hover { background: #f0b93b; border-color: #f0b93b; }
+
+  .vencedor-caixa { margin: 2vh auto 0; max-width: 900px; animation: surgir .6s ease-out; }
+  .vencedor-caixa .nome { font-size: clamp(2.2rem, 7vw, 5.5rem); font-weight: 800; line-height: 1.05; color: var(--ouro); text-wrap: balance; }
+  .vencedor-caixa .empresa { font-size: clamp(1.1rem, 2.6vw, 2rem); color: #dbe6f3; margin-top: .4em; }
+  @keyframes surgir { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
+
+  .historico { margin: 5vh auto 0; max-width: 700px; text-align: left; }
+  .historico h2 { color: #cfdcec; font-size: 1rem; text-transform: uppercase; letter-spacing: .08em; }
+  .historico li { padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.12); display: flex; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
+  .historico ul { list-style: none; padding: 0; margin: 0; }
+  .historico .ausente { opacity: .5; text-decoration: line-through; }
+  .canto { position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; z-index: 5; }
+  .canto .botao { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.25); color: #fff; }
+  #confete { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
+  .aviso { max-width: 600px; margin: 12px auto; }
+  @media (prefers-reduced-motion: reduce) { .vencedor-caixa { animation: none; } }
+</style>
+</head>
+<body>
+<canvas id="confete"></canvas>
+<div class="canto"><button class="botao mini" id="cheia">Tela cheia</button></div>
+<main class="palco">
+  <div class="sobre">Sincor-GO · Sorteio</div>
+  <h1 id="evento">…</h1>
+  <div id="premio-titulo"></div>
+
+  <div class="roleta" id="roleta" hidden>
+    <div class="marca-centro"></div>
+    <div class="fita" id="fita"></div>
+  </div>
+  <div id="resultado"></div>
+  <div id="aviso" class="aviso erro" hidden></div>
+
+  <div class="controles" id="controles">
+    <input type="text" id="premio" placeholder="Prêmio (ex.: Smart TV)" aria-label="Prêmio">
+    <div class="opcoes" role="radiogroup" aria-label="Quem participa">
+      <label><input type="radio" name="publico" value="todos" checked><span>Todos os presentes (<b id="n-todos">0</b>)</span></label>
+      <label><input type="radio" name="publico" value="associados"><span>Só associados (<b id="n-assoc">0</b>)</span></label>
+    </div>
+    <button class="botao sortear" id="sortear">Sortear</button>
+  </div>
+
+  <section class="historico" id="historico" hidden>
+    <h2>Ganhadores</h2>
+    <ul id="lista"></ul>
+  </section>
+</main>
+<script type="module">
+import { api, esc, $ } from '/comum.js';
+const eventoId = location.pathname.split('/')[3];
+const roleta = $('#roleta');
+const fita = $('#fita');
+const resultado = $('#resultado');
+const aviso = $('#aviso');
+const controles = $('#controles');
+const semMovimento = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let girando = false;
+
+async function carregar() {
+  try {
+    const d = await api(`/api/eventos/${eventoId}/sorteios`);
+    $('#evento').textContent = d.evento.nome;
+    $('#n-todos').textContent = d.elegiveis.todos;
+    $('#n-assoc').textContent = d.elegiveis.associados;
+    $('#historico').hidden = !d.historico.length;
+    $('#lista').innerHTML = d.historico.map((s) => `
+      <li class="${s.ausente ? 'ausente' : ''}">
+        <span><b>${esc(s.nome)}</b>${s.empresa ? ` · ${esc(s.empresa)}` : ''}</span>
+        <span>${esc(s.titulo)}${s.publico === 'associados' ? ' · associados' : ''}${s.ausente ? ' · ausente' : ''}</span>
+      </li>`).join('');
+  } catch (e) {
+    if (e.status === 401) location.href = '/admin';
+    else { aviso.textContent = e.message; aviso.hidden = false; }
+  }
+}
+
+function girar(s) {
+  return new Promise((resolve) => {
+    // A fita mostra nomes dos elegíveis e termina com o ganhador na faixa central.
+    const base = s.nomes.length ? s.nomes : [s.ganhador.nome];
+    const antes = Array.from({ length: 44 }, (_, i) => base[i % base.length]);
+    const nomes = [...antes, s.ganhador.nome, base[0], base[1 % base.length]];
+    const alvo = antes.length;
+    fita.innerHTML = nomes.map((n, i) => `<div class="${i === alvo ? 'vencedor' : ''}">${esc(n)}</div>`).join('');
+    roleta.classList.remove('parada');
+    roleta.hidden = false;
+    const h = fita.firstElementChild.getBoundingClientRect().height;
+    const destino = -(alvo - 2) * h;
+    fita.style.transition = 'none';
+    fita.style.transform = `translateY(${2 * h}px)`;
+    if (semMovimento) {
+      fita.style.transform = `translateY(${destino}px)`;
+      roleta.classList.add('parada');
+      return setTimeout(resolve, 600);
+    }
+    fita.getBoundingClientRect(); // força o navegador a aplicar a posição inicial
+    fita.style.transition = 'transform 7.5s cubic-bezier(.12, .62, .08, 1)';
+    fita.style.transform = `translateY(${destino}px)`;
+    fita.addEventListener('transitionend', () => {
+      roleta.classList.add('parada');
+      setTimeout(resolve, 700);
+    }, { once: true });
+  });
+}
+
+function confete() {
+  if (semMovimento) return;
+  const tela = $('#confete');
+  const ctx = tela.getContext('2d');
+  tela.width = innerWidth;
+  tela.height = innerHeight;
+  const cores = ['#e0a526', '#ffffff', '#5aa0e6', '#f6d27a', '#2fbf71'];
+  const pecas = Array.from({ length: 180 }, () => ({
+    x: Math.random() * tela.width, y: -20 - Math.random() * tela.height * .5,
+    vx: (Math.random() - .5) * 4, vy: 2 + Math.random() * 5, l: 6 + Math.random() * 8,
+    r: Math.random() * Math.PI, vr: (Math.random() - .5) * .3, cor: cores[Math.floor(Math.random() * cores.length)],
+  }));
+  const inicio = performance.now();
+  (function quadro(agora) {
+    ctx.clearRect(0, 0, tela.width, tela.height);
+    for (const p of pecas) {
+      p.x += p.vx; p.y += p.vy; p.r += p.vr;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r);
+      ctx.fillStyle = p.cor; ctx.fillRect(-p.l / 2, -p.l / 4, p.l, p.l / 2); ctx.restore();
+    }
+    if (agora - inicio < 6000) requestAnimationFrame(quadro);
+    else ctx.clearRect(0, 0, tela.width, tela.height);
+  })(inicio);
+}
+
+$('#sortear').addEventListener('click', async () => {
+  if (girando) return;
+  girando = true;
+  aviso.hidden = true;
+  resultado.innerHTML = '';
+  const publico = document.querySelector('input[name=publico]:checked').value;
+  const titulo = $('#premio').value.trim();
+  try {
+    const s = await api(`/api/eventos/${eventoId}/sorteios`, { body: { publico, titulo } });
+    controles.hidden = true;
+    $('#premio-titulo').textContent = `${s.titulo}${publico === 'associados' ? ' · exclusivo para associados' : ''} · ${s.total} concorrendo`;
+    await girar(s);
+    roleta.hidden = true;
+    confete();
+    resultado.innerHTML = `
+      <div class="vencedor-caixa">
+        <div class="sobre">Parabéns!</div>
+        <div class="nome">${esc(s.ganhador.nome)}</div>
+        ${s.ganhador.empresa ? `<div class="empresa">${esc(s.ganhador.empresa)}</div>` : ''}
+        <div class="controles" style="margin-top:4vh">
+          <button class="botao sortear" id="seguinte">Próximo sorteio</button>
+          <button class="botao claro" id="ausente">Não está na sala: sortear outro</button>
+        </div>
+      </div>`;
+    $('#seguinte').addEventListener('click', () => {
+      resultado.innerHTML = '';
+      $('#premio-titulo').textContent = '';
+      $('#premio').value = '';
+      controles.hidden = false;
+    });
+    $('#ausente').addEventListener('click', async () => {
+      await api(`/api/sorteios/${s.id}/ausente`, { method: 'POST' });
+      resultado.innerHTML = '';
+      controles.hidden = false;
+      $('#premio').value = s.titulo;
+      await carregar();
+      $('#sortear').click();
+    });
+    await carregar();
+  } catch (e) {
+    aviso.textContent = e.message;
+    aviso.hidden = false;
+    controles.hidden = false;
+  } finally {
+    girando = false;
+  }
+});
+
+$('#cheia').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.();
+});
+carregar();
+setInterval(() => { if (!girando) carregar(); }, 15000);
+</script>
+</body>
+</html>

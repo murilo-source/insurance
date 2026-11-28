@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inscrição | Sincor-GO</title>
+<link rel="stylesheet" href="/estilo.css">
+</head>
+<body>
+<header class="faixa">
+  <div class="sobre">Sincor-GO</div>
+  <h1 id="nome">Carregando…</h1>
+  <p id="detalhe"></p>
+</header>
+<main class="pagina estreita">
+  <div id="aviso" class="aviso erro" hidden></div>
+  <form id="form" class="cartao" hidden>
+    <h2>Faça sua inscrição</h2>
+    <p id="descricao" class="suave"></p>
+    <label>Nome completo
+      <input type="text" name="nome" autocomplete="name" required>
+    </label>
+    <label>CPF
+      <input type="text" name="cpf" inputmode="numeric" data-mascara="cpf" placeholder="000.000.000-00" required>
+    </label>
+    <label>Celular com DDD
+      <input type="tel" name="telefone" inputmode="numeric" data-mascara="tel" autocomplete="tel" placeholder="(62) 90000-0000" required>
+    </label>
+    <label>E-mail <span class="opcional">(opcional)</span>
+      <input type="email" name="email" autocomplete="email">
+    </label>
+    <label>Corretora ou empresa <span class="opcional">(opcional)</span>
+      <input type="text" name="empresa" autocomplete="organization">
+    </label>
+    <label>CNPJ da corretora <span class="opcional">(opcional, ajuda a identificar associados)</span>
+      <input type="text" name="cnpj" inputmode="numeric" data-mascara="cnpj" placeholder="00.000.000/0000-00">
+    </label>
+    <label class="marcar">
+      <input type="checkbox" name="consentimento" required>
+      <span>Autorizo o Sincor-GO a usar estes dados para organizar o evento, confirmar minha presença e realizar os sorteios, com exibição do meu nome no telão caso eu seja sorteado.</span>
+    </label>
+    <button class="botao grande" type="submit">Confirmar inscrição</button>
+  </form>
+</main>
+<script type="module">
+import { api, $, mascaras, fmtQuando, dadosForm } from '/comum.js';
+const slug = decodeURIComponent(location.pathname.split('/')[2] || '');
+const aviso = $('#aviso');
+const form = $('#form');
+const mostrar = (msg) => { aviso.textContent = msg; aviso.hidden = false; aviso.scrollIntoView({ block: 'center' }); };
+
+try {
+  const ev = await api(`/api/publico/evento/${encodeURIComponent(slug)}`);
+  $('#nome').textContent = ev.nome;
+  document.title = `${ev.nome} | Sincor-GO`;
+  $('#detalhe').textContent = [fmtQuando(ev.quando), ev.local].filter(Boolean).join(' · ');
+  $('#descricao').textContent = ev.descricao || '';
+  if (ev.tipo !== 'aberto') mostrar('Este evento é somente com ingresso. Fale com o Sincor-GO.');
+  else if (!ev.inscricoes_abertas) mostrar('As inscrições deste evento estão encerradas.');
+  else form.hidden = false;
+} catch (e) {
+  $('#nome').textContent = 'Evento não encontrado';
+  mostrar(e.message);
+}
+mascaras();
+
+form.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  aviso.hidden = true;
+  const botao = form.querySelector('button');
+  botao.disabled = true;
+  try {
+    const dados = { ...dadosForm(form), consentimento: form.consentimento.checked };
+    const r = await api(`/api/publico/evento/${encodeURIComponent(slug)}/inscricao`, { body: dados });
+    location.href = `/i/${r.token}`;
+  } catch (e) {
+    mostrar(e.message);
+    botao.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

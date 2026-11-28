@@ -1,0 +1,128 @@
+// Camada de banco. Com DATABASE_URL usa um Postgres de verdade (produção).
+// Sem DATABASE_URL usa o PGlite, um Postgres embutido que grava na pasta ./dados
+// (bom para testar no computador sem instalar nada).
+import pg from 'pg';
+
+const ESQUEMA = `
+create table if not exists usuarios (
+  id integer generated always as identity primary key,
+  nome text not null,
+  email text not null unique,
+  senha text not null,
+  papel text not null default 'portaria' check (papel in ('admin','portaria')),
+  ativo boolean not null default true,
+  criado_em timestamptz not null default now()
+);
+create table if not exists sessoes (
+  token_hash text primary key,
+  usuario_id integer not null references usuarios(id) on delete cascade,
+  expira timestamptz not null
+);
+create table if not exists associados (
+  id integer generated always as identity primary key,
+  documento text not null unique,
+  nome text not null,
+  tipo text not null default 'corretor',
+  ativo boolean not null default true,
+  atualizado_em timestamptz not null default now()
+);
+create table if not exists eventos (
+  id integer generated always as identity primary key,
+  slug text not null unique,
+  nome text not null,
+  quando text,
+  local text,
+  descricao text,
+  tipo text not null check (tipo in ('aberto','ingresso')),
+  inscricoes_abertas boolean not null default true,
+  criado_em timestamptz not null default now()
+);
+create table if not exists participacoes (
+  id integer generated always as identity primary key,
+  evento_id integer not null references eventos(id) on delete cascade,
+  token text not null unique,
+  nome text not null,
+  cpf text not null,
+  cnpj text,
+  email text,
+  telefone text,
+  empresa text,
+  susep text,
+  categoria text check (categoria in ('associado','nao_associado')),
+  comprador_nome text,
+  comprador_cpf text,
+  comprador_telefone text,
+  foto text,
+  consentimento_em timestamptz,
+  checkin_em timestamptz,
+  checkin_por integer references usuarios(id),
+  status text not null default 'ativo' check (status in ('ativo','cancelado')),
+  criado_em timestamptz not null default now()
+);
+create unique index if not exists participacoes_cpf_unico
+  on participacoes (evento_id, cpf) where status = 'ativo';
+create table if not exists transferencias (
+  id integer generated always as identity primary key,
+  participacao_id integer not null references participacoes(id) on delete cascade,
+  de_nome text not null,
+  de_cpf text not null,
+  para_nome text not null,
+  para_cpf text not null,
+  motivo text,
+  feito_por integer references usuarios(id),
+  feito_em timestamptz not null default now()
+);
+create table if not exists sorteios (
+  id integer generated always as identity primary key,
+  evento_id integer not null references eventos(id) on delete cascade,
+  titulo text not null,
+  publico text not null check (publico in ('todos','associados')),
+  ganhador_id integer not null references participacoes(id),
+  ausente boolean not null default false,
+  feito_por integer references usuarios(id),
+  sorteado_em timestamptz not null default now()
+);
+`;
+
+let consultar; // (sql, params) => linhas
+let transacionar; // (fn) => resultado
+
+export async function iniciar() {
+  const url = process.env.DATABASE_URL;
+  if (url) {
+    const local = /localhost|127\.0\.0\.1|sslmode=disable/.test(url);
+    const pool = new pg.Pool({
+      connectionString: url,
+      ssl: local ? false : { rejectUnauthorized: false },
+      max: 10,
+    });
+    consultar = async (sql, params = []) => (await pool.query(sql, params)).rows;
+    transacionar = async (fn) => {
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        const r = await fn({ q: async (sql, params = []) => (await c.query(sql, params)).rows });
+        await c.query('commit');
+        return r;
+      } catch (e) {
+        await c.query('rollback').catch(() => {});
+        throw e;
+      } finally {
+        c.release();
+      }
+    };
+    await pool.query(ESQUEMA);
+    return 'postgres';
+  }
+  const { PGlite } = await import('@electric-sql/pglite');
+  const pasta = process.env.DADOS === 'memoria' ? undefined : process.env.DADOS || './dados';
+  const db = new PGlite(pasta);
+  consultar = async (sql, params = []) => (await db.query(sql, params)).rows;
+  transacionar = (fn) =>
+    db.transaction((t) => fn({ q: async (sql, params = []) => (await t.query(sql, params)).rows }));
+  await db.exec(ESQUEMA);
+  return pasta ? `pglite (${pasta})` : 'pglite (memória)';
+}
+
+export const q = (sql, params) => consultar(sql, params);
+export const tx = (fn) => transacionar(fn);

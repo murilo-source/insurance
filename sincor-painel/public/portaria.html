@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Portaria | Sincor-GO</title>
+<link rel="stylesheet" href="/estilo.css">
+<style>
+  .camera { position: relative; background: #0b1524; border-radius: var(--raio); overflow: hidden; aspect-ratio: 4 / 3; max-height: 46vh; margin: 0 auto 12px; }
+  .camera video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .camera .mira { position: absolute; inset: 14% 22%; border: 3px solid rgba(255,255,255,.85); border-radius: 16px; pointer-events: none; }
+  .camera .msg { position: absolute; inset: 0; display: grid; place-items: center; color: #dbe6f3; text-align: center; padding: 20px; }
+  .resultado { border-radius: var(--raio); padding: 18px; border: 3px solid; background: #fff; }
+  .resultado.ok { border-color: var(--verde); }
+  .resultado.atencao { border-color: #d39b00; }
+  .resultado.usado, .resultado.invalido, .resultado.bloqueado { border-color: var(--vermelho); background: var(--vermelho-fundo); }
+  .resultado .titulo { font-size: 1.35rem; font-weight: 800; margin-bottom: 10px; }
+  .resultado.ok .titulo { color: var(--verde); }
+  .resultado.atencao .titulo { color: var(--amarelo); }
+  .resultado.usado .titulo, .resultado.invalido .titulo, .resultado.bloqueado .titulo { color: var(--vermelho); }
+  .resultado .foto { width: 150px; height: 190px; }
+  .contador { margin-left: auto; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header class="topo">
+  <div class="marca">Portaria · <span id="evento">…</span></div>
+  <div class="contador" id="contador"></div>
+</header>
+<main class="pagina" style="max-width:640px">
+  <div class="camera">
+    <video id="video" playsinline muted></video>
+    <div class="mira" id="mira" hidden></div>
+    <div class="msg" id="camera-msg"><button class="botao" id="ligar">Ligar câmera para ler QR Code</button></div>
+  </div>
+  <form id="f-busca" class="linha" style="margin-bottom:14px">
+    <input type="search" id="busca" placeholder="Sem QR? Busque por nome ou CPF" style="flex:1;margin:0" autocomplete="off">
+    <button class="botao claro" type="submit">Buscar</button>
+  </form>
+  <div id="saida" aria-live="assertive"></div>
+</main>
+<canvas id="quadro" hidden></canvas>
+<script src="/vendor/jsQR.js"></script>
+<script type="module">
+import { api, esc, $, fmtCpf, fmtHora } from '/comum.js';
+const eventoId = location.pathname.split('/')[3];
+const saida = $('#saida');
+const video = $('#video');
+const quadro = $('#quadro');
+let evento = null;
+let pausado = false;
+let ultimo = { codigo: '', quando: 0 };
+
+async function atualizarEvento() {
+  try {
+    evento = await api(`/api/eventos/${eventoId}`);
+    $('#evento').textContent = evento.nome;
+    $('#contador').textContent = `${evento.presentes} de ${evento.inscritos} presentes`;
+  } catch (e) {
+    if (e.status === 401) location.href = '/admin';
+    else saida.innerHTML = `<div class="aviso erro">${esc(e.message)}</div>`;
+  }
+}
+
+const TITULOS = {
+  ok: 'Liberado',
+  atencao: 'Atenção: confira antes de liberar',
+  usado: 'QR Code já utilizado',
+  bloqueado: 'Entrada não permitida',
+  invalido: 'QR Code inválido',
+};
+
+function mostrar(f, confirmado = false) {
+  const p = f.participante;
+  const ingresso = p?.evento_tipo === 'ingresso';
+  const podeEntrar = p && ['ok', 'atencao'].includes(f.situacao) && !confirmado;
+  const titulo = confirmado ? 'Presença confirmada' : TITULOS[f.situacao];
+  saida.innerHTML = `
+    <div class="resultado ${confirmado ? 'ok' : f.situacao}">
+      <div class="titulo">${esc(titulo)}</div>
+      ${!confirmado ? f.alertas.map((a) => `<div class="aviso ${f.situacao === 'atencao' ? 'atencao' : 'erro'}">${esc(a)}</div>`).join('') : ''}
+      ${p ? `
+        <div class="linha" style="align-items:flex-start;flex-wrap:nowrap">
+          ${ingresso ? (p.foto ? `<img class="foto" src="${esc(p.foto)}" alt="Selfie do titular">` : '<div class="foto vazia">Sem selfie: peça documento com foto</div>') : ''}
+          <div style="min-width:0">
+            <h2 style="font-size:1.4rem;margin-bottom:6px">${esc(p.nome)}</h2>
+            <dl class="dados">
+              <dt>CPF</dt><dd>${esc(fmtCpf(p.cpf))}</dd>
+              ${p.empresa ? `<dt>Empresa</dt><dd>${esc(p.empresa)}</dd>` : ''}
+              <dt>Associado</dt><dd>${p.associado_hoje ? 'Sim' : 'Não'}</dd>
+              ${ingresso ? `<dt>Ingresso</dt><dd>${p.categoria === 'associado' ? 'Associado' : 'Não associado (preço cheio)'}</dd>
+                <dt>Comprado por</dt><dd>${esc(p.comprador_nome || '')}${p.comprador_cpf ? ` · CPF ${esc(fmtCpf(p.comprador_cpf))}` : ''}</dd>` : ''}
+              ${p.checkin_em ? `<dt>Entrada</dt><dd>${esc(fmtHora(p.checkin_em))}</dd>` : ''}
+            </dl>
+          </div>
+        </div>` : ''}
+      <div class="linha" style="margin-top:14px">
+        ${podeEntrar ? `<button class="botao grande" id="confirmar" style="flex:2">${ingresso ? 'A pessoa confere: liberar entrada' : 'Confirmar presença'}</button>` : ''}
+        <button class="botao claro grande" id="proximo" style="flex:1">${podeEntrar ? 'Não liberar' : 'Próximo'}</button>
+      </div>
+    </div>`;
+  $('#proximo').addEventListener('click', proximo);
+  $('#confirmar')?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      const r = await api(`/api/participantes/${p.id}/checkin`, { method: 'POST' });
+      mostrar(r, true);
+      atualizarEvento();
+      setTimeout(() => { if (pausado) proximo(); }, 2500);
+    } catch (err) {
+      mostrar({ situacao: 'usado', alertas: [err.message], participante: p });
+    }
+  });
+  saida.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function proximo() {
+  saida.innerHTML = '';
+  pausado = false;
+}
+
+async function verificar(corpo) {
+  pausado = true;
+  try {
+    const f = await api(`/api/eventos/${eventoId}/verificar`, { body: corpo });
+    // Em evento aberto não há foto para conferir: o QR válido já confirma a presença.
+    if (f.situacao === 'ok' && f.participante.evento_tipo === 'aberto') {
+      const r = await api(`/api/participantes/${f.participante.id}/checkin`, { method: 'POST' });
+      mostrar(r, true);
+      atualizarEvento();
+      setTimeout(() => { if (pausado) proximo(); }, 2500);
+    } else {
+      mostrar(f);
+    }
+  } catch (e) {
+    saida.innerHTML = `<div class="aviso erro">${esc(e.message)}</div><button class="botao claro" id="proximo">Tentar de novo</button>`;
+    $('#proximo').addEventListener('click', proximo);
+  }
+}
+
+// ---------- Câmera ----------
+function lerQuadro() {
+  if (!pausado && video.readyState >= 2) {
+    const escala = Math.min(1, 640 / video.videoWidth);
+    quadro.width = video.videoWidth * escala;
+    quadro.height = video.videoHeight * escala;
+    const ctx = quadro.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(video, 0, 0, quadro.width, quadro.height);
+    const img = ctx.getImageData(0, 0, quadro.width, quadro.height);
+    const qr = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+    if (qr?.data) {
+      const agora = Date.now();
+      // Evita ler o mesmo QR várias vezes seguidas enquanto ele ainda está na frente da câmera.
+      if (qr.data !== ultimo.codigo || agora - ultimo.quando > 4000) {
+        ultimo = { codigo: qr.data, quando: agora };
+        navigator.vibrate?.(80);
+        verificar({ codigo: qr.data });
+      }
+    }
+  }
+  setTimeout(lerQuadro, 180);
+}
+
+$('#ligar').addEventListener('click', async () => {
+  const msg = $('#camera-msg');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    video.srcObject = stream;
+    await video.play();
+    msg.hidden = true;
+    $('#mira').hidden = false;
+    lerQuadro();
+  } catch {
+    msg.innerHTML = '<div>Não consegui abrir a câmera. Libere a permissão no navegador ou use a busca por nome/CPF abaixo.</div>';
+  }
+});
+
+// ---------- Busca manual ----------
+$('#f-busca').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const termo = $('#busca').value.trim();
+  if (!termo) return;
+  pausado = true;
+  try {
+    const lista = (await api(`/api/eventos/${eventoId}/participantes?busca=${encodeURIComponent(termo)}`)).filter((p) => p.status === 'ativo');
+    if (lista.length === 1) return verificar({ id: lista[0].id });
+    saida.innerHTML = `
+      <div class="cartao">
+        <h2>${lista.length ? 'Quem é?' : 'Ninguém encontrado'}</h2>
+        ${lista.slice(0, 20).map((p) => `<button class="botao claro grande" data-id="${p.id}" style="justify-content:space-between;margin-bottom:8px">
+          <span>${esc(p.nome)}</span><span class="suave pequeno">${esc(fmtCpf(p.cpf))}${p.checkin_em ? ' · já entrou' : ''}</span></button>`).join('')}
+        <button class="botao claro" id="proximo">Voltar</button>
+      </div>`;
+    $('#proximo').addEventListener('click', proximo);
+    saida.querySelectorAll('[data-id]').forEach((b) => b.addEventListener('click', () => verificar({ id: Number(b.dataset.id) })));
+  } catch (e) {
+    saida.innerHTML = `<div class="aviso erro">${esc(e.message)}</div>`;
+    pausado = false;
+  }
+});
+
+atualizarEvento();
+setInterval(atualizarEvento, 20000);
+</script>
+</body>
+</html>

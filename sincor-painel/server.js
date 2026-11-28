@@ -1,0 +1,648 @@
+import express from 'express';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import QRCode from 'qrcode';
+import { iniciar, q, tx } from './db.js';
+import { lerAssociados } from './planilha.js';
+import { Erro, soDigitos, cpfValido, cnpjValido, mascararCpf, validarPessoa, texto } from './validar.js';
+
+const RAIZ = path.dirname(fileURLToPath(import.meta.url));
+const PUBLICO = path.join(RAIZ, 'public');
+const PRODUCAO = process.env.NODE_ENV === 'production';
+
+// Verdadeiro quando o CPF do participante ou o CNPJ da empresa dele está na lista ativa de associados.
+const ASSOC = `exists(select 1 from associados a where a.ativo and (a.documento = p.cpf or a.documento = p.cnpj))`;
+
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const novoToken = () => crypto.randomBytes(16).toString('base64url');
+
+function hashSenha(senha) {
+  const sal = crypto.randomBytes(16).toString('hex');
+  return `${sal}:${crypto.scryptSync(senha, sal, 64).toString('hex')}`;
+}
+function senhaConfere(senha, guardada) {
+  const [sal, hash] = String(guardada).split(':');
+  if (!sal || !hash) return false;
+  const calculado = crypto.scryptSync(senha, sal, 64);
+  const esperado = Buffer.from(hash, 'hex');
+  return esperado.length === calculado.length && crypto.timingSafeEqual(calculado, esperado);
+}
+
+async function ehAssociado(cpf, cnpj) {
+  const docs = [cpf, cnpj].filter(Boolean);
+  const [r] = await q('select 1 as ok from associados where ativo and documento = any($1) limit 1', [docs]);
+  return Boolean(r);
+}
+
+const app = express();
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer', // os links de convite carregam o token
+  });
+  next();
+});
+app.use(express.json({ limit: '1mb' }));
+
+// Bloqueia chamadas de escrita vindas de outros sites.
+app.use('/api', (req, res, next) => {
+  if (req.method !== 'GET') {
+    const origem = req.get('origin');
+    if (origem && new URL(origem).host !== req.get('host')) throw new Erro(403, 'Origem não permitida.');
+  }
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
+// Limite simples de tentativas por IP para os formulários públicos e o login.
+const tentativas = new Map();
+function limite(maximo, janelaMin = 5) {
+  return (req, res, next) => {
+    const chave = `${req.ip}|${req.route?.path}`;
+    const agora = Date.now();
+    const t = tentativas.get(chave);
+    if (!t || t.ate < agora) tentativas.set(chave, { n: 1, ate: agora + janelaMin * 60_000 });
+    else if (++t.n > maximo) throw new Erro(429, 'Muitas tentativas. Aguarde alguns minutos.');
+    next();
+  };
+}
+setInterval(() => {
+  const agora = Date.now();
+  for (const [k, t] of tentativas) if (t.ate < agora) tentativas.delete(k);
+}, 60_000).unref();
+
+// ---------- Sessão ----------
+function cookie(req, nome) {
+  const m = (req.headers.cookie || '').match(new RegExp(`(?:^|; )${nome}=([^;]+)`));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+function logado(papeis) {
+  return async (req, res, next) => {
+    const c = cookie(req, 'sessao');
+    const [u] = c
+      ? await q(
+          `select u.id, u.nome, u.email, u.papel from sessoes s join usuarios u on u.id = s.usuario_id
+           where s.token_hash = $1 and s.expira > now() and u.ativo`,
+          [sha(c)],
+        )
+      : [];
+    if (!u) throw new Erro(401, 'Faça login para continuar.');
+    if (papeis && !papeis.includes(u.papel)) throw new Erro(403, 'Seu usuário não tem permissão para isso.');
+    req.usuario = u;
+    next();
+  };
+}
+const equipe = logado();
+const admin = logado(['admin']);
+
+app.post('/api/login', limite(10), async (req, res) => {
+  const email = texto(req.body?.email).toLowerCase();
+  const [u] = await q('select * from usuarios where email = $1 and ativo', [email]);
+  if (!u || !senhaConfere(String(req.body?.senha ?? ''), u.senha)) throw new Erro(401, 'E-mail ou senha incorretos.');
+  const token = novoToken() + novoToken();
+  await q(`insert into sessoes (token_hash, usuario_id, expira) values ($1, $2, now() + interval '14 days')`, [sha(token), u.id]);
+  await q('delete from sessoes where expira < now()');
+  res.cookie('sessao', token, { httpOnly: true, sameSite: 'lax', secure: PRODUCAO, maxAge: 14 * 864e5, path: '/' });
+  res.json({ id: u.id, nome: u.nome, papel: u.papel });
+});
+app.post('/api/logout', async (req, res) => {
+  const c = cookie(req, 'sessao');
+  if (c) await q('delete from sessoes where token_hash = $1', [sha(c)]);
+  res.clearCookie('sessao', { path: '/' });
+  res.json({ ok: true });
+});
+app.get('/api/eu', equipe, (req, res) => res.json(req.usuario));
+
+// ---------- Área pública ----------
+const urlBase = (req) => (process.env.URL_PUBLICA || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+
+async function eventoPorSlug(slug) {
+  const [ev] = await q('select * from eventos where slug = $1', [slug]);
+  if (!ev) throw new Erro(404, 'Evento não encontrado.');
+  return ev;
+}
+
+app.get('/api/publico/evento/:slug', async (req, res) => {
+  const ev = await eventoPorSlug(req.params.slug);
+  res.json({
+    nome: ev.nome, quando: ev.quando, local: ev.local, descricao: ev.descricao,
+    tipo: ev.tipo, inscricoes_abertas: ev.inscricoes_abertas,
+  });
+});
+
+app.post('/api/publico/evento/:slug/inscricao', limite(30), async (req, res) => {
+  const ev = await eventoPorSlug(req.params.slug);
+  if (ev.tipo !== 'aberto') throw new Erro(403, 'Este evento é só com ingresso. Procure o Sincor-GO.');
+  if (!ev.inscricoes_abertas) throw new Erro(403, 'As inscrições deste evento estão encerradas.');
+  const d = validarPessoa(req.body);
+  if (req.body?.consentimento !== true) throw new Erro(422, 'É preciso aceitar o termo de uso dos dados.');
+  const [existente] = await q(
+    `select token, telefone from participacoes where evento_id = $1 and cpf = $2 and status = 'ativo'`,
+    [ev.id, d.cpf],
+  );
+  if (existente) {
+    // Quem repete CPF e celular está só recuperando o próprio convite.
+    if (existente.telefone === d.telefone) return res.json({ token: existente.token, repetido: true });
+    throw new Erro(409, 'Este CPF já está inscrito. Se for você, use o mesmo celular da inscrição ou procure a recepção.');
+  }
+  const token = novoToken();
+  await q(
+    `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, consentimento_em)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())`,
+    [ev.id, token, d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep],
+  );
+  res.json({ token });
+});
+
+async function conviteDe(token) {
+  const [p] = await q(
+    `select p.*, e.nome as ev_nome, e.quando as ev_quando, e.local as ev_local, e.tipo as ev_tipo
+     from participacoes p join eventos e on e.id = p.evento_id where p.token = $1`,
+    [token],
+  );
+  if (!p) throw new Erro(404, 'Convite não encontrado. Ele pode ter sido substituído; procure o Sincor-GO.');
+  return p;
+}
+
+app.get('/api/publico/convite/:token', async (req, res) => {
+  const p = await conviteDe(req.params.token);
+  const precisaFoto = p.ev_tipo === 'ingresso' && !p.foto;
+  const pronto = p.status === 'ativo' && !precisaFoto;
+  res.json({
+    evento: { nome: p.ev_nome, quando: p.ev_quando, local: p.ev_local, tipo: p.ev_tipo },
+    nome: p.nome,
+    cpf: mascararCpf(p.cpf),
+    categoria: p.categoria,
+    status: p.status,
+    presente: Boolean(p.checkin_em),
+    precisa_foto: precisaFoto,
+    foto: p.foto,
+    qr: pronto
+      ? await QRCode.toString(`${urlBase(req)}/i/${p.token}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
+      : null,
+  });
+});
+
+app.post('/api/publico/convite/:token/foto', limite(30), async (req, res) => {
+  const p = await conviteDe(req.params.token);
+  if (p.status !== 'ativo') throw new Erro(403, 'Este ingresso foi cancelado.');
+  if (p.foto) throw new Erro(409, 'A foto já foi enviada. Para trocar, fale com o Sincor-GO.');
+  const foto = String(req.body?.foto ?? '');
+  if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(foto) || foto.length > 400_000) {
+    throw new Erro(422, 'Não foi possível ler a foto. Tente tirar outra.');
+  }
+  if (req.body?.consentimento !== true) throw new Erro(422, 'É preciso aceitar o termo de uso da imagem.');
+  const r = await q(
+    'update participacoes set foto = $1, consentimento_em = now() where id = $2 and foto is null returning id',
+    [foto, p.id],
+  );
+  if (!r.length) throw new Erro(409, 'A foto já foi enviada.');
+  res.json({ ok: true });
+});
+
+// ---------- Eventos ----------
+function slugDe(nome) {
+  return nome.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'evento';
+}
+function dadosEvento(b = {}) {
+  const nome = texto(b.nome, 120);
+  if (nome.length < 3) throw new Erro(422, 'Informe o nome do evento.');
+  if (!['aberto', 'ingresso'].includes(b.tipo)) throw new Erro(422, 'Escolha o tipo do evento.');
+  return {
+    nome,
+    tipo: b.tipo,
+    quando: texto(b.quando, 20) || null,
+    local: texto(b.local, 160) || null,
+    descricao: String(b.descricao ?? '').trim().slice(0, 1000) || null,
+  };
+}
+
+const RESUMO_EVENTO = `
+  select e.*,
+    (select count(*)::int from participacoes p where p.evento_id = e.id and p.status = 'ativo') as inscritos,
+    (select count(*)::int from participacoes p where p.evento_id = e.id and p.status = 'ativo' and p.checkin_em is not null) as presentes,
+    (select count(*)::int from participacoes p where p.evento_id = e.id and p.status = 'ativo' and p.checkin_em is not null and ${ASSOC}) as associados_presentes
+  from eventos e`;
+
+async function eventoPorId(id) {
+  const [ev] = await q(`${RESUMO_EVENTO} where e.id = $1`, [Number(id) || 0]);
+  if (!ev) throw new Erro(404, 'Evento não encontrado.');
+  return ev;
+}
+
+app.get('/api/eventos', equipe, async (req, res) => {
+  res.json(await q(`${RESUMO_EVENTO} order by e.criado_em desc`));
+});
+app.post('/api/eventos', admin, async (req, res) => {
+  const d = dadosEvento(req.body);
+  let slug = slugDe(d.nome);
+  for (let i = 2; (await q('select 1 as ok from eventos where slug = $1', [slug])).length; i++) slug = `${slugDe(d.nome)}-${i}`;
+  const [ev] = await q(
+    'insert into eventos (slug, nome, tipo, quando, local, descricao) values ($1,$2,$3,$4,$5,$6) returning id',
+    [slug, d.nome, d.tipo, d.quando, d.local, d.descricao],
+  );
+  res.json(await eventoPorId(ev.id));
+});
+app.get('/api/eventos/:id', equipe, async (req, res) => res.json(await eventoPorId(req.params.id)));
+app.patch('/api/eventos/:id', admin, async (req, res) => {
+  const atual = await eventoPorId(req.params.id);
+  const d = dadosEvento({ ...atual, ...req.body, tipo: atual.tipo });
+  const abertas = typeof req.body?.inscricoes_abertas === 'boolean' ? req.body.inscricoes_abertas : atual.inscricoes_abertas;
+  await q('update eventos set nome=$1, quando=$2, local=$3, descricao=$4, inscricoes_abertas=$5 where id=$6', [
+    d.nome, d.quando, d.local, d.descricao, abertas, atual.id,
+  ]);
+  res.json(await eventoPorId(atual.id));
+});
+
+// ---------- Participantes ----------
+const paraLista = (p) => ({
+  id: p.id, nome: p.nome, cpf: p.cpf, empresa: p.empresa, telefone: p.telefone, email: p.email,
+  categoria: p.categoria, associado_hoje: p.associado_hoje, tem_foto: Boolean(p.foto),
+  comprador_nome: p.comprador_nome, checkin_em: p.checkin_em, status: p.status, criado_em: p.criado_em,
+});
+
+async function participante(id) {
+  const [p] = await q(
+    `select p.*, ${ASSOC} as associado_hoje, e.tipo as ev_tipo from participacoes p
+     join eventos e on e.id = p.evento_id where p.id = $1`,
+    [Number(id) || 0],
+  );
+  if (!p) throw new Erro(404, 'Participante não encontrado.');
+  return p;
+}
+
+// Monta o que a portaria vê: dados para conferência e os alertas.
+function fichaPortaria(p) {
+  const alertas = [];
+  let situacao = 'ok';
+  if (p.status === 'cancelado') {
+    situacao = 'bloqueado';
+    alertas.push('Ingresso CANCELADO. Não liberar a entrada.');
+  } else if (p.checkin_em) {
+    situacao = 'usado';
+    const hora = new Date(p.checkin_em).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+    alertas.push(`Este QR Code JÁ FOI USADO às ${hora}.`);
+  }
+  if (p.status === 'ativo' && p.categoria === 'associado' && !p.associado_hoje) {
+    if (situacao === 'ok') situacao = 'atencao';
+    alertas.push('Ingresso de associado, mas o titular não consta mais na lista de associados.');
+  }
+  if (p.status === 'ativo' && p.ev_tipo === 'ingresso' && !p.foto) {
+    if (situacao === 'ok') situacao = 'atencao';
+    alertas.push('Titular não enviou a selfie. Confira um documento com foto.');
+  }
+  return {
+    situacao,
+    alertas,
+    participante: {
+      ...paraLista(p), cnpj: p.cnpj, susep: p.susep, foto: p.foto,
+      comprador_cpf: p.comprador_cpf, comprador_telefone: p.comprador_telefone,
+      token: p.token, evento_tipo: p.ev_tipo,
+    },
+  };
+}
+
+app.get('/api/eventos/:id/participantes', equipe, async (req, res) => {
+  const ev = await eventoPorId(req.params.id);
+  const busca = texto(req.query.busca, 80);
+  const digitos = soDigitos(busca);
+  const linhas = await q(
+    `select p.*, ${ASSOC} as associado_hoje from participacoes p
+     where p.evento_id = $1
+       and ($2 = '' or p.nome ilike '%' || $2 || '%' or coalesce(p.empresa,'') ilike '%' || $2 || '%'
+            or ($3 <> '' and p.cpf like '%' || $3 || '%'))
+     order by p.status, p.nome limit 2000`,
+    [ev.id, busca, digitos],
+  );
+  res.json(linhas.map(paraLista));
+});
+
+app.get('/api/participantes/:id', equipe, async (req, res) => {
+  const p = await participante(req.params.id);
+  const transferencias = await q(
+    'select de_nome, de_cpf, para_nome, para_cpf, motivo, feito_em from transferencias where participacao_id = $1 order by feito_em',
+    [p.id],
+  );
+  res.json({ ...fichaPortaria(p), transferencias });
+});
+
+// Venda de ingresso nominal (evento do tipo "ingresso").
+app.post('/api/eventos/:id/ingressos', admin, async (req, res) => {
+  const ev = await eventoPorId(req.params.id);
+  if (ev.tipo !== 'ingresso') throw new Erro(422, 'Este evento é de inscrição aberta, não de ingresso.');
+  const d = validarPessoa(req.body?.titular);
+  const categoria = req.body?.categoria;
+  if (!['associado', 'nao_associado'].includes(categoria)) throw new Erro(422, 'Escolha a categoria do ingresso.');
+  const compradorNome = texto(req.body?.comprador?.nome, 120);
+  if (compradorNome.length < 5) throw new Erro(422, 'Informe o nome de quem comprou.');
+  const compradorCpf = soDigitos(req.body?.comprador?.cpf);
+  if (compradorCpf && !cpfValido(compradorCpf)) throw new Erro(422, 'CPF do comprador inválido.');
+  if (categoria === 'associado' && !(await ehAssociado(d.cpf, d.cnpj))) {
+    throw new Erro(422, 'O titular não está na lista de associados. Emita como "Não associado (preço cheio)".');
+  }
+  const [dup] = await q(`select 1 as ok from participacoes where evento_id=$1 and cpf=$2 and status='ativo'`, [ev.id, d.cpf]);
+  if (dup) throw new Erro(409, 'Já existe um ingresso ativo neste evento para este CPF.');
+  const [novo] = await q(
+    `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, categoria,
+       comprador_nome, comprador_cpf, comprador_telefone)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning id`,
+    [ev.id, novoToken(), d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, categoria,
+      compradorNome, compradorCpf || null, soDigitos(req.body?.comprador?.telefone) || null],
+  );
+  res.json(fichaPortaria(await participante(novo.id)));
+});
+
+// Leitura do QR Code (ou busca por id) na portaria.
+app.post('/api/eventos/:id/verificar', equipe, async (req, res) => {
+  const ev = await eventoPorId(req.params.id);
+  let p;
+  if (req.body?.id) {
+    p = await participante(req.body.id);
+  } else {
+    const codigo = String(req.body?.codigo ?? '').trim().split('/i/').pop().split(/[?#]/)[0];
+    const [achado] = codigo ? await q('select id from participacoes where token = $1', [codigo]) : [];
+    if (!achado) {
+      return res.json({ situacao: 'invalido', alertas: ['QR Code inválido ou substituído. Não liberar a entrada.'] });
+    }
+    p = await participante(achado.id);
+  }
+  if (p.evento_id !== ev.id) {
+    return res.json({ situacao: 'invalido', alertas: ['Este QR Code é de OUTRO evento.'] });
+  }
+  res.json(fichaPortaria(p));
+});
+
+app.post('/api/participantes/:id/checkin', equipe, async (req, res) => {
+  const [ok] = await q(
+    `update participacoes set checkin_em = now(), checkin_por = $2
+     where id = $1 and status = 'ativo' and checkin_em is null returning id`,
+    [Number(req.params.id) || 0, req.usuario.id],
+  );
+  const p = await participante(req.params.id);
+  if (!ok) throw new Erro(409, p.status === 'cancelado' ? 'Ingresso cancelado.' : 'A presença já tinha sido confirmada.');
+  res.json(fichaPortaria(p));
+});
+app.post('/api/participantes/:id/desfazer-checkin', admin, async (req, res) => {
+  const p = await participante(req.params.id);
+  const [ganhou] = await q('select 1 as ok from sorteios where ganhador_id = $1', [p.id]);
+  if (ganhou) throw new Erro(409, 'Esta pessoa já foi sorteada; a presença não pode ser desfeita.');
+  await q('update participacoes set checkin_em = null, checkin_por = null where id = $1', [p.id]);
+  res.json(fichaPortaria(await participante(p.id)));
+});
+app.post('/api/participantes/:id/cancelar', admin, async (req, res) => {
+  const p = await participante(req.params.id);
+  await q(`update participacoes set status = 'cancelado' where id = $1`, [p.id]);
+  res.json(fichaPortaria(await participante(p.id)));
+});
+app.post('/api/participantes/:id/resetar-foto', admin, async (req, res) => {
+  const p = await participante(req.params.id);
+  await q('update participacoes set foto = null where id = $1', [p.id]);
+  res.json(fichaPortaria(await participante(p.id)));
+});
+
+// Repasse de ingresso: troca o titular, invalida o QR antigo e exige nova selfie.
+app.post('/api/participantes/:id/transferir', admin, async (req, res) => {
+  const p = await participante(req.params.id);
+  if (p.ev_tipo !== 'ingresso') throw new Erro(422, 'Repasse só existe em eventos com ingresso.');
+  if (p.status !== 'ativo') throw new Erro(409, 'Ingresso cancelado não pode ser repassado.');
+  if (p.checkin_em) throw new Erro(409, 'Este ingresso já foi usado na entrada.');
+  const d = validarPessoa(req.body?.titular);
+  const categoria = req.body?.categoria || p.categoria;
+  if (!['associado', 'nao_associado'].includes(categoria)) throw new Erro(422, 'Categoria inválida.');
+  if (d.cpf === p.cpf) throw new Erro(422, 'O novo titular é a mesma pessoa.');
+  if (categoria === 'associado' && !(await ehAssociado(d.cpf, d.cnpj))) {
+    throw new Erro(422, 'O novo titular não é associado. O repasse só pode ser feito como "Não associado (preço cheio)".');
+  }
+  const [dup] = await q(`select 1 as ok from participacoes where evento_id=$1 and cpf=$2 and status='ativo'`, [p.evento_id, d.cpf]);
+  if (dup) throw new Erro(409, 'O novo titular já tem ingresso ativo neste evento.');
+  await tx(async (t) => {
+    await t.q(
+      'insert into transferencias (participacao_id, de_nome, de_cpf, para_nome, para_cpf, motivo, feito_por) values ($1,$2,$3,$4,$5,$6,$7)',
+      [p.id, p.nome, p.cpf, d.nome, d.cpf, texto(req.body?.motivo, 300) || null, req.usuario.id],
+    );
+    await t.q(
+      `update participacoes set token=$1, nome=$2, cpf=$3, cnpj=$4, email=$5, telefone=$6, empresa=$7, susep=$8,
+         categoria=$9, foto=null, consentimento_em=null where id=$10`,
+      [novoToken(), d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, categoria, p.id],
+    );
+  });
+  res.json(fichaPortaria(await participante(p.id)));
+});
+
+app.get('/api/eventos/:id/exportar.csv', admin, async (req, res) => {
+  const ev = await eventoPorId(req.params.id);
+  const linhas = await q(
+    `select p.*, ${ASSOC} as associado_hoje from participacoes p where p.evento_id = $1 order by p.nome`,
+    [ev.id],
+  );
+  const celula = (v) => {
+    let s = v == null ? '' : String(v);
+    if (/^[=+\-@\t]/.test(s)) s = `'${s}`; // evita fórmula maliciosa ao abrir no Excel
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+  const hora = (d) => (d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '');
+  const cab = ['Nome', 'CPF', 'Empresa', 'CNPJ', 'Celular', 'E-mail', 'SUSEP', 'Associado', 'Categoria', 'Comprador', 'Status', 'Presença'];
+  const corpo = linhas.map((p) =>
+    [p.nome, p.cpf, p.empresa, p.cnpj, p.telefone, p.email, p.susep, p.associado_hoje ? 'Sim' : 'Não',
+      p.categoria === 'associado' ? 'Associado' : p.categoria === 'nao_associado' ? 'Não associado' : '',
+      p.comprador_nome, p.status, hora(p.checkin_em)].map(celula).join(';'),
+  );
+  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${ev.slug}.csv"` });
+  res.send('﻿' + [cab.map(celula).join(';'), ...corpo].join('\r\n'));
+});
+
+app.get('/api/qr', equipe, async (req, res) => {
+  const t = String(req.query.texto ?? '').slice(0, 500);
+  res.type('image/svg+xml').send(await QRCode.toString(t || ' ', { type: 'svg', margin: 1 }));
+});
+
+// ---------- Sorteios ----------
+const ELEGIVEL = `p.evento_id = $1 and p.status = 'ativo' and p.checkin_em is not null
+  and not exists (select 1 from sorteios s where s.ganhador_id = p.id)`;
+
+app.get('/api/eventos/:id/sorteios', equipe, async (req, res) => {
+  const ev = await eventoPorId(req.params.id);
+  const [cont] = await q(
+    `select count(*)::int as todos, (count(*) filter (where ${ASSOC}))::int as associados
+     from participacoes p where ${ELEGIVEL}`,
+    [ev.id],
+  );
+  const historico = await q(
+    `select s.id, s.titulo, s.publico, s.ausente, s.sorteado_em, p.nome, p.empresa
+     from sorteios s join participacoes p on p.id = s.ganhador_id where s.evento_id = $1 order by s.id desc`,
+    [ev.id],
+  );
+  res.json({ evento: { id: ev.id, nome: ev.nome }, elegiveis: cont, historico });
+});
+
+app.post('/api/eventos/:id/sorteios', admin, async (req, res) => {
+  const ev = await eventoPorId(req.params.id);
+  const publico = req.body?.publico;
+  if (!['todos', 'associados'].includes(publico)) throw new Erro(422, 'Escolha quem participa do sorteio.');
+  const titulo = texto(req.body?.titulo, 120) || 'Sorteio';
+  const resultado = await tx(async (t) => {
+    // Trava por evento: dois cliques simultâneos não sorteiam a mesma pessoa.
+    await t.q('select pg_advisory_xact_lock($1)', [ev.id]);
+    const elegiveis = await t.q(
+      `select p.id, p.nome, p.empresa from participacoes p
+       where ${ELEGIVEL} ${publico === 'associados' ? `and ${ASSOC}` : ''}`,
+      [ev.id],
+    );
+    if (!elegiveis.length) throw new Erro(409, 'Não há ninguém elegível para este sorteio.');
+    const ganhador = elegiveis[crypto.randomInt(elegiveis.length)];
+    const [s] = await t.q(
+      'insert into sorteios (evento_id, titulo, publico, ganhador_id, feito_por) values ($1,$2,$3,$4,$5) returning id',
+      [ev.id, titulo, publico, ganhador.id, req.usuario.id],
+    );
+    // Nomes só para a animação da roleta.
+    const outros = elegiveis.filter((e) => e.id !== ganhador.id).map((e) => e.nome);
+    for (let i = outros.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(i + 1);
+      [outros[i], outros[j]] = [outros[j], outros[i]];
+    }
+    return {
+      id: s.id, titulo, publico, total: elegiveis.length,
+      ganhador: { nome: ganhador.nome, empresa: ganhador.empresa },
+      nomes: outros.slice(0, 60),
+    };
+  });
+  res.json(resultado);
+});
+
+// Ganhador não estava na sala: fica registrado e continua fora dos próximos sorteios.
+app.post('/api/sorteios/:id/ausente', admin, async (req, res) => {
+  await q('update sorteios set ausente = true where id = $1', [Number(req.params.id) || 0]);
+  res.json({ ok: true });
+});
+
+// ---------- Associados ----------
+app.get('/api/associados', admin, async (req, res) => {
+  const busca = texto(req.query.busca, 80);
+  const digitos = soDigitos(busca);
+  const [cont] = await q('select (count(*) filter (where ativo))::int as ativos, count(*)::int as total from associados');
+  const linhas = await q(
+    `select * from associados where ativo and ($1 = '' or nome ilike '%' || $1 || '%' or ($2 <> '' and documento like '%' || $2 || '%'))
+     order by nome limit 300`,
+    [busca, digitos],
+  );
+  res.json({ ...cont, linhas });
+});
+
+async function gravarAssociados(lista, substituir) {
+  await tx(async (t) => {
+    if (substituir) await t.q('update associados set ativo = false, atualizado_em = now() where ativo');
+    for (let i = 0; i < lista.length; i += 500) {
+      const lote = lista.slice(i, i + 500);
+      await t.q(
+        `insert into associados (documento, nome, tipo)
+         select * from unnest($1::text[], $2::text[], $3::text[])
+         on conflict (documento) do update set nome = excluded.nome, tipo = excluded.tipo, ativo = true, atualizado_em = now()`,
+        [lote.map((a) => a.documento), lote.map((a) => a.nome), lote.map((a) => a.tipo)],
+      );
+    }
+  });
+}
+
+app.post('/api/associados', admin, async (req, res) => {
+  const documento = soDigitos(req.body?.documento);
+  if (!cpfValido(documento) && !cnpjValido(documento)) throw new Erro(422, 'Informe um CPF ou CNPJ válido.');
+  const nome = texto(req.body?.nome, 200);
+  if (nome.length < 3) throw new Erro(422, 'Informe o nome.');
+  await gravarAssociados([{ documento, nome, tipo: req.body?.tipo === 'parceiro' ? 'parceiro' : 'corretor' }], false);
+  res.json({ ok: true });
+});
+
+app.post('/api/associados/importar', admin, express.raw({ type: 'application/octet-stream', limit: '15mb' }), async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw new Erro(422, 'Arquivo vazio.');
+  let lido;
+  try {
+    lido = await lerAssociados(req.body, String(req.query.arquivo ?? ''));
+  } catch {
+    throw new Erro(422, 'Não consegui ler a planilha. Use um arquivo .xlsx ou .csv.');
+  }
+  if (!lido.associados.length) throw new Erro(422, 'Nenhum CPF ou CNPJ válido encontrado na planilha.');
+  const substituir = req.query.substituir === '1';
+  if (req.query.confirmar === '1') await gravarAssociados(lido.associados, substituir);
+  res.json({
+    gravado: req.query.confirmar === '1',
+    validos: lido.associados.length,
+    ignoradas: lido.ignoradas,
+    linhas: lido.total,
+    amostra: lido.associados.slice(0, 5),
+  });
+});
+
+app.delete('/api/associados/:id', admin, async (req, res) => {
+  await q('update associados set ativo = false, atualizado_em = now() where id = $1', [Number(req.params.id) || 0]);
+  res.json({ ok: true });
+});
+
+// ---------- Equipe ----------
+app.get('/api/equipe', admin, async (req, res) => {
+  res.json(await q('select id, nome, email, papel, ativo from usuarios order by nome'));
+});
+app.post('/api/equipe', admin, async (req, res) => {
+  const nome = texto(req.body?.nome, 120);
+  const email = texto(req.body?.email, 160).toLowerCase();
+  const senha = String(req.body?.senha ?? '');
+  if (nome.length < 3) throw new Erro(422, 'Informe o nome.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Erro(422, 'E-mail inválido.');
+  if (senha.length < 8) throw new Erro(422, 'A senha precisa de pelo menos 8 caracteres.');
+  const papel = req.body?.papel === 'admin' ? 'admin' : 'portaria';
+  const [dup] = await q('select 1 as ok from usuarios where email = $1', [email]);
+  if (dup) throw new Erro(409, 'Já existe um usuário com este e-mail.');
+  await q('insert into usuarios (nome, email, senha, papel) values ($1,$2,$3,$4)', [nome, email, hashSenha(senha), papel]);
+  res.json({ ok: true });
+});
+app.post('/api/equipe/:id/ativo', admin, async (req, res) => {
+  const id = Number(req.params.id) || 0;
+  if (id === req.usuario.id) throw new Erro(422, 'Você não pode desativar o próprio usuário.');
+  await q('update usuarios set ativo = $2 where id = $1', [id, req.body?.ativo === true]);
+  await q('delete from sessoes where usuario_id = $1', [id]);
+  res.json({ ok: true });
+});
+
+// ---------- Páginas ----------
+const pagina = (arquivo) => (req, res) => res.sendFile(path.join(PUBLICO, arquivo));
+app.get('/', (req, res) => res.redirect('/admin'));
+app.get('/e/:slug', pagina('inscricao.html'));
+app.get('/i/:token', pagina('convite.html'));
+app.get('/admin', pagina('admin.html'));
+app.get('/admin/portaria/:id', pagina('portaria.html'));
+app.get('/admin/sorteio/:id', pagina('sorteio.html'));
+app.get('/vendor/jsQR.js', (req, res) => res.sendFile(path.join(RAIZ, 'node_modules/jsqr/dist/jsQR.js')));
+app.use(express.static(PUBLICO, { extensions: [], index: false }));
+
+app.use('/api', (req, res) => res.status(404).json({ erro: 'Não encontrado.' }));
+app.use((err, req, res, next) => {
+  const status = err.status || (err.type === 'entity.too.large' ? 413 : 500);
+  if (status >= 500) console.error(err);
+  const mensagem = err instanceof Erro ? err.message : status === 413 ? 'Arquivo grande demais.' : 'Erro inesperado. Tente de novo.';
+  res.status(status).json({ erro: mensagem });
+});
+
+async function garantirAdmin() {
+  const [tem] = await q('select 1 as ok from usuarios limit 1');
+  if (tem) return;
+  const email = (process.env.ADMIN_EMAIL || 'admin@sincor.local').toLowerCase();
+  const senha = process.env.ADMIN_SENHA || crypto.randomBytes(9).toString('base64url');
+  await q(`insert into usuarios (nome, email, senha, papel) values ('Administrador', $1, $2, 'admin')`, [email, hashSenha(senha)]);
+  console.log(`\nPrimeiro acesso criado:\n  e-mail: ${email}\n  senha:  ${process.env.ADMIN_SENHA ? '(a definida em ADMIN_SENHA)' : senha}\n`);
+}
+
+export async function subir(porta = Number(process.env.PORT) || 3000) {
+  const banco = await iniciar();
+  await garantirAdmin();
+  return new Promise((resolve) => {
+    const servidor = app.listen(porta, () => {
+      console.log(`Painel Sincor-GO no ar: http://localhost:${servidor.address().port}/admin  [banco: ${banco}]`);
+      resolve(servidor);
+    });
+  });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) subir();
