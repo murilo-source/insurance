@@ -28,7 +28,7 @@
   <footer class="rodape">Evento oficial Sincor-GO</footer>
 </div>
 <script type="module">
-import { api, $, esc, fmtQuando, cabecalhoEvento, ilha, icone } from '/comum.js';
+import { api, $, esc, fmtQuando, cabecalhoEvento, ilha, icone, temAvisos, iphoneSemAvisos, assinaturaAtual, ativarAvisos } from '/comum.js';
 const token = location.pathname.split('/')[2] || '';
 const conteudo = $('#conteudo');
 let fotoPronta = null;
@@ -101,8 +101,40 @@ async function carregar() {
             ? 'Uso único. A portaria confere sua foto e seus dados.'
             : 'Só quem confirma presença participa dos sorteios. Guarde este link ou tire um print.'}</p>
         </div>
-      </div></div>`;
+      </div></div>
+      <div id="avisos" style="margin-top:14px"></div>`;
+    ligarAvisos();
   }
+}
+
+// Quem quiser recebe no celular os avisos do evento e o resultado do próprio sorteio.
+async function ligarAvisos() {
+  const lugar = $('#avisos');
+  if (!temAvisos()) {
+    if (iphoneSemAvisos()) lugar.innerHTML = '';
+    return;
+  }
+  lugar.innerHTML = `
+    <button class="cta suave" type="button" id="ativar-avisos"><span>Receber avisos neste celular</span>${ilha()}</button>
+    <div class="nota erro" id="aviso-push" hidden></div>`;
+  const botao = $('#ativar-avisos');
+  const destino = `/api/publico/convite/${encodeURIComponent(token)}/avisos`;
+  const pronto = () => { botao.disabled = true; botao.querySelector('span').textContent = 'Avisos ativados neste celular'; };
+  const atual = Notification.permission === 'granted' && (await assinaturaAtual().catch(() => null));
+  if (atual) await api(destino, { body: { assinatura: atual.toJSON() } }).then(pronto).catch(() => {});
+  botao.addEventListener('click', async () => {
+    const nota = $('#aviso-push');
+    nota.hidden = true;
+    botao.disabled = true;
+    try {
+      await ativarAvisos(destino);
+      pronto();
+    } catch (e) {
+      nota.textContent = e.message;
+      nota.hidden = false;
+      botao.disabled = false;
+    }
+  });
 }
 
 function ligarFoto() {

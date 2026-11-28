@@ -1,4 +1,4 @@
-import { api, esc, $, fmtCpf, fmtDoc, fmtTel, fmtQuando, fmtHora, mascaras, dadosForm, contraste, registrarApp } from '/comum.js';
+import { api, esc, $, fmtCpf, fmtDoc, fmtTel, fmtQuando, fmtHora, mascaras, dadosForm, contraste, registrarApp, temAvisos, iphoneSemAvisos, assinaturaAtual, ativarAvisos } from '/comum.js';
 registrarApp();
 
 const tela = $('#tela');
@@ -76,6 +76,91 @@ function telaLogin() {
   });
 }
 
+// ---------- Avisos neste aparelho ----------
+async function cartaoAvisos() {
+  const lugar = $('#avisos-aparelho');
+  if (!lugar) return;
+  if (!temAvisos()) {
+    if (iphoneSemAvisos()) {
+      lugar.innerHTML = '<div class="cartao pequeno suave">Para receber avisos no iPhone: toque em Compartilhar › <b>Adicionar à Tela de Início</b> e abra o painel por lá.</div>';
+    }
+    return;
+  }
+  const ativo = Notification.permission === 'granted' && (await assinaturaAtual().catch(() => null));
+  // Quem já ativou registra o aparelho de novo no usuário que está logado.
+  if (ativo) await api('/api/avisos/assinar', { body: { assinatura: ativo.toJSON() } }).catch(() => {});
+  lugar.innerHTML = `
+    <div class="cartao linha entre">
+      <div style="flex:1;min-width:200px"><b>Avisos neste aparelho</b>
+        <div class="pequeno suave" id="avisos-estado">${ativo ? 'Ativados.' : ehAdmin() ? 'Receba um alerta quando um voto for contestado.' : 'Ative para receber alertas do painel.'}</div></div>
+      <button class="botao ${ativo ? 'claro' : ''} mini" id="avisos-botao">${ativo ? 'Enviar teste' : 'Ativar avisos'}</button>
+    </div>`;
+  $('#avisos-botao').addEventListener('click', async (e) => {
+    const botao = e.currentTarget;
+    botao.disabled = true;
+    try {
+      if (ativo) {
+        const r = await api('/api/avisos/teste', { method: 'POST' });
+        $('#avisos-estado').textContent = r.enviados ? 'Teste enviado. Deve aparecer em instantes.' : 'Não consegui enviar para este aparelho.';
+      } else {
+        await ativarAvisos('/api/avisos/assinar');
+        return cartaoAvisos();
+      }
+    } catch (erro) {
+      $('#avisos-estado').textContent = erro.message;
+    }
+    botao.disabled = false;
+  });
+}
+
+// Aviso para os participantes de um evento que ativaram o recebimento no convite.
+async function formAviso(ev) {
+  const c = await api(`/api/eventos/${ev.id}/aviso`);
+  abrirJanela(`
+    <form id="f-aviso">
+      <h2>Enviar aviso</h2>
+      <p class="suave">${c.pessoas ? `${c.pessoas} participante(s) ativaram os avisos (${c.aparelhos} aparelho(s)).` : 'Nenhum participante ativou os avisos ainda. O botão para ativar fica no convite de cada um.'}</p>
+      <label>Título <input type="text" name="titulo" maxlength="60" placeholder="Ex.: O sorteio vai começar" required></label>
+      <label>Mensagem <textarea name="mensagem" rows="3" maxlength="180" required></textarea></label>
+      <div class="aviso erro aviso-form" hidden></div>
+      <div id="aviso-enviado"></div>
+      <div class="linha"><button class="botao" type="submit" ${c.pessoas ? '' : 'disabled'}>Enviar agora</button>
+        <button class="botao claro" type="button" id="fechar-aviso">Fechar</button></div>
+    </form>`);
+  $('#fechar-aviso').addEventListener('click', () => janela.close());
+  const form = $('#f-aviso');
+  aoEnviar(form, async (d) => {
+    if (!confirm(`Enviar este aviso para ${c.pessoas} participante(s)?`)) return;
+    const r = await api(`/api/eventos/${ev.id}/aviso`, { body: d });
+    $('#aviso-enviado').innerHTML = `<div class="aviso ok">Enviado para ${r.enviados} aparelho(s)${r.falhas ? `; ${r.falhas} não receberam` : ''}.</div>`;
+    form.reset();
+  });
+}
+
+// Copia a mensagem pronta de WhatsApp. A busca vai dentro do próprio toque, como o iPhone exige.
+async function copiarMensagem(botao, id) {
+  const rotulo = botao.textContent;
+  const busca = api(`/api/participantes/${id}/mensagem`);
+  try {
+    if (window.ClipboardItem && navigator.clipboard?.write) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': busca.then((m) => new Blob([m.texto], { type: 'text/plain' })) })]);
+    } else {
+      await navigator.clipboard.writeText((await busca).texto);
+    }
+    botao.textContent = 'Copiada!';
+    setTimeout(() => { botao.textContent = rotulo; }, 1800);
+  } catch {
+    // Sem acesso à área de transferência (endereço sem https): mostra o texto para copiar à mão.
+    try {
+      const m = await busca;
+      abrirJanela(`<h2>Mensagem pronta</h2><textarea rows="12" readonly id="msg-pronta">${esc(m.texto)}</textarea>
+        <div class="linha" style="margin-top:12px"><a class="botao" href="${esc(m.link)}" target="_blank" rel="noopener">Abrir no WhatsApp</a>
+        <button class="botao claro" onclick="this.closest('dialog').close()">Fechar</button></div>`);
+      $('#msg-pronta').select();
+    } catch (e) { alert(e.message); }
+  }
+}
+
 // ---------- Eventos ----------
 const seloTipo = (t) => (t === 'ingresso' ? '<span class="selo ouro">Ingresso nominal</span>' : '<span class="selo">Inscrição aberta</span>');
 
@@ -90,6 +175,7 @@ async function telaEventos() {
       <h1 style="margin:0">Eventos</h1>
       ${ehAdmin() ? '<button class="botao" id="novo">Novo evento</button>' : ''}
     </div>
+    <div id="avisos-aparelho"></div>
     ${eventos.length ? '' : '<div class="cartao suave">Nenhum evento ainda. Crie o primeiro.</div>'}
     ${eventos.map((e) => `
       <a class="cartao" href="#/evento/${e.id}" style="display:block;text-decoration:none;color:inherit">
@@ -101,6 +187,7 @@ async function telaEventos() {
           <div class="linha">${seloTipo(e.tipo)}<span class="selo verde">${e.presentes} de ${e.inscritos} presentes</span></div>
         </div>
       </a>`).join('')}`;
+  cartaoAvisos().catch(() => {});
   $('#novo')?.addEventListener('click', () => {
     abrirJanela(`
       <form id="f-evento">
@@ -185,6 +272,7 @@ async function telaEvento(id) {
           <button class="botao claro" id="salvar-cota">Salvar cota</button>` : ''}
         <a class="pequeno" href="#/parceiros">Cadastrar parceiros</a>
       </div>` : ''}
+    ${ehAdmin() ? '<div id="comunicacao"></div><div id="pos-evento"></div>' : ''}
     <div class="abas">
       <button data-aba="lista" class="ativo">${ev.tipo === 'ingresso' ? 'Ingressos' : 'Inscritos'}</button>
       ${ev.tipo === 'ingresso' && ehAdmin() ? '<button data-aba="venda">Emitir ingresso</button>' : ''}
@@ -215,7 +303,107 @@ async function telaEvento(id) {
       abas[b.dataset.aba]();
     });
   }
+  if (ehAdmin()) { cartaoComunicacao(ev); cartaoPosEvento(ev); }
   abaLista(ev);
+}
+
+// Situação dos e-mails do evento e envio de aviso para o celular dos participantes.
+async function cartaoComunicacao(ev) {
+  const e = await api(`/api/eventos/${ev.id}/emails`);
+  const lugar = $('#comunicacao');
+  if (!lugar) return;
+  lugar.innerHTML = `
+    <div class="cartao">
+      <div class="linha entre">
+        <div style="flex:1;min-width:220px">
+          <h3 style="margin-bottom:6px">E-mails aos inscritos</h3>
+          <div class="linha" style="gap:6px">
+            ${e.ligado ? `<span class="selo verde">${e.enviados} enviados</span>${e.pendentes ? `<span class="selo ouro">${e.pendentes} na fila</span>` : ''}${e.erros ? `<span class="selo vermelho">${e.erros} com erro</span>` : ''}`
+              : '<span class="selo vermelho">Envio não configurado</span>'}
+            ${e.sem_email ? `<span class="selo">${e.sem_email} sem e-mail</span>` : ''}
+          </div>
+          <div class="pequeno suave" style="margin-top:6px">${e.ligado ? 'Confirmação na inscrição e lembrete na véspera.' : 'Falta informar a chave do Resend, o remetente e o endereço do painel no servidor.'}
+            ${e.ultimo_erro ? `<br>Último erro: ${esc(e.ultimo_erro)}` : ''}</div>
+        </div>
+        <button class="botao claro mini" id="enviar-aviso">Enviar aviso no celular</button>
+      </div>
+    </div>`;
+  $('#enviar-aviso').addEventListener('click', () => formAviso(ev));
+}
+
+// Depois do evento: material, certificado e agradecimento a quem esteve presente.
+const tamanho = (b) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1).replace('.', ',')} MB`);
+
+async function cartaoPosEvento(ev, aberto = false) {
+  const d = await api(`/api/eventos/${ev.id}/agradecimento`);
+  const lugar = $('#pos-evento');
+  if (!lugar) return;
+  const c = d.config;
+  const total = d.materiais.reduce((s, m) => s + m.tamanho, 0);
+  lugar.innerHTML = `
+    <details class="cartao pos-evento" ${aberto ? 'open' : ''}>
+      <summary><b>Depois do evento: agradecimento, material e certificado</b>
+        <span class="linha" style="gap:6px">${d.enviados ? `<span class="selo verde">${d.enviados} enviados</span>` : ''}${d.pendentes ? `<span class="selo ouro">${d.pendentes} na fila</span>` : ''}${d.erros ? `<span class="selo vermelho">${d.erros} com erro</span>` : ''}</span></summary>
+      <h3 style="margin-top:16px">Material da apresentação</h3>
+      ${d.materiais.map((m) => `<div class="arquivo"><a href="/api/materiais/${m.id}">${esc(m.nome)}</a> <span class="suave pequeno">${tamanho(m.tamanho)}</span>
+        <button class="botao perigo mini" data-tirar="${m.id}">Remover</button></div>`).join('')}
+      <label>Anexar arquivo <span class="opcional">(PDF, PowerPoint, Keynote, Word, Excel ou imagem; até 25 MB)</span>
+        <input type="file" id="material" accept=".pdf,.ppt,.pptx,.key,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png" style="display:block;margin-top:4px"></label>
+      ${total ? `<p class="pequeno suave">${total <= d.anexo_maximo ? 'Os arquivos vão anexados ao e-mail e também como link.' : `Somam ${tamanho(total)}: acima de ${tamanho(d.anexo_maximo)} o e-mail leva só os links para baixar.`}</p>` : ''}
+      <form id="f-agradecimento">
+        <h3 style="margin-top:16px">E-mail de agradecimento</h3>
+        <label>Assunto <input type="text" name="assunto" maxlength="120" value="${esc(c.assunto)}" placeholder="Obrigado pela presença: ${esc(ev.nome)}"></label>
+        <label>Mensagem <textarea name="mensagem" rows="5" maxlength="2000" placeholder="Foi uma alegria ter você no evento ${esc(ev.nome)}. Obrigado por participar!">${esc(c.mensagem)}</textarea></label>
+        <label class="marcar"><input type="checkbox" name="certificado" ${c.certificado ? 'checked' : ''}><span>Enviar certificado de participação</span></label>
+        <div class="grade" id="dados-certificado">
+          <label>Carga horária <span class="opcional">(horas)</span><input type="text" name="horas" inputmode="numeric" value="${c.horas || ''}"></label>
+          <label>Quem assina <input type="text" name="assinante" maxlength="80" value="${esc(c.assinante)}"></label>
+          <label>Cargo de quem assina <input type="text" name="cargo" maxlength="80" value="${esc(c.cargo)}"></label>
+        </div>
+        <div class="aviso erro aviso-form" hidden></div>
+        <div id="res-agradecimento"></div>
+        <div class="linha">
+          <button class="botao claro" type="submit">Salvar</button>
+          <a class="botao claro" id="previa-certificado" href="/api/eventos/${ev.id}/certificado-previa" target="_blank" rel="noopener">Ver certificado</a>
+          <button class="botao" type="button" id="enviar-agradecimento" ${d.ligado && (d.a_enviar || d.erros) ? '' : 'disabled'}>Enviar para ${d.a_enviar + d.erros} presente(s)</button>
+        </div>
+        <p class="pequeno suave" style="margin-bottom:0">${d.ligado ? 'Vai só para quem confirmou presença; cada pessoa recebe uma vez.' : 'O envio de e-mail ainda não está configurado no servidor.'}${d.presentes_sem_email ? ` ${d.presentes_sem_email} presente(s) sem e-mail.` : ''}</p>
+      </form>
+    </details>`;
+  const form = $('#f-agradecimento');
+  const erro = (e) => { $('#res-agradecimento').innerHTML = erroHtml(e); };
+  const alternar = () => {
+    $('#dados-certificado').hidden = !form.certificado.checked;
+    $('#previa-certificado').hidden = !form.certificado.checked;
+  };
+  form.certificado.addEventListener('change', alternar);
+  alternar();
+  const salvar = () => api(`/api/eventos/${ev.id}/agradecimento`, { method: 'PUT', body: { ...dadosForm(form), certificado: form.certificado.checked } });
+  aoEnviar(form, async () => { await salvar(); $('#res-agradecimento').innerHTML = '<div class="aviso ok">Salvo.</div>'; });
+  $('#previa-certificado').addEventListener('click', async (e) => {
+    // Salva antes de abrir, para a prévia sair com o que está na tela.
+    e.preventDefault();
+    const aba = window.open('', '_blank');
+    try { await salvar(); aba.location = `/api/eventos/${ev.id}/certificado-previa`; } catch (x) { aba?.close(); erro(x); }
+  });
+  $('#material').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    $('#res-agradecimento').innerHTML = '<div class="aviso atencao">Enviando o arquivo…</div>';
+    try {
+      await salvar();
+      await api(`/api/eventos/${ev.id}/materiais?nome=${encodeURIComponent(f.name)}`, { raw: f });
+      cartaoPosEvento(ev, true);
+    } catch (x) { erro(x); }
+  });
+  lugar.querySelectorAll('[data-tirar]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Remover este arquivo?')) return;
+    try { await salvar(); await api(`/api/materiais/${b.dataset.tirar}`, { method: 'DELETE' }); cartaoPosEvento(ev, true); } catch (x) { erro(x); }
+  }));
+  $('#enviar-agradecimento').addEventListener('click', async () => {
+    if (!confirm(`Enviar o agradecimento para ${d.a_enviar + d.erros} presente(s)? Confira o material e a mensagem antes.`)) return;
+    try { await salvar(); await api(`/api/eventos/${ev.id}/agradecimento/enviar`, { method: 'POST' }); cartaoPosEvento(ev, true); } catch (x) { erro(x); }
+  });
 }
 
 function seloAssociado(p) {
@@ -238,7 +426,7 @@ async function abaLista(ev) {
       ${ehAdmin() ? `<a class="botao claro" href="/api/eventos/${ev.id}/exportar.csv">Baixar planilha</a>` : ''}
     </div>
     <div class="cartao rolagem" style="padding:6px 10px"><table>
-      <thead><tr><th>Nome</th><th>CPF</th><th>Empresa</th><th>${ev.tipo === 'ingresso' ? 'Ingresso' : 'Associado'}</th>${ev.tipo === 'ingresso' ? '<th>Cota de</th><th>Selfie</th>' : ''}<th>Presença</th></tr></thead>
+      <thead><tr><th>Nome</th><th>CPF</th><th>Empresa</th><th>${ev.tipo === 'ingresso' ? 'Ingresso' : 'Associado'}</th>${ev.tipo === 'ingresso' ? '<th>Cota de</th><th>Selfie</th>' : ''}<th>Presença</th><th>WhatsApp</th></tr></thead>
       <tbody id="linhas"></tbody>
     </table></div>`;
   const carregar = async () => {
@@ -252,12 +440,15 @@ async function abaLista(ev) {
           <td>${seloAssociado(p)}</td>
           ${ev.tipo === 'ingresso' ? `<td>${esc(p.associacao_nome || '')}</td><td>${p.tem_foto ? '<span class="selo verde">Enviada</span>' : '<span class="selo vermelho">Pendente</span>'}</td>` : ''}
           <td>${p.status === 'cancelado' ? 'Cancelado' : p.checkin_em ? `<span class="selo verde">${esc(fmtHora(p.checkin_em))}</span>${VIA[p.checkin_via] ? ` <span class="suave pequeno">${VIA[p.checkin_via]}</span>` : ''}` : '<span class="suave">—</span>'}</td>
+          <td>${p.status === 'cancelado' ? '' : `<button class="botao claro mini" data-copiar-msg="${p.id}">Copiar mensagem</button>`}</td>
         </tr>`).join('')
-      : '<tr><td colspan="7" class="suave">Ninguém por aqui ainda.</td></tr>';
+      : '<tr><td colspan="8" class="suave">Ninguém por aqui ainda.</td></tr>';
   };
   let espera;
   $('#busca').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(carregar, 250); });
   $('#linhas').addEventListener('click', (e) => {
+    const msg = e.target.closest('[data-copiar-msg]');
+    if (msg) return copiarMensagem(msg, msg.dataset.copiarMsg);
     const tr = e.target.closest('tr[data-id]');
     if (tr) fichaParticipante(tr.dataset.id, ev, carregar);
   });
@@ -269,8 +460,8 @@ const camposPessoa = (prefixo = '') => `
     <label>Nome completo <input type="text" name="${prefixo}nome" required></label>
     <label>CPF <input type="text" name="${prefixo}cpf" inputmode="numeric" data-mascara="cpf" required></label>
     <label>Celular com DDD <input type="tel" name="${prefixo}telefone" inputmode="numeric" data-mascara="tel" required></label>
-    <label>E-mail <span class="opcional">(opcional)</span><input type="email" name="${prefixo}email"></label>
-    <label>Corretora ou empresa <span class="opcional">(opcional)</span><input type="text" name="${prefixo}empresa"></label>
+    <label>E-mail <input type="email" name="${prefixo}email" required></label>
+    <label>Corretora <input type="text" name="${prefixo}empresa" minlength="2" required></label>
     <label>CNPJ da empresa <span class="opcional">(opcional)</span><input type="text" name="${prefixo}cnpj" inputmode="numeric" data-mascara="cnpj"></label>
   </div>`;
 const pessoaDe = (d, prefixo = '') => ({
@@ -315,12 +506,6 @@ function ligarCategoria(form, ev, ignorarId = 0) {
 }
 const vinculoDe = (d) => ({ categoria: d.categoria, associacao: d.associacao, acompanhante: d.vinculo !== 'proprio' });
 
-function linkWhats(p, evNome) {
-  const convite = `${location.origin}/i/${p.token}`;
-  const msg = `Olá, ${p.nome.split(' ')[0]}! Aqui é do Sincor-GO. Seu ingresso para "${evNome}" está neste link. Abra, envie sua selfie e guarde o QR Code para a entrada: ${convite}`;
-  return { convite, whats: `https://wa.me/55${p.telefone}?text=${encodeURIComponent(msg)}` };
-}
-
 function abaVenda(ev) {
   const aba = $('#aba');
   aba.innerHTML = `
@@ -353,7 +538,8 @@ function abaVenda(ev) {
       ? { nome: titular.nome, cpf: titular.cpf, telefone: titular.telefone }
       : { nome: d.c_nome, cpf: d.c_cpf, telefone: d.c_telefone };
     const r = await api(`/api/eventos/${ev.id}/ingressos`, { body: { titular, comprador, ...vinculoDe(d) } });
-    const { convite, whats } = linkWhats(r.participante, ev.nome);
+    const convite = `${location.origin}/i/${r.participante.token}`;
+    const msg = await api(`/api/participantes/${r.participante.id}/mensagem`);
     $('#f-venda').reset();
     $('#comprador').hidden = true;
     $('#bloco-assoc').hidden = false;
@@ -364,10 +550,12 @@ function abaVenda(ev) {
         <p>Envie o convite ao titular. Ele abre o link, tira a selfie e recebe o QR Code.</p>
         <code class="link">${esc(convite)}</code>
         <div class="linha" style="margin-top:12px">
-          <a class="botao" href="${esc(whats)}" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+          <a class="botao" href="${esc(msg.link)}" target="_blank" rel="noopener">Abrir no WhatsApp</a>
+          <button class="botao claro" id="copiar-msg">Copiar mensagem</button>
           <button class="botao claro" id="copiar-convite">Copiar link</button>
         </div>
       </div>`;
+    $('#copiar-msg').addEventListener('click', (e) => copiarMensagem(e.currentTarget, r.participante.id));
     $('#copiar-convite').addEventListener('click', async (e) => {
       await navigator.clipboard.writeText(convite);
       e.target.textContent = 'Copiado!';
@@ -380,7 +568,7 @@ async function fichaParticipante(id, ev, aoMudar) {
   const f = await api(`/api/participantes/${id}`);
   const p = f.participante;
   const ingresso = ev.tipo === 'ingresso';
-  const { convite, whats } = linkWhats(p, ev.nome);
+  const convite = `${location.origin}/i/${p.token}`;
   const acao = (rotulo, nome, classe = 'claro') => `<button class="botao ${classe} mini" data-acao="${nome}">${rotulo}</button>`;
   abrirJanela(`
     <div class="linha" style="align-items:flex-start;flex-wrap:nowrap">
@@ -394,7 +582,7 @@ async function fichaParticipante(id, ev, aoMudar) {
           <dt>CPF</dt><dd>${esc(fmtCpf(p.cpf))}</dd>
           <dt>Celular</dt><dd>${esc(fmtTel(p.telefone))}</dd>
           ${p.email ? `<dt>E-mail</dt><dd>${esc(p.email)}</dd>` : ''}
-          ${p.empresa ? `<dt>Empresa</dt><dd>${esc(p.empresa)}</dd>` : ''}
+          ${p.empresa ? `<dt>Corretora</dt><dd>${esc(p.empresa)}</dd>` : ''}
           ${p.cnpj ? `<dt>CNPJ</dt><dd>${esc(fmtDoc(p.cnpj))}</dd>` : ''}
           ${p.associacao_doc ? `<dt>Cota de</dt><dd>${esc(p.associacao_nome || 'fora da lista')} · ${esc(fmtDoc(p.associacao_doc))} · ${p.acompanhante ? 'acompanhante' : 'o próprio'}</dd>` : ''}
           ${ingresso ? `<dt>Comprador</dt><dd>${esc(p.comprador_nome || '')}${p.comprador_cpf ? ` · ${esc(fmtCpf(p.comprador_cpf))}` : ''}</dd>` : ''}
@@ -409,8 +597,10 @@ async function fichaParticipante(id, ev, aoMudar) {
       <h3 style="margin-top:14px">Convite</h3>
       <code class="link">${esc(convite)}</code>
       <div class="linha" style="margin-top:10px">
-        <a class="botao mini" href="${esc(whats)}" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+        <a class="botao mini" id="abrir-whats" target="_blank" rel="noopener">Abrir no WhatsApp</a>
+        ${acao('Copiar mensagem', 'mensagem')}
         ${acao('Copiar link', 'copiar')}
+        ${ehAdmin() && p.email ? acao('Reenviar e-mail', 'email') : ''}
       </div>` : ''}
     <div id="ficha-erro"></div>
     <div class="linha" style="margin-top:18px;border-top:1px solid var(--borda);padding-top:14px">
@@ -422,10 +612,22 @@ async function fichaParticipante(id, ev, aoMudar) {
       <button class="botao claro mini" style="margin-left:auto" onclick="this.closest('dialog').close()">Fechar</button>
     </div>`);
 
+  if (p.status === 'ativo') {
+    api(`/api/participantes/${p.id}/mensagem`).then((m) => { const el = $('#abrir-whats'); if (el) el.href = m.link; }).catch(() => {});
+  }
   dentro.querySelectorAll('[data-acao]').forEach((b) => b.addEventListener('click', async () => {
     const a = b.dataset.acao;
+    if (a === 'mensagem') return copiarMensagem(b, p.id);
     if (a === 'copiar') { await navigator.clipboard.writeText(convite); b.textContent = 'Copiado!'; return; }
     if (a === 'transferir') return formRepasse(p, ev, aoMudar);
+    if (a === 'email') {
+      try {
+        await api(`/api/participantes/${p.id}/email`, { method: 'POST' });
+        b.textContent = 'E-mail na fila';
+        b.disabled = true;
+      } catch (e) { $('#ficha-erro').innerHTML = erroHtml(e); }
+      return;
+    }
     if (a === 'cancelar' && !confirm(`Cancelar ${ingresso ? 'o ingresso' : 'a inscrição'} de ${p.nome}? O QR Code deixa de valer.`)) return;
     if (a === 'resetar-foto' && !confirm('Apagar a selfie atual? O titular terá de enviar outra para ver o QR Code.')) return;
     try {
@@ -900,6 +1102,111 @@ async function telaParceiros() {
   });
 }
 
+// ---------- WhatsApp ----------
+let relogioWhats;
+const ESTADOS_WHATS = {
+  open: ['verde', 'Conectado'], connecting: ['ouro', 'Aguardando leitura do QR Code'], close: ['vermelho', 'Desconectado'],
+  inexistente: ['vermelho', 'Desconectado'], indisponivel: ['vermelho', 'Sem comunicação com o Evolution'], nao_configurado: ['vermelho', 'Não configurado'],
+};
+const fmtNumero = (n) => (n ? `+${n.slice(0, 2)} ${fmtTel(n.slice(2))}` : '');
+const duracao = (seg) => (seg < 3600 ? `${Math.ceil(seg / 60)} min` : `${Math.floor(seg / 3600)} h ${Math.ceil((seg % 3600) / 60)} min`);
+
+async function telaWhatsApp() {
+  clearTimeout(relogioWhats);
+  const w = await api('/api/whatsapp');
+  const [cor, rotulo] = ESTADOS_WHATS[w.estado] || ESTADOS_WHATS.close;
+  tela.innerHTML = `
+    <h1>WhatsApp do sindicato</h1>
+    <p class="suave">O painel envia a confirmação na inscrição e o lembrete no dia do evento, uma mensagem a cada ${w.intervalo} segundos, das ${w.janela[0]}h às ${w.janela[1]}h.</p>
+    <div class="cartao">
+      <div class="linha entre">
+        <div><h3 style="margin-bottom:6px">Conexão</h3><span class="selo ${cor}" id="estado-whats">${rotulo}</span>
+          ${w.numero ? ` <b>${esc(fmtNumero(w.numero))}</b>` : ''}</div>
+        <div class="linha">
+          ${w.configurado && w.estado !== 'open' ? '<button class="botao" id="conectar">Gerar QR Code</button>' : ''}
+          ${w.estado === 'open' ? '<button class="botao perigo" id="desconectar">Desconectar</button>' : ''}
+        </div>
+      </div>
+      ${w.detalhe ? `<div class="aviso erro">${esc(w.detalhe)}</div>` : ''}
+      ${!w.configurado ? '<div class="aviso atencao">Falta informar no servidor o endereço e a chave do Evolution (EVOLUTION_URL e EVOLUTION_API_KEY). Veja o README.</div>' : ''}
+      <div id="area-qr"></div>
+      <div id="erro-whats"></div>
+    </div>
+    ${w.configurado ? `
+    <div class="cartao">
+      <div class="linha entre">
+        <div style="flex:1;min-width:220px"><h3 style="margin-bottom:6px">Envio automático</h3>
+          <span class="selo ${w.ativo ? 'verde' : 'ouro'}">${w.ativo ? 'Ligado' : 'Pausado'}</span>
+          <div class="pequeno suave" style="margin-top:6px">Lembrete a partir das ${w.hora_lembrete}h do dia do evento. Limite de ${w.limite_dia} mensagens por dia.</div></div>
+        <button class="botao ${w.ativo ? 'claro' : ''}" id="alternar-envio">${w.ativo ? 'Pausar' : 'Ligar envio automático'}</button>
+      </div>
+      ${!w.url_publica ? '<div class="aviso atencao">Falta o endereço público do painel (URL_PUBLICA): sem ele o link do convite não funciona.</div>' : ''}
+      <div class="numeros" style="margin-top:14px">
+        <div class="numero"><b>${w.hoje}</b><span>enviadas hoje</span></div>
+        <div class="numero"><b>${w.pendentes}</b><span>na fila${w.pendentes ? ` (cerca de ${duracao(w.pendentes * w.intervalo)})` : ''}</span></div>
+        <div class="numero"><b>${w.erros}</b><span>com erro</span></div>
+      </div>
+      ${w.ultimo_erro ? `<p class="pequeno suave">Último erro: ${esc(w.ultimo_erro)}</p>` : ''}
+    </div>
+    ${w.estado === 'open' ? `
+    <form class="cartao" id="f-teste">
+      <h3>Mensagem de teste</h3>
+      <label>Seu celular com DDD <input type="tel" name="telefone" inputmode="numeric" data-mascara="tel" required></label>
+      <div class="aviso erro aviso-form" hidden></div>
+      <button class="botao claro" type="submit">Enviar teste</button> <span id="res-teste" class="pequeno"></span>
+    </form>` : ''}` : ''}
+    <div class="aviso atencao">A conexão por QR Code não é a API oficial do WhatsApp. O intervalo e o limite reduzem o risco de bloqueio, mas não o eliminam. Use um número do sindicato dedicado a isso, que já tenha conversas, e nunca o número pessoal de alguém.</div>`;
+  mascaras(tela);
+  const erro = (e) => { $('#erro-whats').innerHTML = erroHtml(e); };
+  $('#alternar-envio')?.addEventListener('click', async () => {
+    if (!w.ativo && w.pendentes && !confirm(`Há ${w.pendentes} mensagem(ns) na fila. Ligar o envio agora?`)) return;
+    try { await api('/api/whatsapp/envio', { body: { ativo: !w.ativo } }); telaWhatsApp(); } catch (e) { erro(e); }
+  });
+  $('#desconectar')?.addEventListener('click', async () => {
+    if (!confirm('Desconectar o WhatsApp? O envio automático para e é preciso ler um QR Code novo.')) return;
+    try { await api('/api/whatsapp/desconectar', { method: 'POST' }); telaWhatsApp(); } catch (e) { erro(e); }
+  });
+  const form = $('#f-teste');
+  if (form) aoEnviar(form, async (d) => { await api('/api/whatsapp/teste', { body: d }); $('#res-teste').textContent = 'Enviada.'; });
+
+  // Mostra o QR Code, renova a cada 30 segundos e acompanha até conectar.
+  $('#conectar')?.addEventListener('click', async (ev) => {
+    ev.currentTarget.hidden = true;
+    $('#erro-whats').innerHTML = '';
+    let tentativa = 0;
+    const aqui = () => location.hash === '#/whatsapp' && $('#area-qr');
+    const renovar = async () => {
+      if (!aqui()) return;
+      if (tentativa >= 6) {
+        $('#area-qr').innerHTML = '<div class="aviso atencao">O QR Code expirou. <button class="botao claro mini" id="outro">Gerar de novo</button></div>';
+        $('#outro').addEventListener('click', () => { tentativa = 0; renovar(); });
+        return;
+      }
+      tentativa++;
+      try {
+        const r = await api('/api/whatsapp/conectar', { method: 'POST' });
+        if (r.estado === 'open') return telaWhatsApp();
+        if (!aqui()) return;
+        $('#estado-whats').className = 'selo ouro';
+        $('#estado-whats').textContent = 'Aguardando leitura do QR Code';
+        $('#area-qr').innerHTML = r.qr
+          ? `<div class="qr-whats"><img src="${esc(r.qr)}" alt="QR Code para conectar o WhatsApp" width="280" height="280">
+              <ol><li>No celular do sindicato, abra o WhatsApp.</li><li>Toque em <b>Aparelhos conectados</b> › <b>Conectar um aparelho</b>.</li><li>Aponte a câmera para este código.</li></ol></div>`
+          : '<div class="aviso atencao">Preparando o QR Code…</div>';
+      } catch (e) { erro(e); return; }
+      const vigiar = async (voltas) => {
+        if (!aqui()) return;
+        const s = await api('/api/whatsapp').catch(() => null);
+        if (s?.estado === 'open') return telaWhatsApp();
+        if (voltas >= 10) return renovar();
+        relogioWhats = setTimeout(() => vigiar(voltas + 1), 3000);
+      };
+      relogioWhats = setTimeout(() => vigiar(1), 3000);
+    };
+    renovar();
+  });
+}
+
 // ---------- Equipe ----------
 async function telaEquipe() {
   const lista = await api('/api/equipe');
@@ -939,12 +1246,13 @@ const GLIFO = {
   votacoes: glifo('<path d="M5 13.500V19a1.500 1.500 0 0 0 1.500 1.500h11A1.500 1.500 0 0 0 19 19v-5.500"/><path d="M3.500 13.500h17"/><path d="M9 9.500l2.200 2.200L15.500 7"/><rect x="7" y="3.500" width="10" height="10" rx="1.500"/>'),
   associados: glifo('<circle cx="9" cy="9" r="3.500"/><path d="M2.500 19.500c.8-3.200 3.300-4.800 6.500-4.800s5.700 1.600 6.500 4.800"/><path d="M16 5.800a3.300 3.300 0 0 1 0 6.400M18.500 15.200c1.600.700 2.600 2.100 3 4.300"/>'),
   parceiros: glifo('<path d="M12 3.500l7 2.800v5.200c0 4.300-2.900 7.600-7 9-4.100-1.400-7-4.700-7-9V6.300z"/><path d="M9 12l2.200 2.200L15 10.300"/>'),
+  whatsapp: glifo('<path d="M4 20l1.300-4.200A8 8 0 1 1 8.500 19z"/><path d="M9.200 8.800c-.200 2.900 3 6.200 5.900 6l.900-1.500-2-1-.900.900c-1.100-.400-2.100-1.400-2.600-2.500l.900-.9-.900-2z"/>'),
   equipe: glifo('<circle cx="12" cy="8.500" r="3.500"/><path d="M5 20c.9-3.600 3.600-5.300 7-5.300s6.100 1.700 7 5.300"/>'),
 };
 async function rota() {
   if (janela.open) janela.close();
   const [, secao, id] = location.hash.split('/');
-  const telas = { eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id), associados: telaAssociados, parceiros: telaParceiros, equipe: telaEquipe };
+  const telas = { eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id), associados: telaAssociados, parceiros: telaParceiros, whatsapp: telaWhatsApp, equipe: telaEquipe };
   const atual = telas[secao] && (ehAdmin() || ['eventos', 'evento'].includes(secao)) ? secao : 'eventos';
   document.querySelectorAll('#menu a').forEach((a) => a.classList.toggle('ativo', a.dataset.secao === ({ evento: 'eventos', votacao: 'votacoes' }[atual] || atual)));
   try {
@@ -964,11 +1272,13 @@ async function iniciar() {
   $('#topo').hidden = false;
   document.body.classList.remove('entrada');
   $('#quem').textContent = eu.nome;
-  $('#menu').innerHTML = [['eventos', 'Eventos'], ...(ehAdmin() ? [['votacoes', 'Votações'], ['associados', 'Associados'], ['parceiros', 'Parceiros'], ['equipe', 'Equipe']] : [])]
+  $('#menu').innerHTML = [['eventos', 'Eventos'], ...(ehAdmin() ? [['votacoes', 'Votações'], ['associados', 'Associados'], ['parceiros', 'Parceiros'], ['whatsapp', 'WhatsApp'], ['equipe', 'Equipe']] : [])]
     .map(([s, r]) => `<a href="#/${s}" data-secao="${s}">${GLIFO[s]}<span>${r}</span></a>`).join('');
   rota();
 }
 $('#sair').addEventListener('click', async () => {
+  const assinatura = await assinaturaAtual().catch(() => null);
+  if (assinatura) await api('/api/avisos/sair', { body: { endpoint: assinatura.endpoint } }).catch(() => {});
   await api('/api/logout', { method: 'POST' });
   eu = null;
   location.hash = '';

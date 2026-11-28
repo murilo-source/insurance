@@ -238,10 +238,10 @@ body.entrada .pagina {
   .topo nav {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; flex: none;
     display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0;
-    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    padding: 6px 2px calc(6px + env(safe-area-inset-bottom));
     background: #00264d; border-top: 1px solid rgba(255, 255, 255, .14);
   }
-  .topo nav a { flex-direction: column; gap: 3px; padding: 7px 2px; font-size: .68rem; font-weight: 600; min-width: 0; }
+  .topo nav a { flex-direction: column; gap: 3px; padding: 7px 0; font-size: .61rem; font-weight: 600; min-width: 0; letter-spacing: -.01em; }
   .topo nav a svg { width: 22px; height: 22px; }
   .topo nav a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .topo nav a.ativo, .topo nav a:hover { background: none; color: var(--ouro); }
@@ -266,3 +266,24 @@ td .botao.mini { white-space: nowrap; }
 .marca-telao { position: fixed; left: clamp(14px, 2.4vw, 34px); top: clamp(12px, 2.2vw, 30px); z-index: 5; color: #fff; pointer-events: none; }
 .marca-telao .logo-sincor { height: clamp(38px, 6vh, 74px); }
 @media (max-width: 700px) { .marca-telao { position: static; text-align: center; padding-top: 14px; } .marca-telao .logo-sincor { height: 40px; } }
+
+/* Conexão do WhatsApp: QR Code ao lado do passo a passo. */
+.qr-whats { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
+.qr-whats img { width: min(280px, 100%); height: auto; padding: 10px; background: #fff; border: 1px solid var(--borda); border-radius: 14px; }
+.qr-whats ol { margin: 0; padding-left: 20px; flex: 1; min-width: 220px; display: grid; gap: 8px; }
+
+/* Depois do evento: bloco que abre e fecha. */
+.pos-evento summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; list-style: none; }
+.pos-evento summary::-webkit-details-marker { display: none; }
+.pos-evento summary b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 10px; vertical-align: 2px; border: solid var(--azul); border-width: 2px 2px 0 0; transform: rotate(45deg); transition: transform .2s; }
+.pos-evento[open] summary b::before { transform: rotate(135deg); }
+.arquivo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--borda); margin-bottom: 8px; }
+.arquivo a { flex: 1; min-width: 160px; overflow-wrap: anywhere; font-weight: 600; }
+
+/* Telas médias: o menu cabe em uma linha. */
+@media (min-width: 761px) and (max-width: 1180px) {
+  .topo { gap: 10px; }
+  .topo #quem { display: none; }
+  .topo nav a, .topo .sair { padding: 6px 8px; font-size: .86rem; gap: 5px; }
+  .topo nav a svg { width: 16px; height: 16px; }
+}

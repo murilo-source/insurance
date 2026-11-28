@@ -6,6 +6,10 @@ import { readFile } from 'node:fs/promises';
 import QRCode from 'qrcode';
 import { iniciar, q, tx } from './db.js';
 import { lerAssociados } from './planilha.js';
+import { emailLigado, enfileirarConfirmacao, montarEmail, dadosDoEmail, iniciarEmails } from './email.js';
+import * as whats from './whatsapp.js';
+import { rotasPosEvento } from './pos-evento.js';
+import { chavesAvisos, guardarAssinatura, avisarUsuario, avisarAdministradores, avisarParticipantes, avisarParticipacao } from './avisos.js';
 import { Erro, soDigitos, cpfValido, cnpjValido, mascararCpf, validarPessoa, texto } from './validar.js';
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url));
@@ -83,6 +87,12 @@ setInterval(() => {
   for (const [k, t] of tentativas) if (t.ate < agora) tentativas.delete(k);
 }, 60_000).unref();
 
+// Confirmação por e-mail e WhatsApp. Nunca atrapalha a inscrição: se a fila falhar, o convite já está feito.
+async function confirmarInscricao(participacaoId, { comWhats = true } = {}) {
+  await enfileirarConfirmacao(participacaoId).catch((e) => console.error('confirmação por e-mail:', e.message));
+  if (comWhats) await whats.enfileirarWhats(participacaoId).catch((e) => console.error('confirmação por WhatsApp:', e.message));
+}
+
 // ---------- Sessão ----------
 function cookie(req, nome) {
   const m = (req.headers.cookie || '').match(new RegExp(`(?:^|; )${nome}=([^;]+)`));
@@ -146,7 +156,7 @@ app.get('/api/publico/evento/:slug', async (req, res) => {
   const ev = await eventoPorSlug(req.params.slug);
   res.json({
     nome: ev.nome, quando: ev.quando, local: ev.local, descricao: ev.descricao,
-    tipo: ev.tipo, inscricoes_abertas: ev.inscricoes_abertas, tema: await temaDe(ev.parceiro_id),
+    tipo: ev.tipo, inscricoes_abertas: ev.inscricoes_abertas, tema: await temaDe(ev.parceiro_id), email: emailLigado(),
   });
 });
 
@@ -177,6 +187,8 @@ app.post('/api/publico/evento/:slug/inscricao', limite(300), async (req, res) =>
     [ev.id, token, d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, naEntrada],
   );
   if (naEntrada) marcarAparelho(res, ev, novo.id);
+  // Quem se inscreve já na porta do evento não precisa de mensagem no WhatsApp.
+  await confirmarInscricao(novo.id, { comWhats: !noLocal });
   res.json({ token, ...(noLocal && !naEntrada ? { recepcao: true } : {}) });
 });
 
@@ -351,7 +363,7 @@ async function eventoPorId(id) {
 }
 
 app.get('/api/eventos', equipe, async (req, res) => {
-  res.json((await q(`${RESUMO_EVENTO} order by e.criado_em desc`)).map(({ segredo, ...e }) => e));
+  res.json((await q(`${RESUMO_EVENTO} order by e.criado_em desc`)).map(({ segredo, agradecimento, ...e }) => e));
 });
 app.post('/api/eventos', admin, async (req, res) => {
   const d = dadosEvento(req.body);
@@ -514,6 +526,7 @@ app.post('/api/eventos/:id/ingressos', admin, async (req, res) => {
       compradorNome, compradorCpf || null, soDigitos(req.body?.comprador?.telefone) || null,
       vinculo.doc, vinculo.acompanhante],
   );
+  await confirmarInscricao(novo.id);
   res.json(fichaPortaria(await participante(novo.id)));
 });
 
@@ -585,6 +598,7 @@ app.post('/api/participantes/:id/transferir', admin, async (req, res) => {
         d, p.id)
     : { doc: null, acompanhante: false };
   await tx(async (t) => {
+    await t.q('delete from push_assinaturas where participacao_id = $1', [p.id]); // os avisos eram do titular anterior
     await t.q(
       'insert into transferencias (participacao_id, de_nome, de_cpf, para_nome, para_cpf, motivo, feito_por) values ($1,$2,$3,$4,$5,$6,$7)',
       [p.id, p.nome, p.cpf, d.nome, d.cpf, texto(req.body?.motivo, 300) || null, req.usuario.id],
@@ -596,6 +610,8 @@ app.post('/api/participantes/:id/transferir', admin, async (req, res) => {
         vinculo.doc, vinculo.acompanhante],
     );
   });
+  // Novo titular, novo convite: a confirmação vai para o e-mail dele.
+  await confirmarInscricao(p.id);
   res.json(fichaPortaria(await participante(p.id)));
 });
 
@@ -675,10 +691,17 @@ app.post('/api/eventos/:id/sorteios', admin, async (req, res) => {
     return {
       id: s.id, titulo, publico, total: elegiveis.length,
       ganhador: { nome: ganhador.nome, empresa: ganhador.empresa },
+      ganhadorId: ganhador.id,
       nomes: outros.slice(0, 60),
     };
   });
-  res.json(resultado);
+  const { ganhadorId, ...resposta } = resultado;
+  res.json(resposta);
+  // O celular do ganhador só toca depois que a roleta do telão parar.
+  setTimeout(() => {
+    avisarParticipacao(ganhadorId, { titulo: 'Você foi sorteado!', mensagem: `${titulo} · ${ev.nome}. Procure a equipe do Sincor-GO.` })
+      .catch((e) => console.error('aviso do sorteio:', e.message));
+  }, Number(process.env.AVISO_SORTEIO_MS ?? 10_000)).unref();
 });
 
 // Ganhador não estava na sala: fica registrado e continua fora dos próximos sorteios.
@@ -862,7 +885,11 @@ app.post('/api/publico/votacao/:slug/contestar', limite(10), async (req, res) =>
   const [el] = await q('select 1 as ok from vot_eleitores where votacao_id = $1 and documento = $2', [v.id, doc]);
   if (!el) throw new Erro(404, 'Não há voto registrado para este CPF/CNPJ.');
   const [{ n }] = await q('select count(*)::int as n from vot_contestacoes where votacao_id = $1 and documento = $2', [v.id, doc]);
-  if (n < 3) await q('insert into vot_contestacoes (votacao_id, documento, nome, telefone) values ($1,$2,$3,$4)', [v.id, doc, nome, telefone]);
+  if (n < 3) {
+    await q('insert into vot_contestacoes (votacao_id, documento, nome, telefone) values ($1,$2,$3,$4)', [v.id, doc, nome, telefone]);
+    avisarAdministradores({ titulo: 'Voto contestado', mensagem: `${v.nome}: alguém avisou que não reconhece um voto.`, url: `/admin#/votacao/${v.id}` })
+      .catch((e) => console.error('aviso de contestação:', e.message));
+  }
   res.json({ ok: true });
 });
 
@@ -1103,6 +1130,106 @@ app.post('/api/votacoes/:id/lacrar', admin, async (req, res) => {
   res.json(await votacaoCompleta(v.id));
 });
 
+// ---------- Avisos no celular ----------
+app.get('/api/avisos/chave', async (req, res) => res.json({ chave: (await chavesAvisos()).publicKey }));
+app.post('/api/avisos/assinar', equipe, async (req, res) => {
+  await guardarAssinatura(req.body?.assinatura, { usuario: req.usuario.id });
+  res.json({ ok: true });
+});
+app.post('/api/publico/convite/:token/avisos', limite(120), async (req, res) => {
+  const p = await conviteDe(req.params.token);
+  if (p.status !== 'ativo') throw new Erro(403, 'Este ingresso foi cancelado.');
+  await guardarAssinatura(req.body?.assinatura, { participacao: p.id });
+  res.json({ ok: true });
+});
+// Ao sair do painel, o aparelho deixa de receber os avisos da equipe.
+app.post('/api/avisos/sair', equipe, async (req, res) => {
+  await q('delete from push_assinaturas where usuario_id = $1 and endpoint = $2', [req.usuario.id, String(req.body?.endpoint ?? '')]);
+  res.json({ ok: true });
+});
+app.post('/api/avisos/teste', equipe, limite(10), async (req, res) => {
+  res.json(await avisarUsuario(req.usuario.id, { titulo: 'Sincor-GO Eventos', mensagem: 'Os avisos estão funcionando neste aparelho.' }));
+});
+app.get('/api/eventos/:id/aviso', admin, async (req, res) => {
+  const ev = await eventoPorId(req.params.id);
+  const [c] = await q(
+    `select count(distinct s.endpoint)::int as aparelhos, count(distinct p.id)::int as pessoas
+     from push_assinaturas s join participacoes p on p.id = s.participacao_id where p.evento_id = $1 and p.status = 'ativo'`,
+    [ev.id],
+  );
+  res.json(c);
+});
+app.post('/api/eventos/:id/aviso', admin, async (req, res) => {
+  const ev = await eventoPorId(req.params.id);
+  const titulo = texto(req.body?.titulo, 60);
+  const mensagem = texto(req.body?.mensagem, 180);
+  if (titulo.length < 3 || mensagem.length < 3) throw new Erro(422, 'Escreva o título e a mensagem do aviso.');
+  res.json(await avisarParticipantes(ev.id, { titulo, mensagem }));
+});
+
+// ---------- E-mails (Resend) ----------
+app.get('/api/eventos/:id/emails', admin, async (req, res) => {
+  const ev = await eventoPorId(req.params.id);
+  const [c] = await q(
+    `select (count(*) filter (where m.status = 'enviado'))::int as enviados,
+       (count(*) filter (where m.status = 'pendente'))::int as pendentes,
+       (count(*) filter (where m.status = 'erro'))::int as erros
+     from emails m join participacoes p on p.id = m.participacao_id where p.evento_id = $1`,
+    [ev.id],
+  );
+  const [{ n: semEmail }] = await q(`select count(*)::int as n from participacoes where evento_id = $1 and status = 'ativo' and email is null`, [ev.id]);
+  const [ultimo] = await q(
+    `select m.erro from emails m join participacoes p on p.id = m.participacao_id
+     where p.evento_id = $1 and m.erro is not null and m.status in ('pendente','erro') order by m.id desc limit 1`,
+    [ev.id],
+  );
+  res.json({ ligado: emailLigado(), ...c, sem_email: semEmail, ultimo_erro: ultimo?.erro ?? null });
+});
+app.post('/api/participantes/:id/email', admin, async (req, res) => {
+  const p = await participante(req.params.id);
+  if (p.status !== 'ativo') throw new Erro(409, 'Inscrição cancelada não recebe e-mail.');
+  if (!p.email) throw new Erro(422, 'Esta pessoa não tem e-mail cadastrado.');
+  if (!emailLigado()) throw new Erro(409, 'O envio de e-mail ainda não está configurado neste painel.');
+  await enfileirarConfirmacao(p.id, { reenvio: true });
+  res.json({ ok: true });
+});
+// Mostra como o e-mail vai ficar, sem enviar nada.
+app.get('/api/participantes/:id/email-previa', admin, async (req, res) => {
+  const d = await dadosDoEmail(Number(req.params.id) || 0);
+  if (!d) throw new Erro(404, 'Participante não encontrado.');
+  const tipo = ['lembrete', 'agradecimento'].includes(req.query.tipo) ? req.query.tipo : 'confirmacao';
+  res.type('html').send(montarEmail(tipo, d).html);
+});
+
+// ---------- Depois do evento ----------
+rotasPosEvento(app, { admin, eventoPorId });
+
+// ---------- WhatsApp ----------
+// Mensagem pronta para a equipe copiar ou abrir no WhatsApp (funciona mesmo sem o envio automático).
+app.get('/api/participantes/:id/mensagem', equipe, async (req, res) => {
+  const d = await dadosDoEmail(Number(req.params.id) || 0);
+  if (!d || d.status !== 'ativo') throw new Erro(404, 'Participante não encontrado ou cancelado.');
+  const [{ telefone }] = await q('select telefone from participacoes where id = $1', [d.id]);
+  const texto = whats.textoMensagem(req.query.tipo === 'lembrete' ? 'lembrete' : 'confirmacao', d, urlBase(req));
+  const numero = telefone ? whats.numeroBr(telefone) : '';
+  res.json({ texto, link: `https://wa.me/${numero}?text=${encodeURIComponent(texto)}` });
+});
+app.get('/api/whatsapp', admin, async (req, res) => res.json(await whats.resumo()));
+app.post('/api/whatsapp/conectar', admin, async (req, res) => res.json(await whats.conectar()));
+app.post('/api/whatsapp/desconectar', admin, async (req, res) => {
+  await whats.ligarEnvio(false);
+  await whats.desconectar();
+  res.json({ ok: true });
+});
+app.post('/api/whatsapp/envio', admin, async (req, res) => {
+  await whats.ligarEnvio(req.body?.ativo === true);
+  res.json(await whats.resumo());
+});
+app.post('/api/whatsapp/teste', admin, limite(10), async (req, res) => {
+  await whats.enviarTeste(req.body?.telefone);
+  res.json({ ok: true });
+});
+
 // ---------- Equipe ----------
 app.get('/api/equipe', admin, async (req, res) => {
   res.json(await q('select id, nome, email, papel, ativo from usuarios order by nome'));
@@ -1200,6 +1327,8 @@ async function garantirAdmin() {
 export async function subir(porta = Number(process.env.PORT) || 3000) {
   const banco = await iniciar();
   await garantirAdmin();
+  iniciarEmails();
+  await whats.iniciarWhats();
   return new Promise((resolve) => {
     const servidor = app.listen(porta, () => {
       console.log(`Painel Sincor-GO no ar: http://localhost:${servidor.address().port}/admin  [banco: ${banco}]`);

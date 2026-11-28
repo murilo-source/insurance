@@ -156,6 +156,59 @@ create table if not exists vot_contestacoes (
   resolvida boolean not null default false,
   criado_em timestamptz not null default now()
 );
+-- Avisos no celular: chaves do serviço e um registro por aparelho que aceitou receber.
+create table if not exists config (
+  chave text primary key,
+  valor text not null
+);
+create table if not exists push_assinaturas (
+  id integer generated always as identity primary key,
+  endpoint text not null,
+  p256dh text not null,
+  auth text not null,
+  usuario_id integer references usuarios(id) on delete cascade,
+  participacao_id integer references participacoes(id) on delete cascade,
+  criado_em timestamptz not null default now(),
+  check ((usuario_id is null) <> (participacao_id is null))
+);
+-- Fila dos e-mails de confirmação e de lembrete. "chave" impede o envio em dobro.
+create table if not exists emails (
+  id integer generated always as identity primary key,
+  participacao_id integer not null references participacoes(id) on delete cascade,
+  tipo text not null check (tipo in ('confirmacao','lembrete','agradecimento')),
+  para text not null,
+  chave text not null unique,
+  status text not null default 'pendente' check (status in ('pendente','enviado','erro','descartado')),
+  tentativas integer not null default 0,
+  erro text,
+  proxima_em timestamptz not null default now(),
+  criado_em timestamptz not null default now(),
+  enviado_em timestamptz
+);
+-- Depois do evento: texto do agradecimento (JSON) e arquivos para os presentes.
+alter table eventos add column if not exists agradecimento text;
+create table if not exists materiais (
+  id integer generated always as identity primary key,
+  evento_id integer not null references eventos(id) on delete cascade,
+  nome text not null,
+  tipo text not null,
+  tamanho integer not null,
+  conteudo bytea not null,
+  criado_em timestamptz not null default now()
+);
+-- Fila das mensagens de WhatsApp (confirmação e lembrete no dia).
+create table if not exists whats (
+  id integer generated always as identity primary key,
+  participacao_id integer not null references participacoes(id) on delete cascade,
+  tipo text not null check (tipo in ('confirmacao','lembrete')),
+  chave text not null unique,
+  status text not null default 'pendente' check (status in ('pendente','enviando','enviado','erro','descartado')),
+  tentativas integer not null default 0,
+  erro text,
+  proxima_em timestamptz not null default now(),
+  criado_em timestamptz not null default now(),
+  enviado_em timestamptz
+);
 `;
 
 let consultar; // (sql, params) => linhas

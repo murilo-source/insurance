@@ -30,3 +30,27 @@ self.addEventListener('fetch', (ev) => {
       .catch(async () => (await caches.match(req)) || Response.error()),
   );
 });
+
+// Aviso recebido (push): mostra a notificação.
+self.addEventListener('push', (ev) => {
+  let d = {};
+  try { d = ev.data.json(); } catch { /* aviso sem conteúdo */ }
+  ev.waitUntil(self.registration.showNotification(d.titulo || 'Sincor-GO', {
+    body: d.mensagem || '',
+    icon: '/icones/icone-192.png',
+    badge: '/icones/icone-192.png',
+    data: { url: d.url || '/admin' },
+  }));
+});
+
+// Toque na notificação: abre a tela do painel (nunca um endereço de fora).
+self.addEventListener('notificationclick', (ev) => {
+  ev.notification.close();
+  const destino = new URL(ev.notification.data?.url || '/admin', self.location.origin);
+  if (destino.origin !== self.location.origin) return;
+  ev.waitUntil((async () => {
+    const abertas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const igual = abertas.find((c) => c.url === destino.href);
+    return igual ? igual.focus() : self.clients.openWindow(destino.href);
+  })());
+});

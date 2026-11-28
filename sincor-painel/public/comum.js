@@ -161,3 +161,28 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) conf
 export function registrarApp() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
 }
+
+// ---------- Avisos no celular (push) ----------
+export const temAvisos = () => window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+// No iPhone os avisos só existem com a página adicionada à tela de início.
+export const iphoneSemAvisos = () => !temAvisos() && /iPhone|iPad|iPod/.test(navigator.userAgent);
+const emBytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+export async function assinaturaAtual() {
+  if (!temAvisos()) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return (await reg?.pushManager.getSubscription()) ?? null;
+}
+// Pede a permissão (precisa partir de um toque) e registra o aparelho no destino informado.
+export async function ativarAvisos(destino) {
+  if (!temAvisos()) throw new Error('Este navegador não recebe avisos.');
+  if ((await Notification.requestPermission()) !== 'granted') {
+    throw new Error('A permissão de notificações não foi dada. Libere nas configurações do navegador.');
+  }
+  await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' });
+  const reg = await navigator.serviceWorker.ready;
+  const { chave } = await api('/api/avisos/chave');
+  const assinatura = (await reg.pushManager.getSubscription())
+    ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: emBytes(chave) }));
+  await api(destino, { body: { assinatura: assinatura.toJSON() } });
+}

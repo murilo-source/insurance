@@ -38,18 +38,18 @@
       <label class="campo">Celular com DDD
         <input type="tel" name="telefone" inputmode="numeric" data-mascara="tel" autocomplete="tel" placeholder="(62) 90000-0000" required>
       </label>
-      <label class="campo">E-mail <span class="opcional">(opcional)</span>
-        <input type="email" name="email" autocomplete="email" placeholder="voce@corretora.com.br">
+      <label class="campo">E-mail
+        <input type="email" name="email" autocomplete="email" inputmode="email" autocapitalize="none" placeholder="voce@corretora.com.br" required>
       </label>
-      <label class="campo">Corretora ou empresa <span class="opcional">(opcional)</span>
-        <input type="text" name="empresa" autocomplete="organization" placeholder="Nome da corretora">
+      <label class="campo">Corretora
+        <input type="text" name="empresa" autocomplete="organization" placeholder="Nome da corretora" minlength="2" required>
       </label>
       <label class="campo">CNPJ da corretora <span class="opcional">(opcional, identifica associados)</span>
         <input type="text" name="cnpj" inputmode="numeric" data-mascara="cnpj" placeholder="00.000.000/0000-00">
       </label>
       <label class="aceite">
         <input type="checkbox" name="consentimento" required>
-        <span>Autorizo o Sincor-GO a usar estes dados para organizar o evento, confirmar minha presença e realizar os sorteios, com exibição do meu nome no telão caso eu seja sorteado.</span>
+        <span>Autorizo o Sincor-GO a usar estes dados para organizar o evento, enviar a confirmação e o lembrete por e-mail e WhatsApp, confirmar minha presença e realizar os sorteios, com exibição do meu nome no telão caso eu seja sorteado.</span>
       </label>
       <button class="cta" type="submit"><span>Confirmar inscrição</span><span id="ilha"></span></button>
     </form></div>
@@ -70,6 +70,7 @@ try {
   cabecalhoEvento(ev);
   document.title = `${ev.nome} | Sincor-GO`;
   if (ev.descricao) $('#descricao').textContent = ev.descricao;
+  else if (ev.email) $('#descricao').textContent = 'Leva menos de um minuto. Você recebe o convite na hora e a confirmação por e-mail.';
   if (ev.tipo !== 'aberto') mostrar('Este evento é somente com ingresso. Fale com o Sincor-GO.');
   else if (!ev.inscricoes_abertas) mostrar('As inscrições deste evento estão encerradas.');
   else $('#folha').hidden = false;

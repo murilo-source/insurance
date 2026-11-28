@@ -62,6 +62,45 @@ A versão do `package.json` aparece no canto de todas as telas. Ao publicar uma 
 - Sorteio: só entra quem confirmou presença, ninguém ganha duas vezes no mesmo evento, e o ganhador é escolhido no servidor com gerador aleatório criptográfico.
 - Perfil **Portaria** só lê QR e confirma presença. Perfil **Administrador** faz todo o resto.
 
+## Mensagens aos inscritos
+
+E-mail e corretora são obrigatórios na inscrição e na emissão de ingresso.
+
+### E-mail (Resend)
+
+- **Confirmação** assim que a pessoa se inscreve ou o ingresso é emitido (e para o novo titular no repasse).
+- **Lembrete na véspera**, a partir das 9h (`EMAIL_HORA_LEMBRETE`), para quem se inscreveu antes daquele dia.
+- Ligado quando `RESEND_API_KEY`, `EMAIL_REMETENTE` e `URL_PUBLICA` estão definidos. O domínio do remetente precisa estar verificado no Resend. O plano gratuito do Resend limita a 100 e-mails por dia e 3.000 por mês; acima disso os e-mails esperam na fila.
+- Os envios entram em uma fila: falha temporária é repetida, e o evento mostra quantos saíram, quantos esperam e o último erro. A ficha da pessoa tem **Reenviar e-mail**.
+
+### WhatsApp do sindicato (Evolution API v2)
+
+- Menu **WhatsApp**: gera o QR Code, o celular do sindicato lê em *Aparelhos conectados*, e a tela mostra o número conectado.
+- O envio automático começa **pausado**. Ligado, manda a confirmação na inscrição e o **lembrete no dia do evento** (a partir das 8h) a quem se inscreveu antes e ainda não chegou.
+- Uma mensagem por vez, com pelo menos 60 segundos de intervalo (mais alguns segundos sorteados), das 8h às 21h, no máximo 300 por dia. Ajuste em `WHATS_INTERVALO_SEG`, `WHATS_HORARIO`, `WHATS_LIMITE_DIA` e `WHATS_HORA_LEMBRETE`.
+- **Atenção ao horário:** a uma por minuto, 200 lembretes levam cerca de 3h30. Lembrete que não sair antes do início do evento é descartado; para eventos de manhã ou com muita gente, o e-mail da véspera é o canal garantido.
+- Se o envio ficar sem resposta, a mensagem não é repetida, para não chegar em dobro.
+- **A conexão por QR Code não é a API oficial do WhatsApp.** O intervalo e o limite reduzem o risco de bloqueio, mas não o eliminam. Use um número do sindicato dedicado a isso.
+- Configuração: `EVOLUTION_URL` e `EVOLUTION_API_KEY`. Se o servidor Evolution atende outras empresas, crie a instância no Evolution e informe a **chave da instância**, nunca a chave geral do servidor; o nome vai em `EVOLUTION_INSTANCIA`.
+- Sem Evolution, continua valendo o botão **Copiar mensagem** (na lista e na ficha) e **Abrir no WhatsApp**.
+
+### Avisos no celular (push)
+
+A equipe ativa em **Eventos** e o participante no próprio convite. A equipe é avisada de voto contestado; o ganhador do sorteio é avisado depois que a roleta para; o administrador manda avisos aos participantes pela tela do evento. Precisa de https. No iPhone só funciona com a página adicionada à tela de início.
+
+## Depois do evento
+
+Na tela do evento, em **Depois do evento**: anexe a apresentação (até 25 MB por arquivo, 40 MB por evento), escreva a mensagem, marque se quer **certificado de participação** (carga horária e assinatura opcionais) e envie. Vai só para quem confirmou presença, uma vez cada. Anexos até 10 MB no total seguem junto com o e-mail; acima disso vão como links. Os links só abrem para quem esteve presente.
+
+## Cópia de segurança
+
+```bash
+npm run backup
+npm run restaurar -- backups/sincor-AAAA-MM-DD-HHMM.json.gz
+```
+
+A restauração só funciona em banco vazio. Com o banco local (`dados/`), pare o painel antes. O arquivo tem dados pessoais: guarde em local protegido. Cópias feitas antes do lacre de uma votação guardam o vínculo entre eleitor e cédula; apague-as depois de lacrar. No `docker compose`, rode `docker compose exec painel npm run backup` e traga o arquivo com `docker compose cp painel:/app/backups .`.
+
 ## Votações
 
 Para prêmios como o Bandeirante. No menu Votações a equipe cria a votação, cola as categorias e os indicados, abre e divulga o link.
@@ -78,7 +117,11 @@ Para prêmios como o Bandeirante. No menu Votações a equipe cria a votação, 
 
 A portaria usa a câmera do celular, e os navegadores só liberam a câmera em endereço **https**. Qualquer hospedagem de Node.js com Postgres serve (Render, Railway, Fly.io, ou um servidor próprio com o `Dockerfile` daqui).
 
-Variáveis de ambiente:
+**O servidor precisa ficar ligado o tempo todo:** os lembretes e a fila do WhatsApp rodam dentro dele. Evite planos que adormecem sem acesso.
+
+Em um servidor próprio, o `docker-compose.yml` sobe o painel e o Postgres: preencha o `.env`, acrescente `BANCO_SENHA` e rode `docker compose up -d --build`. Coloque um proxy com https na frente da porta 3000.
+
+Variáveis de ambiente (a lista completa, com e-mail e WhatsApp, está em `.env.example`):
 
 | Variável | Para quê |
 | --- | --- |
@@ -98,4 +141,4 @@ Variáveis de ambiente:
 
 ## Dados pessoais (LGPD)
 
-O sistema guarda nome, CPF, celular e, nos eventos com ingresso, a selfie do titular. A inscrição e o envio da foto pedem consentimento. Os textos de consentimento estão em `public/inscricao.html` e `public/convite.html` e devem ser revisados pelo jurídico do sindicato antes do primeiro evento real.
+O sistema guarda nome, CPF, celular, e-mail, corretora e, nos eventos com ingresso, a selfie do titular. E-mails passam pelo Resend e as mensagens de WhatsApp pelo servidor Evolution configurado. A inscrição e o envio da foto pedem consentimento. Os textos de consentimento estão em `public/inscricao.html` e `public/convite.html` e devem ser revisados pelo jurídico do sindicato antes do primeiro evento real.

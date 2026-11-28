@@ -6,6 +6,8 @@ import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
 
 process.env.DADOS = 'memoria';
+process.env.EMAIL_AUTOMATICO = '0';
+process.env.WHATS_AUTOMATICO = '0';
 process.env.ADMIN_EMAIL = 'admin@teste.local';
 process.env.ADMIN_SENHA = 'senha-de-teste';
 const { subir } = await import('./server.js');
@@ -29,9 +31,11 @@ async function api(caminho, { method, body, raw, anonimo, cookie } = {}) {
   return { status: r.status, json: tipo.includes('json') ? await r.json() : await r.text(), cookie: set ? set.split(';')[0] : '' };
 }
 
-const ana = { nome: 'Ana Souza Lima', cpf: '529.982.247-25', telefone: '(62) 99999-1111', email: 'ana@x.com', consentimento: true };
-const bruno = { nome: 'Bruno Alves Costa', cpf: '111.444.777-35', telefone: '62988882222', cnpj: '11.222.333/0001-81', consentimento: true };
-const carla = { nome: 'Carla Dias Rocha', cpf: '123.456.789-09', telefone: '62977773333', consentimento: true };
+// E-mail e corretora são obrigatórios em toda inscrição e emissão.
+const pessoa = (d) => ({ email: `p${d.cpf.replace(/\D/g, '')}@x.com`, empresa: 'Corretora Teste', ...d });
+const ana = pessoa({ nome: 'Ana Souza Lima', cpf: '529.982.247-25', telefone: '(62) 99999-1111', email: 'ana@x.com', consentimento: true });
+const bruno = pessoa({ nome: 'Bruno Alves Costa', cpf: '111.444.777-35', telefone: '62988882222', cnpj: '11.222.333/0001-81', consentimento: true });
+const carla = pessoa({ nome: 'Carla Dias Rocha', cpf: '123.456.789-09', telefone: '62977773333', consentimento: true });
 const FOTO = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==';
 
 test('login e proteção das rotas', async () => {
@@ -73,6 +77,10 @@ test('evento aberto: inscrição pública, duplicidade e convite com QR legível
   assert.equal(intruso.status, 409);
   const ruim = await api(`/api/publico/evento/${aberto.slug}/inscricao`, { body: { ...ana, cpf: '111.111.111-11' }, anonimo: true });
   assert.equal(ruim.status, 422);
+  for (const falta of [{ email: '' }, { empresa: '' }, { email: 'sem-arroba' }, { email: 'a@b.com,c@d.com' }]) {
+    const r = await api(`/api/publico/evento/${aberto.slug}/inscricao`, { body: { ...carla, cpf: '00000000191', ...falta }, anonimo: true });
+    assert.equal(r.status, 422, JSON.stringify(falta));
+  }
   const semTermo = await api(`/api/publico/evento/${aberto.slug}/inscricao`, { body: { ...carla, cpf: '00000000191', consentimento: false }, anonimo: true });
   assert.equal(semTermo.status, 422);
 
@@ -138,8 +146,8 @@ test('ingresso nominal: cota por associação (PF e PJ), acompanhantes, selfie, 
 
   const comprador = { nome: 'Ana Souza Lima', cpf: ana.cpf };
   const vender = (titular, extra) => api(`/api/eventos/${ev.id}/ingressos`, { body: { titular, comprador, categoria: 'associado', ...extra } });
-  const dani = { nome: 'Daniela Reis Prado', cpf: '935.411.347-80', telefone: '62966664444' };
-  const eva = { nome: 'Eva Martins Sá', cpf: '000.000.001-91', telefone: '62955554444' };
+  const dani = pessoa({ nome: 'Daniela Reis Prado', cpf: '935.411.347-80', telefone: '62966664444' });
+  const eva = pessoa({ nome: 'Eva Martins Sá', cpf: '000.000.001-91', telefone: '62955554444' });
 
   // Preço de associado exige dizer de qual associação sai a cota, e ela precisa estar na lista.
   assert.equal((await vender(carla, {})).status, 422);
@@ -185,7 +193,7 @@ test('ingresso nominal: cota por associação (PF e PJ), acompanhantes, selfie, 
 
   // Repasse: continua na cota da Ana (como acompanhante), QR antigo morre, selfie zera.
   const id = venda.participante.id;
-  const fabio = { nome: 'Fábio Nunes Teles', cpf: '390.533.447-05', telefone: '62944443333' };
+  const fabio = pessoa({ nome: 'Fábio Nunes Teles', cpf: '390.533.447-05', telefone: '62944443333' });
   const repasse = await api(`/api/participantes/${id}/transferir`, { body: { titular: fabio, motivo: 'Não pode ir' } });
   assert.equal(repasse.status, 200, JSON.stringify(repasse.json));
   assert.notEqual(repasse.json.participante.token, token);
@@ -237,7 +245,7 @@ test('QR da entrada: presença com CPF e celular, um aparelho por pessoa, códig
   // Quem se inscreve pelo QR da entrada já entra presente; pelo link comum ou em aparelho já usado, não.
   const naHora = await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: { ...carla, codigo }, anonimo: true });
   assert.equal(naHora.json.recepcao, undefined);
-  const dani = { nome: 'Dani Reis Prado', cpf: '390.533.447-05', telefone: '62966664444', consentimento: true };
+  const dani = pessoa({ nome: 'Dani Reis Prado', cpf: '390.533.447-05', telefone: '62966664444', consentimento: true });
   const emprestado = await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: { ...dani, codigo }, anonimo: true, cookie: ok.cookie });
   assert.equal(emprestado.json.recepcao, true);
   // Bruno, no próprio aparelho, confirma normalmente.
