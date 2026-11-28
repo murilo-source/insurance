@@ -1,0 +1,925 @@
+import { api, esc, $, fmtCpf, fmtDoc, fmtTel, fmtQuando, fmtHora, mascaras, dadosForm, contraste } from '/comum.js';
+
+const tela = $('#tela');
+const janela = $('#janela');
+const dentro = $('#janela-dentro');
+let eu = null;
+
+const ehAdmin = () => eu?.papel === 'admin';
+const erroHtml = (e) => `<div class="aviso erro">${esc(e.message)}</div>`;
+
+function abrirJanela(html) {
+  dentro.innerHTML = html;
+  mascaras(dentro);
+  if (!janela.open) janela.showModal();
+}
+janela.addEventListener('click', (ev) => { if (ev.target === janela) janela.close(); });
+
+// Liga um formulário a uma função; mostra o erro dentro do próprio formulário.
+function aoEnviar(form, fn) {
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const botao = form.querySelector('button[type=submit]');
+    const aviso = form.querySelector('.aviso-form');
+    if (aviso) aviso.hidden = true;
+    botao.disabled = true;
+    try {
+      await fn(dadosForm(form));
+    } catch (e) {
+      if (aviso) { aviso.textContent = e.message; aviso.hidden = false; } else alert(e.message);
+    } finally {
+      botao.disabled = false;
+    }
+  });
+}
+
+// ---------- Login ----------
+function telaLogin() {
+  $('#topo').hidden = true;
+  tela.innerHTML = `
+    <div class="estreita" style="margin:8vh auto 0">
+      <form class="cartao" id="login">
+        <h1>Painel de eventos</h1>
+        <p class="suave">Sincor-GO · acesso da equipe</p>
+        <label>E-mail <input type="email" name="email" autocomplete="username" required></label>
+        <label>Senha <input type="password" name="senha" autocomplete="current-password" required></label>
+        <div class="aviso erro aviso-form" hidden></div>
+        <button class="botao grande" type="submit">Entrar</button>
+      </form>
+    </div>`;
+  aoEnviar($('#login'), async (d) => {
+    await api('/api/login', { body: d });
+    await iniciar();
+  });
+}
+
+// ---------- Eventos ----------
+const seloTipo = (t) => (t === 'ingresso' ? '<span class="selo ouro">Ingresso nominal</span>' : '<span class="selo">Inscrição aberta</span>');
+
+const opcoesParceiro = (parceiros, atual) =>
+  `<option value="">Padrão do Sincor-GO</option>` +
+  parceiros.map((p) => `<option value="${p.id}" ${p.id === atual ? 'selected' : ''}>${esc(p.nome)}</option>`).join('');
+
+async function telaEventos() {
+  const [eventos, parceiros] = await Promise.all([api('/api/eventos'), api('/api/parceiros')]);
+  tela.innerHTML = `
+    <div class="linha entre" style="margin-bottom:16px">
+      <h1 style="margin:0">Eventos</h1>
+      ${ehAdmin() ? '<button class="botao" id="novo">Novo evento</button>' : ''}
+    </div>
+    ${eventos.length ? '' : '<div class="cartao suave">Nenhum evento ainda. Crie o primeiro.</div>'}
+    ${eventos.map((e) => `
+      <a class="cartao" href="#/evento/${e.id}" style="display:block;text-decoration:none;color:inherit">
+        <div class="linha entre">
+          <div>
+            <h2 style="margin-bottom:4px">${esc(e.nome)}</h2>
+            <div class="suave pequeno">${esc([fmtQuando(e.quando), e.local].filter(Boolean).join(' · ') || 'Sem data definida')}</div>
+          </div>
+          <div class="linha">${seloTipo(e.tipo)}<span class="selo verde">${e.presentes} de ${e.inscritos} presentes</span></div>
+        </div>
+      </a>`).join('')}`;
+  $('#novo')?.addEventListener('click', () => {
+    abrirJanela(`
+      <form id="f-evento">
+        <h2>Novo evento</h2>
+        <label>Nome do evento <input type="text" name="nome" required></label>
+        <label>Tipo
+          <select name="tipo" required>
+            <option value="aberto">Inscrição aberta: o corretor se inscreve pelo link, com check-in e sorteio</option>
+            <option value="ingresso">Ingresso nominal: o Sincor emite, com selfie e conferência na portaria</option>
+          </select>
+        </label>
+        <div class="grade">
+          <label>Data e hora <input type="datetime-local" name="quando"></label>
+          <label>Local <input type="text" name="local"></label>
+        </div>
+        <label>Descrição <span class="opcional">(aparece na página de inscrição)</span><textarea name="descricao" rows="2"></textarea></label>
+        <label>Parceiro do evento <span class="opcional">(define logo e cores da inscrição, do convite e do telão)</span>
+          <select name="parceiro_id">${opcoesParceiro(parceiros)}</select>
+        </label>
+        <label id="campo-cota" hidden>Ingressos a preço de associado por associação (CPF ou CNPJ)
+          <input type="text" name="cota_associado" inputmode="numeric" value="2">
+        </label>
+        <div class="aviso erro aviso-form" hidden></div>
+        <div class="linha"><button class="botao" type="submit">Criar evento</button>
+        <button class="botao claro" type="button" onclick="this.closest('dialog').close()">Cancelar</button></div>
+      </form>`);
+    $('#f-evento').tipo.addEventListener('change', (e) => { $('#campo-cota').hidden = e.target.value !== 'ingresso'; });
+    aoEnviar($('#f-evento'), async (d) => {
+      const ev = await api('/api/eventos', { body: d });
+      janela.close();
+      location.hash = `#/evento/${ev.id}`;
+    });
+  });
+}
+
+// ---------- Um evento ----------
+async function telaEvento(id) {
+  const [ev, parceiros] = await Promise.all([api(`/api/eventos/${id}`), api('/api/parceiros')]);
+  const link = `${location.origin}/e/${ev.slug}`;
+  tela.innerHTML = `
+    <p class="pequeno"><a href="#/eventos">← Todos os eventos</a></p>
+    <div class="linha entre">
+      <div>
+        <h1 style="margin-bottom:4px">${esc(ev.nome)}</h1>
+        <div class="suave">${esc([fmtQuando(ev.quando), ev.local].filter(Boolean).join(' · '))} ${seloTipo(ev.tipo)}</div>
+      </div>
+      <div class="linha">
+        <a class="botao" href="/admin/portaria/${ev.id}" target="_blank" rel="noopener">Abrir portaria</a>
+        ${ev.tipo === 'aberto' ? `<a class="botao claro" href="/admin/entrada/${ev.id}" target="_blank" rel="noopener">QR de presença na entrada</a>` : ''}
+        ${ehAdmin() ? `<a class="botao claro" href="/admin/sorteio/${ev.id}" target="_blank" rel="noopener">Abrir sorteio no telão</a>` : ''}
+      </div>
+    </div>
+    <div class="numeros" style="margin:16px 0">
+      <div class="numero"><b>${ev.inscritos}</b><span>${ev.tipo === 'ingresso' ? 'ingressos ativos' : 'inscritos'}</span></div>
+      <div class="numero"><b>${ev.presentes}</b><span>presentes</span></div>
+      <div class="numero"><b>${ev.associados_presentes}</b><span>associados presentes</span></div>
+    </div>
+    ${ev.tipo === 'aberto' ? `
+      <div class="cartao">
+        <div class="linha entre">
+          <div style="flex:1;min-width:240px">
+            <h3>Link de inscrição</h3>
+            <code class="link">${esc(link)}</code>
+            <div class="linha" style="margin-top:10px">
+              <button class="botao claro mini" id="copiar">Copiar link</button>
+              ${ehAdmin() ? `<button class="botao claro mini" id="alternar">${ev.inscricoes_abertas ? 'Encerrar inscrições' : 'Reabrir inscrições'}</button>` : ''}
+              <span class="selo ${ev.inscricoes_abertas ? 'verde' : 'vermelho'}">${ev.inscricoes_abertas ? 'Inscrições abertas' : 'Inscrições encerradas'}</span>
+            </div>
+          </div>
+          <img src="/api/qr?texto=${encodeURIComponent(link)}" alt="QR Code do link de inscrição" width="120" height="120">
+        </div>
+      </div>` : ''}
+    ${ehAdmin() ? `
+      <div class="cartao linha" style="align-items:flex-end">
+        <label style="flex:1;min-width:220px;margin:0">Parceiro do evento (logo e cores)
+          <select id="parceiro">${opcoesParceiro(parceiros, ev.parceiro_id)}</select>
+        </label>
+        ${ev.tipo === 'ingresso' ? `
+          <label style="margin:0;width:230px">Ingressos de associado por associação
+            <input type="text" id="cota" inputmode="numeric" value="${ev.cota_associado}">
+          </label>
+          <button class="botao claro" id="salvar-cota">Salvar cota</button>` : ''}
+        <a class="pequeno" href="#/parceiros">Cadastrar parceiros</a>
+      </div>` : ''}
+    <div class="abas">
+      <button data-aba="lista" class="ativo">${ev.tipo === 'ingresso' ? 'Ingressos' : 'Inscritos'}</button>
+      ${ev.tipo === 'ingresso' && ehAdmin() ? '<button data-aba="venda">Emitir ingresso</button>' : ''}
+    </div>
+    <div id="aba"></div>`;
+
+  $('#copiar')?.addEventListener('click', async (e) => {
+    await navigator.clipboard.writeText(link);
+    e.target.textContent = 'Copiado!';
+  });
+  $('#alternar')?.addEventListener('click', async () => {
+    await api(`/api/eventos/${ev.id}`, { method: 'PATCH', body: { inscricoes_abertas: !ev.inscricoes_abertas } });
+    telaEvento(id);
+  });
+  $('#parceiro')?.addEventListener('change', async (e) => {
+    await api(`/api/eventos/${ev.id}`, { method: 'PATCH', body: { parceiro_id: e.target.value || null } });
+  });
+  $('#salvar-cota')?.addEventListener('click', async (e) => {
+    const r = await api(`/api/eventos/${ev.id}`, { method: 'PATCH', body: { cota_associado: $('#cota').value } });
+    ev.cota_associado = r.cota_associado;
+    $('#cota').value = r.cota_associado;
+    e.target.textContent = 'Cota salva';
+  });
+  const abas = { lista: () => abaLista(ev), venda: () => abaVenda(ev) };
+  for (const b of tela.querySelectorAll('.abas button')) {
+    b.addEventListener('click', () => {
+      tela.querySelectorAll('.abas button').forEach((x) => x.classList.toggle('ativo', x === b));
+      abas[b.dataset.aba]();
+    });
+  }
+  abaLista(ev);
+}
+
+function seloAssociado(p) {
+  if (p.categoria === 'associado') {
+    if (!p.associacao_ativa) return '<span class="selo vermelho">Associação fora da lista</span>';
+    return p.acompanhante ? '<span class="selo ouro">Acompanhante</span>' : '<span class="selo ouro">Associado</span>';
+  }
+  if (p.categoria === 'nao_associado') return '<span class="selo">Preço cheio</span>';
+  return p.associado_hoje ? '<span class="selo ouro">Associado</span>' : '<span class="selo">Não associado</span>';
+}
+
+async function abaLista(ev) {
+  const aba = $('#aba');
+  aba.innerHTML = `
+    <div class="linha" style="margin-bottom:12px">
+      <input type="search" id="busca" placeholder="Buscar por nome, empresa ou CPF" style="flex:1;min-width:220px;margin:0">
+      ${ehAdmin() ? `<a class="botao claro" href="/api/eventos/${ev.id}/exportar.csv">Baixar planilha</a>` : ''}
+    </div>
+    <div class="cartao rolagem" style="padding:6px 10px"><table>
+      <thead><tr><th>Nome</th><th>CPF</th><th>Empresa</th><th>${ev.tipo === 'ingresso' ? 'Ingresso' : 'Associado'}</th>${ev.tipo === 'ingresso' ? '<th>Cota de</th><th>Selfie</th>' : ''}<th>Presença</th></tr></thead>
+      <tbody id="linhas"></tbody>
+    </table></div>`;
+  const carregar = async () => {
+    const lista = await api(`/api/eventos/${ev.id}/participantes?busca=${encodeURIComponent($('#busca').value)}`);
+    $('#linhas').innerHTML = lista.length
+      ? lista.map((p) => `
+        <tr class="clicavel ${p.status === 'cancelado' ? 'cancelado' : ''}" data-id="${p.id}">
+          <td><b>${esc(p.nome)}</b></td>
+          <td>${esc(fmtCpf(p.cpf))}</td>
+          <td>${esc(p.empresa || '')}</td>
+          <td>${seloAssociado(p)}</td>
+          ${ev.tipo === 'ingresso' ? `<td>${esc(p.associacao_nome || '')}</td><td>${p.tem_foto ? '<span class="selo verde">Enviada</span>' : '<span class="selo vermelho">Pendente</span>'}</td>` : ''}
+          <td>${p.status === 'cancelado' ? 'Cancelado' : p.checkin_em ? `<span class="selo verde">${esc(fmtHora(p.checkin_em))}</span>` : '<span class="suave">—</span>'}</td>
+        </tr>`).join('')
+      : '<tr><td colspan="7" class="suave">Ninguém por aqui ainda.</td></tr>';
+  };
+  let espera;
+  $('#busca').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(carregar, 250); });
+  $('#linhas').addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-id]');
+    if (tr) fichaParticipante(tr.dataset.id, ev, carregar);
+  });
+  await carregar();
+}
+
+const camposPessoa = (prefixo = '') => `
+  <div class="grade">
+    <label>Nome completo <input type="text" name="${prefixo}nome" required></label>
+    <label>CPF <input type="text" name="${prefixo}cpf" inputmode="numeric" data-mascara="cpf" required></label>
+    <label>Celular com DDD <input type="tel" name="${prefixo}telefone" inputmode="numeric" data-mascara="tel" required></label>
+    <label>E-mail <span class="opcional">(opcional)</span><input type="email" name="${prefixo}email"></label>
+    <label>Corretora ou empresa <span class="opcional">(opcional)</span><input type="text" name="${prefixo}empresa"></label>
+    <label>CNPJ da empresa <span class="opcional">(opcional)</span><input type="text" name="${prefixo}cnpj" inputmode="numeric" data-mascara="cnpj"></label>
+  </div>`;
+const pessoaDe = (d, prefixo = '') => ({
+  nome: d[`${prefixo}nome`], cpf: d[`${prefixo}cpf`], telefone: d[`${prefixo}telefone`],
+  email: d[`${prefixo}email`], empresa: d[`${prefixo}empresa`], cnpj: d[`${prefixo}cnpj`],
+});
+// Categoria do ingresso e, no preço de associado, de qual associação (CPF ou CNPJ) sai a cota.
+const seletorCategoria = (atual, p = {}) => `
+  <label>Categoria do ingresso
+    <select name="categoria" required>
+      <option value="associado" ${atual === 'associado' ? 'selected' : ''}>Preço de associado (usa a cota da associação)</option>
+      <option value="nao_associado" ${atual === 'nao_associado' ? 'selected' : ''}>Não associado (preço cheio)</option>
+    </select>
+  </label>
+  <div id="bloco-assoc">
+    <label>CPF ou CNPJ do associado dono da cota
+      <input type="text" name="associacao" inputmode="numeric" data-mascara="doc" value="${esc(fmtDoc(p.associacao_doc || ''))}">
+    </label>
+    <div id="situacao-cota" class="pequeno suave" style="margin:-6px 0 12px"></div>
+    <label class="marcar"><input type="radio" name="vinculo" value="proprio" ${p.acompanhante === false ? 'checked' : ''}><span>O titular é o próprio associado (ou o representante da corretora)</span></label>
+    <label class="marcar"><input type="radio" name="vinculo" value="acompanhante" ${p.acompanhante === false ? '' : 'checked'}><span>O titular é acompanhante do associado</span></label>
+  </div>`;
+
+function ligarCategoria(form, ev, ignorarId = 0) {
+  const bloco = form.querySelector('#bloco-assoc');
+  const situacao = form.querySelector('#situacao-cota');
+  const alternar = () => { bloco.hidden = form.categoria.value !== 'associado'; };
+  form.categoria.addEventListener('change', alternar);
+  alternar();
+  const consultar = async () => {
+    const doc = form.associacao.value.replace(/\D/g, '');
+    if (doc.length !== 11 && doc.length !== 14) { situacao.textContent = ''; return; }
+    try {
+      const c = await api(`/api/eventos/${ev.id}/cota?doc=${doc}&ignorar=${ignorarId}`);
+      situacao.innerHTML = c.associado
+        ? `<b>${esc(c.nome)}</b>: ${c.usados} de ${c.cota} ingressos usados neste evento${c.tem_proprio ? ' (já tem o ingresso do próprio associado)' : ''}.`
+        : '<b style="color:var(--vermelho)">Este documento não está na lista de associados.</b>';
+    } catch { situacao.textContent = ''; }
+  };
+  form.associacao.addEventListener('input', consultar);
+  consultar();
+}
+const vinculoDe = (d) => ({ categoria: d.categoria, associacao: d.associacao, acompanhante: d.vinculo !== 'proprio' });
+
+function linkWhats(p, evNome) {
+  const convite = `${location.origin}/i/${p.token}`;
+  const msg = `Olá, ${p.nome.split(' ')[0]}! Aqui é do Sincor-GO. Seu ingresso para "${evNome}" está neste link. Abra, envie sua selfie e guarde o QR Code para a entrada: ${convite}`;
+  return { convite, whats: `https://wa.me/55${p.telefone}?text=${encodeURIComponent(msg)}` };
+}
+
+function abaVenda(ev) {
+  const aba = $('#aba');
+  aba.innerHTML = `
+    <form class="cartao" id="f-venda">
+      <h2>Quem vai ao evento (titular do ingresso)</h2>
+      ${camposPessoa('t_')}
+      ${seletorCategoria('associado', { acompanhante: false })}
+      <h2 style="margin-top:12px">Quem comprou</h2>
+      <label class="marcar"><input type="checkbox" id="mesmo" checked><span>O comprador é o próprio titular</span></label>
+      <div class="grade" id="comprador" hidden>
+        <label>Nome do comprador <input type="text" name="c_nome"></label>
+        <label>CPF do comprador <span class="opcional">(opcional)</span><input type="text" name="c_cpf" inputmode="numeric" data-mascara="cpf"></label>
+        <label>Celular do comprador <span class="opcional">(opcional)</span><input type="tel" name="c_telefone" inputmode="numeric" data-mascara="tel"></label>
+      </div>
+      <div class="aviso erro aviso-form" hidden></div>
+      <button class="botao" type="submit">Emitir ingresso</button>
+    </form>
+    <div id="emitido"></div>`;
+  mascaras(aba);
+  ligarCategoria($('#f-venda'), ev);
+  // Atalho: ao digitar o CPF do titular, ele vira a associação sugerida.
+  $('#f-venda').t_cpf.addEventListener('change', (e) => {
+    const f = $('#f-venda');
+    if (!f.associacao.value) { f.associacao.value = e.target.value; f.associacao.dispatchEvent(new Event('input')); }
+  });
+  $('#mesmo').addEventListener('change', (e) => { $('#comprador').hidden = e.target.checked; });
+  aoEnviar($('#f-venda'), async (d) => {
+    const titular = pessoaDe(d, 't_');
+    const comprador = $('#mesmo').checked
+      ? { nome: titular.nome, cpf: titular.cpf, telefone: titular.telefone }
+      : { nome: d.c_nome, cpf: d.c_cpf, telefone: d.c_telefone };
+    const r = await api(`/api/eventos/${ev.id}/ingressos`, { body: { titular, comprador, ...vinculoDe(d) } });
+    const { convite, whats } = linkWhats(r.participante, ev.nome);
+    $('#f-venda').reset();
+    $('#comprador').hidden = true;
+    $('#bloco-assoc').hidden = false;
+    $('#situacao-cota').textContent = '';
+    $('#emitido').innerHTML = `
+      <div class="cartao">
+        <div class="aviso ok">Ingresso emitido para ${esc(r.participante.nome)}.</div>
+        <p>Envie o convite ao titular. Ele abre o link, tira a selfie e recebe o QR Code.</p>
+        <code class="link">${esc(convite)}</code>
+        <div class="linha" style="margin-top:12px">
+          <a class="botao" href="${esc(whats)}" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+          <button class="botao claro" id="copiar-convite">Copiar link</button>
+        </div>
+      </div>`;
+    $('#copiar-convite').addEventListener('click', async (e) => {
+      await navigator.clipboard.writeText(convite);
+      e.target.textContent = 'Copiado!';
+    });
+  });
+}
+
+// Ficha completa de um participante, com as ações da equipe.
+async function fichaParticipante(id, ev, aoMudar) {
+  const f = await api(`/api/participantes/${id}`);
+  const p = f.participante;
+  const ingresso = ev.tipo === 'ingresso';
+  const { convite, whats } = linkWhats(p, ev.nome);
+  const acao = (rotulo, nome, classe = 'claro') => `<button class="botao ${classe} mini" data-acao="${nome}">${rotulo}</button>`;
+  abrirJanela(`
+    <div class="linha" style="align-items:flex-start;flex-wrap:nowrap">
+      ${ingresso ? (p.foto ? `<img class="foto" src="${esc(p.foto)}" alt="Selfie do titular">` : '<div class="foto vazia">Selfie pendente</div>') : ''}
+      <div style="min-width:0">
+        <h2 style="margin-bottom:6px">${esc(p.nome)}</h2>
+        <div class="linha" style="gap:6px;margin-bottom:10px">${seloAssociado(p)}
+          ${p.status === 'cancelado' ? '<span class="selo vermelho">Cancelado</span>' : p.checkin_em ? `<span class="selo verde">Presente desde ${esc(fmtHora(p.checkin_em))}</span>` : '<span class="selo">Ainda não entrou</span>'}
+        </div>
+        <dl class="dados">
+          <dt>CPF</dt><dd>${esc(fmtCpf(p.cpf))}</dd>
+          <dt>Celular</dt><dd>${esc(fmtTel(p.telefone))}</dd>
+          ${p.email ? `<dt>E-mail</dt><dd>${esc(p.email)}</dd>` : ''}
+          ${p.empresa ? `<dt>Empresa</dt><dd>${esc(p.empresa)}</dd>` : ''}
+          ${p.cnpj ? `<dt>CNPJ</dt><dd>${esc(fmtDoc(p.cnpj))}</dd>` : ''}
+          ${p.associacao_doc ? `<dt>Cota de</dt><dd>${esc(p.associacao_nome || 'fora da lista')} · ${esc(fmtDoc(p.associacao_doc))} · ${p.acompanhante ? 'acompanhante' : 'o próprio'}</dd>` : ''}
+          ${ingresso ? `<dt>Comprador</dt><dd>${esc(p.comprador_nome || '')}${p.comprador_cpf ? ` · ${esc(fmtCpf(p.comprador_cpf))}` : ''}</dd>` : ''}
+        </dl>
+      </div>
+    </div>
+    ${f.alertas.map((a) => `<div class="aviso atencao">${esc(a)}</div>`).join('')}
+    ${f.transferencias.length ? `
+      <h3 style="margin-top:14px">Histórico de repasses</h3>
+      ${f.transferencias.map((t) => `<div class="pequeno">${esc(fmtHora(t.feito_em))}: de <b>${esc(t.de_nome)}</b> para <b>${esc(t.para_nome)}</b>${t.motivo ? ` (${esc(t.motivo)})` : ''}</div>`).join('')}` : ''}
+    ${p.status === 'ativo' ? `
+      <h3 style="margin-top:14px">Convite</h3>
+      <code class="link">${esc(convite)}</code>
+      <div class="linha" style="margin-top:10px">
+        <a class="botao mini" href="${esc(whats)}" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+        ${acao('Copiar link', 'copiar')}
+      </div>` : ''}
+    <div id="ficha-erro"></div>
+    <div class="linha" style="margin-top:18px;border-top:1px solid var(--borda);padding-top:14px">
+      ${p.status === 'ativo' && !p.checkin_em ? acao('Confirmar presença', 'checkin', '') : ''}
+      ${ehAdmin() && p.checkin_em ? acao('Desfazer presença', 'desfazer-checkin') : ''}
+      ${ehAdmin() && ingresso && p.status === 'ativo' && !p.checkin_em ? acao('Repassar para outra pessoa', 'transferir') : ''}
+      ${ehAdmin() && ingresso && p.foto ? acao('Pedir nova selfie', 'resetar-foto') : ''}
+      ${ehAdmin() && p.status === 'ativo' ? acao('Cancelar', 'cancelar', 'perigo') : ''}
+      <button class="botao claro mini" style="margin-left:auto" onclick="this.closest('dialog').close()">Fechar</button>
+    </div>`);
+
+  dentro.querySelectorAll('[data-acao]').forEach((b) => b.addEventListener('click', async () => {
+    const a = b.dataset.acao;
+    if (a === 'copiar') { await navigator.clipboard.writeText(convite); b.textContent = 'Copiado!'; return; }
+    if (a === 'transferir') return formRepasse(p, ev, aoMudar);
+    if (a === 'cancelar' && !confirm(`Cancelar ${ingresso ? 'o ingresso' : 'a inscrição'} de ${p.nome}? O QR Code deixa de valer.`)) return;
+    if (a === 'resetar-foto' && !confirm('Apagar a selfie atual? O titular terá de enviar outra para ver o QR Code.')) return;
+    try {
+      await api(`/api/participantes/${p.id}/${a}`, { method: 'POST' });
+      await aoMudar();
+      await fichaParticipante(id, ev, aoMudar);
+    } catch (e) {
+      $('#ficha-erro').innerHTML = erroHtml(e);
+    }
+  }));
+}
+
+function formRepasse(p, ev, aoMudar) {
+  abrirJanela(`
+    <form id="f-repasse">
+      <h2>Repassar ingresso</h2>
+      <p class="suave">De <b>${esc(p.nome)}</b> para um novo titular. O QR Code atual deixa de valer e o novo titular precisa enviar a própria selfie.</p>
+      ${camposPessoa()}
+      ${seletorCategoria(p.categoria, { associacao_doc: p.associacao_doc, acompanhante: true })}
+      <label>Motivo <span class="opcional">(opcional)</span><input type="text" name="motivo"></label>
+      <div class="aviso erro aviso-form" hidden></div>
+      <div class="linha"><button class="botao" type="submit">Confirmar repasse</button>
+      <button class="botao claro" type="button" id="voltar">Voltar</button></div>
+    </form>`);
+  $('#voltar').addEventListener('click', () => fichaParticipante(p.id, ev, aoMudar));
+  ligarCategoria($('#f-repasse'), ev, p.id);
+  aoEnviar($('#f-repasse'), async (d) => {
+    await api(`/api/participantes/${p.id}/transferir`, { body: { titular: pessoaDe(d), ...vinculoDe(d), motivo: d.motivo } });
+    await aoMudar();
+    await fichaParticipante(p.id, ev, aoMudar);
+  });
+}
+
+// ---------- Associados ----------
+async function telaAssociados() {
+  tela.innerHTML = `
+    <h1>Associados</h1>
+    <p class="suave">É esta lista que define quem entra no sorteio exclusivo e quem pode ter ingresso de associado. Vale o CPF do corretor ou o CNPJ da empresa.</p>
+    <div class="numeros" style="margin-bottom:16px"><div class="numero"><b id="n-ativos">…</b><span>associados ativos</span></div></div>
+    <div class="cartao">
+      <h2>Importar planilha</h2>
+      <p class="suave pequeno">Arquivo .xlsx ou .csv com uma coluna de CPF ou CNPJ e uma de nome. Uma coluna "Tipo" com "Parceiro" marca os parceiros.</p>
+      <input type="file" id="arquivo" accept=".xlsx,.csv,.txt">
+      <label class="marcar" style="margin-top:12px"><input type="checkbox" id="substituir" checked>
+        <span>Esta planilha é a lista completa: quem não estiver nela deixa de ser associado.</span></label>
+      <div id="previa"></div>
+    </div>
+    <div class="cartao">
+      <h2>Incluir um associado</h2>
+      <form id="f-assoc" class="linha" style="align-items:flex-end">
+        <label style="flex:2;min-width:180px;margin:0">Nome <input type="text" name="nome" required></label>
+        <label style="flex:1;min-width:160px;margin:0">CPF ou CNPJ <input type="text" name="documento" inputmode="numeric" data-mascara="doc" required></label>
+        <label style="margin:0">Tipo <select name="tipo"><option value="corretor">Corretor</option><option value="parceiro">Parceiro</option></select></label>
+        <button class="botao" type="submit">Incluir</button>
+      </form>
+    </div>
+    <input type="search" id="busca" placeholder="Buscar por nome, CPF ou CNPJ">
+    <div class="cartao rolagem" style="padding:6px 10px;margin-top:12px"><table>
+      <thead><tr><th>Nome</th><th>Documento</th><th>Tipo</th><th></th></tr></thead><tbody id="linhas"></tbody>
+    </table></div>`;
+  mascaras(tela);
+  const carregar = async () => {
+    const r = await api(`/api/associados?busca=${encodeURIComponent($('#busca').value)}`);
+    $('#n-ativos').textContent = r.ativos;
+    $('#linhas').innerHTML = r.linhas.length
+      ? r.linhas.map((a) => `<tr><td>${esc(a.nome)}</td><td>${esc(fmtDoc(a.documento))}</td><td>${a.tipo === 'parceiro' ? 'Parceiro' : 'Corretor'}</td>
+          <td style="text-align:right"><button class="botao perigo mini" data-remover="${a.id}" data-nome="${esc(a.nome)}">Remover</button></td></tr>`).join('')
+        + (r.ativos > r.linhas.length ? `<tr><td colspan="4" class="suave">Mostrando ${r.linhas.length} de ${r.ativos}. Use a busca.</td></tr>` : '')
+      : '<tr><td colspan="4" class="suave">Nenhum associado encontrado.</td></tr>';
+  };
+  let espera;
+  $('#busca').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(carregar, 250); });
+  $('#linhas').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-remover]');
+    if (!b || !confirm(`Remover ${b.dataset.nome} da lista de associados?`)) return;
+    await api(`/api/associados/${b.dataset.remover}`, { method: 'DELETE' });
+    carregar();
+  });
+  aoEnviar($('#f-assoc'), async (d) => {
+    await api('/api/associados', { body: d });
+    $('#f-assoc').reset();
+    carregar();
+  });
+
+  const enviar = (confirmar) => {
+    const f = $('#arquivo').files[0];
+    const qs = new URLSearchParams({ arquivo: f.name, substituir: $('#substituir').checked ? '1' : '0', confirmar: confirmar ? '1' : '0' });
+    return api(`/api/associados/importar?${qs}`, { raw: f });
+  };
+  $('#arquivo').addEventListener('change', async () => {
+    const previa = $('#previa');
+    if (!$('#arquivo').files[0]) return;
+    try {
+      const r = await enviar(false);
+      previa.innerHTML = `
+        <div class="aviso ${r.ignoradas ? 'atencao' : 'ok'}">
+          Encontrei <b>${r.validos}</b> documentos válidos em ${r.linhas} linhas.
+          ${r.ignoradas ? `${r.ignoradas} linha(s) sem CPF/CNPJ válido serão ignoradas.` : ''}
+        </div>
+        <p class="pequeno suave">Exemplos lidos: ${r.amostra.map((a) => `${esc(a.nome)} (${esc(fmtDoc(a.documento))})`).join('; ')}</p>
+        <button class="botao" id="confirmar">Gravar lista de associados</button>`;
+      $('#confirmar').addEventListener('click', async (e) => {
+        e.target.disabled = true;
+        try {
+          const g = await enviar(true);
+          previa.innerHTML = `<div class="aviso ok">Lista gravada: ${g.validos} associados.</div>`;
+          $('#arquivo').value = '';
+          carregar();
+        } catch (err) { previa.innerHTML = erroHtml(err); }
+      });
+    } catch (e) { previa.innerHTML = erroHtml(e); }
+  });
+  await carregar();
+}
+
+// ---------- Votações ----------
+const SELO_STATUS = { rascunho: '<span class="selo">Rascunho</span>', aberta: '<span class="selo verde">Aberta</span>', encerrada: '<span class="selo vermelho">Encerrada</span>' };
+
+async function telaVotacoes() {
+  const lista = await api('/api/votacoes');
+  tela.innerHTML = `
+    <div class="linha entre" style="margin-bottom:16px">
+      <h1 style="margin:0">Votações</h1>
+      <button class="botao" id="nova">Nova votação</button>
+    </div>
+    <p class="suave">Para prêmios como o Bandeirante: os corretores votam pelo celular, a equipe confere o registro de cada eleitor e o painel apura. O voto é secreto.</p>
+    ${lista.length ? '' : '<div class="cartao suave">Nenhuma votação ainda.</div>'}
+    ${lista.map((v) => `
+      <a class="cartao" href="#/votacao/${v.id}" style="display:block;text-decoration:none;color:inherit">
+        <div class="linha entre"><h2 style="margin:0">${esc(v.nome)}</h2>
+        <div class="linha">${SELO_STATUS[v.status]}${v.lacrada ? '<span class="selo ouro">Lacrada</span>' : ''}<span class="selo">${v.eleitores} votos · ${v.pendentes} a conferir</span></div></div>
+      </a>`).join('')}`;
+  $('#nova').addEventListener('click', () => {
+    abrirJanela(`
+      <form id="f-votacao">
+        <h2>Nova votação</h2>
+        <label>Nome <input type="text" name="nome" placeholder="Ex.: Prêmio Bandeirante 2026" required></label>
+        <label>Frase de apoio <span class="opcional">(opcional, aparece no topo da cédula)</span><input type="text" name="descricao"></label>
+        <div class="aviso erro aviso-form" hidden></div>
+        <div class="linha"><button class="botao" type="submit">Criar</button>
+        <button class="botao claro" type="button" onclick="this.closest('dialog').close()">Cancelar</button></div>
+      </form>`);
+    aoEnviar($('#f-votacao'), async (d) => {
+      const v = await api('/api/votacoes', { body: d });
+      janela.close();
+      location.hash = `#/votacao/${v.id}`;
+    });
+  });
+}
+
+// Texto <-> categorias: linha com "#" abre uma categoria; as demais são indicados ("Nome | detalhe").
+const categoriasParaTexto = (cats) => cats.map((k) => `# ${k.nome}\n${k.candidatos.map((c) => c.nome + (c.detalhe ? ` | ${c.detalhe}` : '')).join('\n')}`).join('\n\n');
+function textoParaCategorias(txt) {
+  const cats = [];
+  for (const bruta of txt.split('\n')) {
+    const linha = bruta.trim();
+    if (!linha) continue;
+    if (linha.startsWith('#')) cats.push({ nome: linha.replace(/^#+\s*/, ''), candidatos: [] });
+    else if (cats.length) {
+      const [nome, ...resto] = linha.split('|');
+      cats.at(-1).candidatos.push({ nome: nome.trim(), detalhe: resto.join('|').trim() });
+    } else throw new Error('Comece com uma linha de categoria, por exemplo: # Seguradora do Ano');
+  }
+  return cats;
+}
+
+async function telaVotacao(id, abaInicial = 'indicados') {
+  const [v, parceiros] = await Promise.all([api(`/api/votacoes/${id}`), api('/api/parceiros')]);
+  const link = `${location.origin}/v/${v.slug}`;
+  const acoes = {
+    rascunho: '<button class="botao" data-status="aberta">Abrir votação</button>',
+    aberta: '<button class="botao perigo" data-status="encerrada">Encerrar votação</button>',
+    encerrada: v.lacrada ? '' : '<button class="botao claro" data-status="aberta">Reabrir</button><button class="botao" id="lacrar">Lacrar resultado</button>',
+  }[v.status];
+  tela.innerHTML = `
+    <p class="pequeno"><a href="#/votacoes">← Todas as votações</a></p>
+    <div class="linha entre">
+      <div><h1 style="margin-bottom:6px">${esc(v.nome)}</h1>${SELO_STATUS[v.status]} ${v.lacrada ? '<span class="selo ouro">Lacrada</span>' : ''}</div>
+      <div class="linha">${acoes}</div>
+    </div>
+    <div id="erro-topo"></div>
+    <div class="numeros" style="margin:16px 0">
+      <div class="numero"><b>${v.eleitores}</b><span>votos recebidos</span></div>
+      <div class="numero"><b>${v.pendentes}</b><span>aguardando conferência</span></div>
+      <div class="numero"><b>${v.validados}</b><span>validados (contam)</span></div>
+      <div class="numero"><b>${v.recusados}</b><span>recusados</span></div>
+    </div>
+    <div class="cartao">
+      <div class="linha entre">
+        <div style="flex:1;min-width:240px">
+          <h3>Link da votação</h3>
+          <code class="link">${esc(link)}</code>
+          <div class="linha" style="margin-top:10px;align-items:flex-end">
+            <button class="botao claro mini" id="copiar">Copiar link</button>
+            <label style="margin:0;min-width:220px">Parceiro (logo e cores)
+              <select id="parceiro">${opcoesParceiro(parceiros, v.parceiro_id)}</select></label>
+          </div>
+        </div>
+        <img src="/api/qr?texto=${encodeURIComponent(link)}" alt="QR Code da votação" width="120" height="120">
+      </div>
+    </div>
+    <div class="abas">
+      <button data-aba="indicados">Categorias e indicados</button>
+      <button data-aba="eleitores">Conferir eleitores${v.pendentes ? ` (${v.pendentes})` : ''}</button>
+      <button data-aba="resultado">Apuração</button>
+    </div>
+    <div id="aba"></div>`;
+  const erroTopo = (e) => { $('#erro-topo').innerHTML = erroHtml(e); };
+  $('#copiar').addEventListener('click', async (e) => { await navigator.clipboard.writeText(link); e.target.textContent = 'Copiado!'; });
+  $('#parceiro').addEventListener('change', async (e) => {
+    await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { parceiro_id: e.target.value || null } });
+  });
+  tela.querySelectorAll('[data-status]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { status: b.dataset.status } });
+      telaVotacao(id, b.dataset.status === 'encerrada' ? 'eleitores' : abaInicial);
+    } catch (e) { erroTopo(e); }
+  }));
+  $('#lacrar')?.addEventListener('click', async () => {
+    if (!confirm('Lacrar o resultado?\n\nOs votos de eleitores recusados são descartados e o vínculo entre cada eleitor e a sua cédula é apagado para sempre. Depois disso a votação não pode ser reaberta nem a conferência alterada.')) return;
+    try { await api(`/api/votacoes/${v.id}/lacrar`, { method: 'POST' }); telaVotacao(id, 'resultado'); } catch (e) { erroTopo(e); }
+  });
+
+  const abas = {
+    indicados() {
+      const travada = v.eleitores > 0;
+      $('#aba').innerHTML = `
+        <div class="cartao">
+          <p class="suave">Uma linha começando com <b>#</b> abre uma categoria. Abaixo dela, um indicado por linha. Para mostrar a seguradora do gerente, use <b>Nome | Seguradora</b>.</p>
+          <textarea id="texto" rows="16" style="font-family:ui-monospace,monospace;font-size:.9rem" ${travada ? 'disabled' : ''} placeholder="# Seguradora do Ano&#10;Seguradora A&#10;Seguradora B&#10;&#10;# Gerente Comercial do Ano&#10;Fulano de Tal | Seguradora A&#10;Beltrana Silva | Seguradora B">${esc(categoriasParaTexto(v.categorias))}</textarea>
+          <div id="aviso-cat"></div>
+          ${travada ? '<div class="aviso atencao">Já existem votos: as categorias e os indicados não podem mais ser alterados.</div>' : '<button class="botao" id="salvar" style="margin-top:12px">Salvar categorias e indicados</button>'}
+        </div>`;
+      $('#salvar')?.addEventListener('click', async () => {
+        try {
+          const r = await api(`/api/votacoes/${v.id}/categorias`, { method: 'PUT', body: { categorias: textoParaCategorias($('#texto').value) } });
+          v.categorias = r.categorias;
+          $('#aviso-cat').innerHTML = `<div class="aviso ok">Salvo: ${r.categorias.length} categoria(s), ${r.categorias.reduce((s, k) => s + k.candidatos.length, 0)} indicado(s).</div>`;
+        } catch (e) { $('#aviso-cat').innerHTML = erroHtml(e); }
+      });
+    },
+    async eleitores() {
+      $('#aba').innerHTML = `
+        <div class="cartao">
+          <h3>Como conferir</h3>
+          <p class="suave" style="margin:0 0 10px">Consulte o CPF ou CNPJ na busca de corretores da SUSEP e marque <b>Válido</b> se o registro estiver ativo. Só votos de eleitores válidos entram na apuração. Esta tela nunca mostra em quem a pessoa votou.</p>
+          <div class="linha" style="align-items:flex-end">
+            <label style="margin:0">Ou valide em lote com uma planilha de registros ativos (CPF/CNPJ)
+              <input type="file" id="planilha" accept=".xlsx,.csv,.txt" ${v.lacrada ? 'disabled' : ''} style="display:block;margin-top:4px"></label>
+            <span id="res-planilha" class="pequeno"></span>
+          </div>
+        </div>
+        <div class="linha" style="margin-bottom:12px">
+          <input type="search" id="busca" placeholder="Buscar por nome, CPF ou CNPJ" style="flex:1;min-width:220px;margin:0">
+          <select id="filtro" style="width:auto;margin:0"><option value="">Todos</option><option value="pendente">A conferir</option><option value="validado">Válidos</option><option value="recusado">Recusados</option></select>
+        </div>
+        <div class="cartao rolagem" style="padding:6px 10px"><table>
+          <thead><tr><th>Nome</th><th>CPF / CNPJ</th><th>SUSEP</th><th>Celular</th><th>Situação</th><th></th></tr></thead>
+          <tbody id="linhas"></tbody></table></div>`;
+      const sit = { pendente: '<span class="selo ouro">A conferir</span>', validado: '<span class="selo verde">Válido</span>', recusado: '<span class="selo vermelho">Recusado</span>' };
+      const carregar = async () => {
+        const lista = await api(`/api/votacoes/${v.id}/eleitores?busca=${encodeURIComponent($('#busca').value)}&situacao=${$('#filtro').value}`);
+        $('#linhas').innerHTML = lista.length ? lista.map((e) => `
+          <tr><td><b>${esc(e.nome)}</b>${e.associado ? ' <span class="selo">associado</span>' : ''}</td>
+            <td><button class="botao claro mini" data-copiar="${esc(e.documento)}" title="Copiar para consultar na SUSEP">${esc(fmtDoc(e.documento))}</button></td>
+            <td>${esc(e.susep)}</td><td>${esc(fmtTel(e.telefone))}</td><td>${sit[e.situacao]}</td>
+            <td style="text-align:right;white-space:nowrap">${v.lacrada ? '' : `
+              ${e.situacao !== 'validado' ? `<button class="botao mini" data-id="${e.id}" data-sit="validado">Válido</button>` : ''}
+              ${e.situacao !== 'recusado' ? `<button class="botao perigo mini" data-id="${e.id}" data-sit="recusado">Recusar</button>` : ''}`}</td></tr>`).join('')
+          : '<tr><td colspan="6" class="suave">Nenhum eleitor aqui.</td></tr>';
+      };
+      let espera;
+      $('#busca').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(carregar, 250); });
+      $('#filtro').addEventListener('change', carregar);
+      $('#linhas').addEventListener('click', async (ev) => {
+        const c = ev.target.closest('[data-copiar]');
+        if (c) { await navigator.clipboard.writeText(c.dataset.copiar); return; }
+        const b = ev.target.closest('[data-sit]');
+        if (!b) return;
+        await api(`/api/vot-eleitores/${b.dataset.id}/situacao`, { body: { situacao: b.dataset.sit } });
+        carregar();
+      });
+      $('#planilha').addEventListener('change', async () => {
+        const f = $('#planilha').files[0];
+        if (!f) return;
+        try {
+          const r = await api(`/api/votacoes/${v.id}/validar-planilha?arquivo=${encodeURIComponent(f.name)}`, { raw: f });
+          $('#res-planilha').innerHTML = `<span class="selo verde">${r.validados} eleitor(es) validados</span> de ${r.na_planilha} documentos na planilha.`;
+          carregar();
+        } catch (e) { $('#res-planilha').innerHTML = `<span class="selo vermelho">${esc(e.message)}</span>`; }
+      });
+      await carregar();
+    },
+    async resultado() {
+      const r = await api(`/api/votacoes/${v.id}/resultado`);
+      $('#aba').innerHTML = `
+        ${r.eleitores.pendentes ? `<div class="aviso atencao">Apuração parcial: ${r.eleitores.pendentes} voto(s) ainda aguardam conferência e não estão contados.</div>` : ''}
+        ${r.votacao.lacrada ? '<div class="aviso ok">Resultado lacrado e definitivo.</div>' : ''}
+        ${r.categorias.map((k) => `
+          <div class="cartao">
+            <div class="linha entre"><h2 style="margin:0">${esc(k.nome)}</h2><span class="suave pequeno">${k.total} voto(s) válidos</span></div>
+            ${k.candidatos.map((c, i) => {
+              const pct = k.total ? Math.round((c.votos / k.total) * 100) : 0;
+              const lider = i === 0 && c.votos > 0 && c.votos > (k.candidatos[1]?.votos ?? -1);
+              return `<div style="margin-top:14px">
+                <div class="linha entre"><span><b>${esc(c.nome)}</b>${c.detalhe ? ` <span class="suave">· ${esc(c.detalhe)}</span>` : ''} ${lider ? '<span class="selo ouro">1º lugar</span>' : ''}</span>
+                  <span style="font-variant-numeric:tabular-nums"><b>${c.votos}</b> · ${pct}%</span></div>
+                <div style="height:10px;border-radius:999px;background:#e8edf3;margin-top:6px;overflow:hidden"><div style="height:100%;width:${pct}%;border-radius:999px;background:${lider ? 'var(--ouro)' : 'var(--azul-claro)'}"></div></div>
+              </div>`;
+            }).join('')}
+          </div>`).join('') || '<div class="cartao suave">Cadastre as categorias e os indicados primeiro.</div>'}`;
+    },
+  };
+  const abrir = (nome) => {
+    tela.querySelectorAll('.abas button').forEach((x) => x.classList.toggle('ativo', x.dataset.aba === nome));
+    abas[nome]();
+  };
+  tela.querySelectorAll('.abas button').forEach((b) => b.addEventListener('click', () => abrir(b.dataset.aba)));
+  abrir(abaInicial);
+}
+
+// ---------- Parceiros ----------
+// Reduz o logo no navegador e devolve um PNG pequeno (mantém fundo transparente).
+async function lerLogo(arquivo) {
+  const url = URL.createObjectURL(arquivo);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const escala = Math.min(1, 480 / img.naturalWidth, 240 / img.naturalHeight);
+    const tela = document.createElement('canvas');
+    tela.width = Math.max(1, Math.round(img.naturalWidth * escala));
+    tela.height = Math.max(1, Math.round(img.naturalHeight * escala));
+    tela.getContext('2d').drawImage(img, 0, 0, tela.width, tela.height);
+    return { logo: tela.toDataURL('image/png'), cores: coresDoLogo(tela) };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Sugere as cores do parceiro a partir do logo: agrupa os pixels coloridos por matiz
+// e fica com os dois grupos mais presentes.
+function coresDoLogo(tela) {
+  const { data } = tela.getContext('2d').getImageData(0, 0, tela.width, tela.height);
+  const grupos = new Map();
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    const [r, g, b] = [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255];
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+    if (d === 0 || l < 0.12 || l > 0.8) continue;
+    if (d / (1 - Math.abs(2 * l - 1)) < 0.35) continue;
+    let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    const k = Math.floor((((h * 60) + 360) % 360) / 20);
+    const v = grupos.get(k) || [0, 0, 0, 0];
+    v[0]++; v[1] += data[i]; v[2] += data[i + 1]; v[3] += data[i + 2];
+    grupos.set(k, v);
+  }
+  const ordem = [...grupos.entries()].sort((a, b) => b[1][0] - a[1][0]);
+  if (!ordem.length || ordem[0][1][0] < 40) return null;
+  const hexa = (c) => '#' + c.map((x) => Math.round(x).toString(16).padStart(2, '0')).join('');
+  const media = (v) => [v[1] / v[0], v[2] / v[0], v[3] / v[0]];
+  const [k0, v0] = ordem[0];
+  const cor = media(v0);
+  const outro = ordem.slice(1).find(([k, v]) => Math.min((k - k0 + 18) % 18, (k0 - k + 18) % 18) >= 3 && v[0] >= 0.12 * v0[0]);
+  const destaque = outro ? media(outro[1]) : cor.map((c) => c + (255 - c) * 0.62);
+  return { cor: hexa(cor), cor_destaque: hexa(destaque) };
+}
+
+function previaTema(t) {
+  const sobre = contraste(t.cor, '#ffffff') >= 4.5 ? '#ffffff' : '#111827';
+  const destaque = contraste(t.cor_destaque, t.cor) >= 3 ? t.cor_destaque : sobre;
+  return `
+    <div class="previa-tema" style="background:${esc(t.cor)};color:${sobre}">
+      <span class="parceiro">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : `<b>${esc(t.nome || 'Parceiro')}</b>`}</span>
+      <div style="color:${esc(destaque)};font-weight:700;font-size:.7rem;letter-spacing:.12em;margin-top:8px">SINCOR-GO</div>
+      <div style="font-weight:700">Nome do evento</div>
+    </div>`;
+}
+
+async function telaParceiros() {
+  const lista = await api('/api/parceiros');
+  tela.innerHTML = `
+    <h1>Parceiros</h1>
+    <p class="suave">Cadastre as seguradoras e empresas parceiras com logo e cores. Ao escolher o parceiro em um evento, a inscrição, o convite, a tela de presença e o sorteio no telão ficam com a identidade dele.</p>
+    <p><button class="botao claro" id="iniciais">Carregar parceiros do Sincor-GO que ainda faltam</button></p>
+    <form class="cartao" id="f-parceiro">
+      <h2 id="titulo-form">Novo parceiro</h2>
+      <input type="hidden" name="id">
+      <div class="linha" style="align-items:flex-start">
+        <div style="flex:1;min-width:240px">
+          <label>Nome <input type="text" name="nome" required></label>
+          <div class="linha">
+            <label>Cor principal <input type="color" name="cor" value="#0d2b4e" style="display:block;margin-top:4px;width:90px;height:42px"></label>
+            <label>Cor de destaque <input type="color" name="cor_destaque" value="#e0a526" style="display:block;margin-top:4px;width:90px;height:42px"></label>
+          </div>
+          <label>Logo <span class="opcional">(PNG, JPG ou SVG; as cores são sugeridas a partir dele)</span>
+            <input type="file" id="logo" accept="image/*" style="display:block;margin-top:4px">
+          </label>
+        </div>
+        <div><div class="pequeno suave" style="margin-bottom:4px">Prévia</div><div id="previa"></div></div>
+      </div>
+      <div class="aviso erro aviso-form" hidden></div>
+      <div class="linha"><button class="botao" type="submit">Salvar parceiro</button>
+      <button class="botao claro" type="button" id="limpar" hidden>Cancelar edição</button></div>
+    </form>
+    <div class="grade">
+      ${lista.map((p) => `
+        <div class="cartao" style="margin:0">
+          ${previaTema(p)}
+          <div class="linha entre" style="margin-top:12px"><b>${esc(p.nome)}</b>
+            <span class="linha" style="gap:6px"><button class="botao claro mini" data-editar="${p.id}">Editar</button>
+            <button class="botao perigo mini" data-remover="${p.id}">Remover</button></span></div>
+        </div>`).join('')}
+    </div>`;
+  const form = $('#f-parceiro');
+  let logo = null;
+  let logoAtual = null;
+  const prever = () => { $('#previa').innerHTML = previaTema({ nome: form.nome.value, cor: form.cor.value, cor_destaque: form.cor_destaque.value, logo: logo || logoAtual }); };
+  form.addEventListener('input', prever);
+  $('#logo').addEventListener('change', async () => {
+    const aviso = form.querySelector('.aviso-form');
+    aviso.hidden = true;
+    try {
+      const lido = $('#logo').files[0] ? await lerLogo($('#logo').files[0]) : null;
+      logo = lido?.logo ?? null;
+      // As cores vêm sugeridas do próprio logo; a equipe pode ajustar depois.
+      if (lido?.cores) { form.cor.value = lido.cores.cor; form.cor_destaque.value = lido.cores.cor_destaque; }
+    }
+    catch { logo = null; aviso.textContent = 'Não consegui abrir essa imagem. Use PNG, JPG ou SVG.'; aviso.hidden = false; }
+    prever();
+  });
+  prever();
+  tela.querySelectorAll('[data-editar]').forEach((b) => b.addEventListener('click', () => {
+    const p = lista.find((x) => x.id === Number(b.dataset.editar));
+    form.elements.id.value = p.id; form.nome.value = p.nome; form.cor.value = p.cor; form.cor_destaque.value = p.cor_destaque;
+    logo = null; logoAtual = p.logo; $('#logo').value = '';
+    $('#titulo-form').textContent = `Editar ${p.nome}`;
+    $('#limpar').hidden = false;
+    prever();
+    form.scrollIntoView({ behavior: 'smooth' });
+  }));
+  $('#limpar').addEventListener('click', telaParceiros);
+  $('#iniciais').addEventListener('click', async () => {
+    const r = await api('/api/parceiros/iniciais', { method: 'POST' });
+    if (r.novos) telaParceiros(); else $('#iniciais').textContent = 'Todos já estão cadastrados';
+  });
+  tela.querySelectorAll('[data-remover]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Remover este parceiro? Os eventos que o usam voltam ao visual padrão do Sincor-GO.')) return;
+    await api(`/api/parceiros/${b.dataset.remover}`, { method: 'DELETE' });
+    telaParceiros();
+  }));
+  aoEnviar(form, async (d) => {
+    await api('/api/parceiros', { body: { ...d, logo } });
+    telaParceiros();
+  });
+}
+
+// ---------- Equipe ----------
+async function telaEquipe() {
+  const lista = await api('/api/equipe');
+  tela.innerHTML = `
+    <h1>Equipe</h1>
+    <p class="suave">"Portaria" lê QR Code e confirma presença. "Administrador" também cria eventos, emite ingressos, sorteia e cuida dos associados.</p>
+    <div class="cartao rolagem" style="padding:6px 10px"><table>
+      <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th></th></tr></thead>
+      <tbody>${lista.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${u.papel === 'admin' ? 'Administrador' : 'Portaria'}</td>
+        <td style="text-align:right">${u.id === eu.id ? '<span class="suave pequeno">você</span>' : `<button class="botao claro mini" data-id="${u.id}" data-ativo="${u.ativo}">${u.ativo ? 'Desativar' : 'Reativar'}</button>`}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <form class="cartao" id="f-equipe">
+      <h2>Novo usuário</h2>
+      <div class="grade">
+        <label>Nome <input type="text" name="nome" required></label>
+        <label>E-mail <input type="email" name="email" required></label>
+        <label>Senha (mínimo 8 caracteres) <input type="text" name="senha" minlength="8" required></label>
+        <label>Perfil <select name="papel"><option value="portaria">Portaria</option><option value="admin">Administrador</option></select></label>
+      </div>
+      <div class="aviso erro aviso-form" hidden></div>
+      <button class="botao" type="submit">Criar usuário</button>
+    </form>`;
+  tela.querySelectorAll('[data-id]').forEach((b) => b.addEventListener('click', async () => {
+    await api(`/api/equipe/${b.dataset.id}/ativo`, { body: { ativo: b.dataset.ativo !== 'true' } });
+    telaEquipe();
+  }));
+  aoEnviar($('#f-equipe'), async (d) => {
+    await api('/api/equipe', { body: d });
+    telaEquipe();
+  });
+}
+
+// ---------- Navegação ----------
+async function rota() {
+  if (janela.open) janela.close();
+  const [, secao, id] = location.hash.split('/');
+  const telas = { eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id), associados: telaAssociados, parceiros: telaParceiros, equipe: telaEquipe };
+  const atual = telas[secao] && (ehAdmin() || ['eventos', 'evento'].includes(secao)) ? secao : 'eventos';
+  document.querySelectorAll('#menu a').forEach((a) => a.classList.toggle('ativo', a.dataset.secao === ({ evento: 'eventos', votacao: 'votacoes' }[atual] || atual)));
+  try {
+    await telas[atual]();
+  } catch (e) {
+    if (e.status === 401) return telaLogin();
+    tela.innerHTML = erroHtml(e);
+  }
+}
+
+async function iniciar() {
+  try {
+    eu = await api('/api/eu');
+  } catch {
+    return telaLogin();
+  }
+  $('#topo').hidden = false;
+  $('#quem').textContent = eu.nome;
+  $('#menu').innerHTML = [['eventos', 'Eventos'], ...(ehAdmin() ? [['votacoes', 'Votações'], ['associados', 'Associados'], ['parceiros', 'Parceiros'], ['equipe', 'Equipe']] : [])]
+    .map(([s, r]) => `<a href="#/${s}" data-secao="${s}">${r}</a>`).join('');
+  rota();
+}
+$('#sair').addEventListener('click', async () => {
+  await api('/api/logout', { method: 'POST' });
+  eu = null;
+  telaLogin();
+});
+window.addEventListener('hashchange', () => { if (eu) rota(); });
+iniciar();

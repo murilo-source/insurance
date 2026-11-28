@@ -1,0 +1,112 @@
+// Funções usadas por todas as telas.
+export async function api(url, { method, body, raw } = {}) {
+  const r = await fetch(url, {
+    method: method || (body || raw ? 'POST' : 'GET'),
+    headers: { 'Content-Type': raw ? 'application/octet-stream' : 'application/json' },
+    body: raw ?? (body ? JSON.stringify(body) : undefined),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = new Error(j.erro || 'Erro inesperado. Tente de novo.');
+    e.status = r.status;
+    throw e;
+  }
+  return j;
+}
+
+export const esc = (v) =>
+  String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+export const $ = (seletor, raiz = document) => raiz.querySelector(seletor);
+
+const d = (v) => String(v ?? '').replace(/\D/g, '');
+export const fmtCpf = (v) => d(v).slice(0, 11).replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2');
+export const fmtCnpj = (v) => d(v).slice(0, 14).replace(/(\d{2})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1/$2').replace(/(\d{4})(\d{1,2})$/, '$1-$2');
+export const fmtDoc = (v) => (d(v).length > 11 ? fmtCnpj(v) : fmtCpf(v));
+export const fmtTel = (v) => {
+  const n = d(v).slice(0, 11);
+  if (n.length <= 2) return n;
+  if (n.length <= 6) return `(${n.slice(0, 2)}) ${n.slice(2)}`;
+  const corte = n.length === 11 ? 7 : 6;
+  return `(${n.slice(0, 2)}) ${n.slice(2, corte)}-${n.slice(corte)}`;
+};
+
+// "2026-12-10T19:00" -> "10/12/2026 às 19:00"
+export function fmtQuando(q) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/.exec(q || '');
+  if (!m) return q || '';
+  return `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` às ${m[4]}` : ''}`;
+}
+export const fmtHora = (iso) =>
+  iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+
+// Aplica máscara enquanto a pessoa digita: <input data-mascara="cpf|cnpj|tel">
+export function mascaras(raiz = document) {
+  const mapa = { cpf: fmtCpf, cnpj: fmtCnpj, tel: fmtTel, doc: fmtDoc };
+  for (const campo of raiz.querySelectorAll('[data-mascara]')) {
+    campo.addEventListener('input', () => { campo.value = mapa[campo.dataset.mascara](campo.value); });
+  }
+}
+
+export const dadosForm = (form) => Object.fromEntries(new FormData(form).entries());
+
+// ---------- Tema do parceiro (seguradora) ----------
+function luminancia(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+export function contraste(a, b) {
+  const [claro, escuro] = [luminancia(a), luminancia(b)].sort((x, y) => y - x);
+  return (claro + 0.05) / (escuro + 0.05);
+}
+
+// Aplica as cores e o logo do parceiro na página. O texto sobre a cor da marca
+// é escolhido (branco ou escuro) para continuar legível com qualquer cor.
+export function aplicarTema(tema) {
+  if (!tema) return;
+  const raiz = document.documentElement.style;
+  const sobre = contraste(tema.cor, '#ffffff') >= 4.5 ? '#ffffff' : '#111827';
+  raiz.setProperty('--marca', tema.cor);
+  raiz.setProperty('--sobre-marca', sobre);
+  raiz.setProperty('--marca-destaque', contraste(tema.cor_destaque, tema.cor) >= 3 ? tema.cor_destaque : sobre);
+  // No telão o fundo é sempre escuro: o destaque só entra se aparecer bem sobre ele.
+  if (contraste(tema.cor_destaque, '#101010') >= 4.5) raiz.setProperty('--destaque-telao', tema.cor_destaque);
+  document.body.classList.add('tematico');
+  const marca = tema.logo ? `<img src="${esc(tema.logo)}" alt="${esc(tema.nome)}">` : esc(tema.nome);
+  const publico = document.body.classList.contains('pub') || document.body.classList.contains('telao');
+  for (const el of document.querySelectorAll('[data-parceiro]')) {
+    el.innerHTML = publico
+      ? `<span class="selo-parceiro"><span>${marca}</span></span>`
+      : `<span class="parceiro">${tema.logo ? marca : `<b>${marca}</b>`}</span><span class="parceiro-rotulo">Oferecimento ${esc(tema.nome)}</span>`;
+    el.hidden = false;
+  }
+  for (const el of document.querySelectorAll('[data-eyebrow]')) el.innerHTML = `Sincor-GO <i>×</i> ${esc(tema.nome)}`;
+}
+
+// ---------- Peças das telas públicas ----------
+const TRACOS = {
+  data: '<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/>',
+  local: '<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>',
+  seta: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  camera: '<path d="M4 8.500A2.500 2.500 0 0 1 6.500 6h1.600l1.200-2h5.400l1.200 2h1.600A2.500 2.500 0 0 1 20 8.500v8A2.500 2.500 0 0 1 17.500 19h-11A2.500 2.500 0 0 1 4 16.500z"/><circle cx="12" cy="12.500" r="3.500"/>',
+  certo: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+  rosto: '<circle cx="12" cy="9" r="4"/><path d="M4.500 20c1.200-3.600 4.100-5 7.500-5s6.300 1.400 7.500 5"/>',
+};
+export const icone = (nome) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TRACOS[nome]}</svg>`;
+
+export const ilha = (nome = 'seta') => `<span class="ilha">${icone(nome)}</span>`;
+
+// Preenche o cabeçalho comum (tema, título, data e local) das telas públicas.
+export function cabecalhoEvento(ev) {
+  aplicarTema(ev.tema);
+  document.querySelector('#nome').textContent = ev.nome;
+  const itens = [];
+  if (ev.quando) itens.push(`<li>${icone('data')}${esc(fmtQuando(ev.quando))}</li>`);
+  if (ev.local) itens.push(`<li>${icone('local')}${esc(ev.local)}</li>`);
+  document.querySelector('#meta').innerHTML = itens.join('');
+}

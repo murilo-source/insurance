@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/estilo.css">
+<link rel="stylesheet" href="/telao.css">
+<title>Sorteio | Sincor-GO</title>
+<style>
+  .palco { max-width: 1280px; margin: 0 auto; padding: 4vh 24px 6vh; text-align: center; min-height: 100dvh; }
+  .topo-telao { display: flex; flex-direction: column; align-items: center; gap: 2vh; animation: subir 1s var(--mola) both; }
+  h1 { font-size: clamp(1.8rem, 4.6vw, 4.2rem); font-weight: 800; letter-spacing: -.04em; line-height: 1; margin: 2vh 0 1vh; text-wrap: balance; }
+  #premio-titulo { font-size: clamp(1rem, 2.1vw, 1.7rem); font-weight: 600; opacity: .85; min-height: 1.5em; }
+  #premio-titulo b { color: var(--luz); }
+
+  /* Roleta */
+  .roleta-moldura { margin: 3.5vh auto 0; max-width: 980px; }
+  .roleta { --h: clamp(58px, 9.4vh, 104px); position: relative; height: calc(var(--h) * 5); overflow: hidden; border-radius: 28px; }
+  .roleta::before, .roleta::after { content: ""; position: absolute; left: 0; right: 0; height: calc(var(--h) * 2); z-index: 2; pointer-events: none; }
+  .roleta::before { top: 0; background: linear-gradient(rgba(4, 8, 16, .96), transparent); }
+  .roleta::after { bottom: 0; background: linear-gradient(transparent, rgba(4, 8, 16, .96)); }
+  .faixa-centro { position: absolute; left: 14px; right: 14px; top: calc(var(--h) * 2); height: var(--h); z-index: 1; border-radius: 20px;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--luz) 26%, transparent), color-mix(in srgb, var(--luz) 9%, transparent) 50%, color-mix(in srgb, var(--luz) 26%, transparent));
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--luz) 75%, transparent), 0 0 60px -10px color-mix(in srgb, var(--luz) 70%, transparent); }
+  .faixa-centro::before, .faixa-centro::after { content: ""; position: absolute; top: 50%; width: 0; height: 0; border: 9px solid transparent; transform: translateY(-50%); }
+  .faixa-centro::before { left: -3px; border-left-color: var(--luz); }
+  .faixa-centro::after { right: -3px; border-right-color: var(--luz); }
+  .fita { position: relative; z-index: 1; will-change: transform; }
+  .fita div { height: var(--h); line-height: var(--h); font-size: calc(var(--h) * .47); font-weight: 800; letter-spacing: -.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 44px; }
+  .roleta.parada .fita div.vencedor { color: var(--luz); }
+
+  /* Painel de comando */
+  .comando { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; margin-top: 4vh; padding: 10px; border-radius: 44px;
+    background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .13); animation: subir 1s var(--mola) .15s both; }
+  .comando input[type=text] { width: min(300px, 78vw); margin: 0; min-height: 60px; padding: 0 24px; border-radius: 999px; border: 0; background: rgba(255, 255, 255, .1);
+    color: #fff; font: 600 1.02rem var(--fonte); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+  .comando input[type=text]::placeholder { color: rgba(255, 255, 255, .55); }
+  .comando input[type=text]:focus-visible { outline: 3px solid var(--luz); outline-offset: 2px; }
+  .opcoes { display: flex; padding: 5px; border-radius: 999px; background: rgba(0, 0, 0, .3); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); }
+  .opcoes label { margin: 0; cursor: pointer; }
+  .opcoes input { position: absolute; opacity: 0; }
+  .opcoes span { display: block; padding: 14px 20px; border-radius: 999px; font: 700 .95rem var(--fonte); color: rgba(255, 255, 255, .75); transition: background .5s var(--mola), color .5s var(--mola); }
+  .opcoes input:checked + span { background: #fff; color: #0e1622; }
+  .opcoes input:focus-visible + span { outline: 3px solid var(--luz); outline-offset: 2px; }
+
+  /* Ganhador */
+  .ganhador { position: relative; margin: 5vh auto 0; max-width: 1100px; animation: revelar 1s var(--mola) both; }
+  .ganhador::before { content: ""; position: absolute; left: 50%; top: 42%; width: min(900px, 90vw); aspect-ratio: 1; transform: translate(-50%, -50%); z-index: -1;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--luz) 38%, transparent), transparent 70%); animation: respirar 3s var(--mola) infinite alternate; }
+  @keyframes revelar { from { opacity: 0; transform: scale(.82); filter: blur(14px); } to { opacity: 1; transform: none; filter: none; } }
+  @keyframes respirar { from { opacity: .5; } to { opacity: 1; } }
+  .ganhador .nome { font-size: clamp(2.6rem, 8.6vw, 7.4rem); font-weight: 800; letter-spacing: -.045em; line-height: .98; margin: 2.4vh 0 0; text-wrap: balance;
+    background: linear-gradient(180deg, #fff 10%, var(--luz) 78%); -webkit-background-clip: text; background-clip: text; color: transparent; padding-bottom: .12em; }
+  .ganhador .empresa { font-size: clamp(1.1rem, 2.6vw, 2.2rem); font-weight: 600; opacity: .85; margin-top: 1vh; }
+  .ganhador .acoes { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 5vh; }
+
+  .historico { margin: 7vh auto 0; max-width: 980px; text-align: left; }
+  .historico h2 { font-size: .74rem; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; opacity: .65; margin: 0 0 12px; }
+  .historico ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+  .historico li { padding: 14px 18px; border-radius: 20px; background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
+  .historico li b { display: block; font-size: 1.05rem; letter-spacing: -.01em; }
+  .historico li span { font-size: .84rem; opacity: .7; }
+  .historico .ausente { opacity: .45; }
+  .historico .ausente b { text-decoration: line-through; }
+  .canto { position: fixed; top: 14px; right: 14px; z-index: 5; }
+  .canto .fantasma { min-height: 40px; padding: 0 16px; font-size: .82rem; }
+  #confete { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
+  @media (prefers-reduced-motion: reduce) { .topo-telao, .comando, .ganhador, .ganhador::before { animation: none; } }
+</style>
+</head>
+<body class="telao">
+<canvas id="confete"></canvas>
+<div class="canto"><button class="fantasma" id="cheia">Tela cheia</button></div>
+<main class="palco">
+  <header class="topo-telao">
+    <div data-parceiro hidden></div>
+    <span class="eyebrow" data-eyebrow>Sincor-GO</span>
+  </header>
+  <h1 id="evento">&nbsp;</h1>
+  <div id="premio-titulo"></div>
+
+  <div class="roleta-moldura vidro" id="moldura" hidden><div class="nucleo">
+    <div class="roleta" id="roleta"><div class="faixa-centro"></div><div class="fita" id="fita"></div></div>
+  </div></div>
+  <div id="resultado"></div>
+  <div id="aviso" class="nota-telao" hidden></div>
+
+  <div class="comando" id="controles">
+    <input type="text" id="premio" placeholder="Prêmio (ex.: Smart TV)" aria-label="Prêmio">
+    <div class="opcoes" role="radiogroup" aria-label="Quem participa">
+      <label><input type="radio" name="publico" value="todos" checked><span>Todos os presentes · <b id="n-todos">0</b></span></label>
+      <label><input type="radio" name="publico" value="associados"><span>Só associados · <b id="n-assoc">0</b></span></label>
+    </div>
+    <button class="pilula" id="sortear"><span>Sortear</span><span id="ilha-sortear"></span></button>
+  </div>
+
+  <section class="historico" id="historico" hidden>
+    <h2>Ganhadores</h2>
+    <ul id="lista"></ul>
+  </section>
+</main>
+<script type="module">
+import { api, esc, $, aplicarTema, ilha } from '/comum.js';
+const eventoId = location.pathname.split('/')[3];
+const moldura = $('#moldura');
+const roleta = $('#roleta');
+const fita = $('#fita');
+const resultado = $('#resultado');
+const aviso = $('#aviso');
+const controles = $('#controles');
+const semMovimento = matchMedia('(prefers-reduced-motion: reduce)').matches;
+$('#ilha-sortear').outerHTML = ilha();
+let girando = false;
+let temaAplicado = false;
+
+async function carregar() {
+  try {
+    const d = await api(`/api/eventos/${eventoId}/sorteios`);
+    if (!temaAplicado) { aplicarTema(d.evento.tema); temaAplicado = true; }
+    $('#evento').textContent = d.evento.nome;
+    $('#n-todos').textContent = d.elegiveis.todos;
+    $('#n-assoc').textContent = d.elegiveis.associados;
+    $('#historico').hidden = !d.historico.length;
+    $('#lista').innerHTML = d.historico.map((s) => `
+      <li class="${s.ausente ? 'ausente' : ''}">
+        <b>${esc(s.nome)}</b>
+        <span>${esc(s.titulo)}${s.publico === 'associados' ? ' · associados' : ''}${s.empresa ? ` · ${esc(s.empresa)}` : ''}${s.ausente ? ' · ausente' : ''}</span>
+      </li>`).join('');
+  } catch (e) {
+    if (e.status === 401) location.href = '/admin';
+    else { aviso.textContent = e.message; aviso.hidden = false; }
+  }
+}
+
+function girar(s) {
+  return new Promise((resolve) => {
+    // A fita mostra nomes dos elegíveis e termina com o ganhador na faixa central.
+    const base = s.nomes.length ? s.nomes : [s.ganhador.nome];
+    const antes = Array.from({ length: 44 }, (_, i) => base[i % base.length]);
+    const nomes = [...antes, s.ganhador.nome, base[0], base[1 % base.length]];
+    const alvo = antes.length;
+    fita.innerHTML = nomes.map((n, i) => `<div class="${i === alvo ? 'vencedor' : ''}">${esc(n)}</div>`).join('');
+    roleta.classList.remove('parada');
+    moldura.hidden = false;
+    const h = fita.firstElementChild.getBoundingClientRect().height;
+    const destino = -(alvo - 2) * h;
+    fita.style.transition = 'none';
+    fita.style.transform = `translateY(${2 * h}px)`;
+    if (semMovimento) {
+      fita.style.transform = `translateY(${destino}px)`;
+      roleta.classList.add('parada');
+      return setTimeout(resolve, 600);
+    }
+    fita.getBoundingClientRect(); // força o navegador a aplicar a posição inicial
+    fita.style.transition = 'transform 7.5s cubic-bezier(.12, .62, .08, 1)';
+    fita.style.transform = `translateY(${destino}px)`;
+    fita.addEventListener('transitionend', () => {
+      roleta.classList.add('parada');
+      setTimeout(resolve, 900);
+    }, { once: true });
+  });
+}
+
+function confete() {
+  if (semMovimento) return;
+  const tela = $('#confete');
+  const ctx = tela.getContext('2d');
+  tela.width = innerWidth;
+  tela.height = innerHeight;
+  const luz = getComputedStyle(document.body).getPropertyValue('--luz').trim() || '#dcb663';
+  const cores = [luz, luz, '#ffffff', '#f4e3b5', 'rgba(255,255,255,.6)'];
+  const pecas = Array.from({ length: 220 }, () => ({
+    x: Math.random() * tela.width, y: -20 - Math.random() * tela.height * .6,
+    vx: (Math.random() - .5) * 4, vy: 2 + Math.random() * 5, l: 6 + Math.random() * 9,
+    r: Math.random() * Math.PI, vr: (Math.random() - .5) * .3, cor: cores[Math.floor(Math.random() * cores.length)],
+  }));
+  const inicio = performance.now();
+  (function quadro(agora) {
+    ctx.clearRect(0, 0, tela.width, tela.height);
+    for (const p of pecas) {
+      p.x += p.vx; p.y += p.vy; p.r += p.vr;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r);
+      ctx.fillStyle = p.cor; ctx.fillRect(-p.l / 2, -p.l / 4, p.l, p.l / 2); ctx.restore();
+    }
+    if (agora - inicio < 7000) requestAnimationFrame(quadro);
+    else ctx.clearRect(0, 0, tela.width, tela.height);
+  })(inicio);
+}
+
+$('#sortear').addEventListener('click', async () => {
+  if (girando) return;
+  girando = true;
+  aviso.hidden = true;
+  resultado.innerHTML = '';
+  const publico = document.querySelector('input[name=publico]:checked').value;
+  const titulo = $('#premio').value.trim();
+  try {
+    const s = await api(`/api/eventos/${eventoId}/sorteios`, { body: { publico, titulo } });
+    controles.hidden = true;
+    $('#premio-titulo').innerHTML = `<b>${esc(s.titulo)}</b>${publico === 'associados' ? ' · exclusivo para associados' : ''} · ${s.total} concorrendo`;
+    await girar(s);
+    moldura.hidden = true;
+    confete();
+    resultado.innerHTML = `
+      <div class="ganhador vencedor-caixa">
+        <span class="eyebrow"><i>★</i> Parabéns</span>
+        <div class="nome">${esc(s.ganhador.nome)}</div>
+        ${s.ganhador.empresa ? `<div class="empresa">${esc(s.ganhador.empresa)}</div>` : ''}
+        <div class="acoes">
+          <button class="pilula" id="seguinte"><span>Próximo sorteio</span>${ilha()}</button>
+          <button class="fantasma" id="ausente">Não está na sala: sortear outro</button>
+        </div>
+      </div>`;
+    $('#seguinte').addEventListener('click', () => {
+      resultado.innerHTML = '';
+      $('#premio-titulo').textContent = '';
+      $('#premio').value = '';
+      controles.hidden = false;
+    });
+    $('#ausente').addEventListener('click', async () => {
+      await api(`/api/sorteios/${s.id}/ausente`, { method: 'POST' });
+      resultado.innerHTML = '';
+      controles.hidden = false;
+      $('#premio').value = s.titulo;
+      await carregar();
+      $('#sortear').click();
+    });
+    await carregar();
+  } catch (e) {
+    aviso.textContent = e.message;
+    aviso.hidden = false;
+    controles.hidden = false;
+  } finally {
+    girando = false;
+  }
+});
+
+$('#cheia').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.();
+});
+carregar();
+setInterval(() => { if (!girando) carregar(); }, 15000);
+</script>
+</body>
+</html>

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/estilo.css">
+<link rel="stylesheet" href="/publico.css">
+<title>Inscrição | Sincor-GO</title>
+</head>
+<body class="pub">
+<div class="tela">
+  <header class="heroi">
+    <div data-parceiro hidden></div>
+    <span class="eyebrow" data-eyebrow>Sincor-GO</span>
+    <h1 id="nome">&nbsp;</h1>
+    <ul class="meta" id="meta"></ul>
+  </header>
+  <main>
+    <div id="aviso" class="nota erro" hidden></div>
+    <div class="folha" id="folha" hidden><form id="form" class="miolo">
+      <h2>Garanta seu lugar</h2>
+      <p id="descricao" class="apoio">Leva menos de um minuto. Você recebe o convite com QR Code na hora.</p>
+      <label class="campo">Nome completo
+        <input type="text" name="nome" autocomplete="name" placeholder="Como está no documento" required>
+      </label>
+      <label class="campo">CPF
+        <input type="text" name="cpf" inputmode="numeric" data-mascara="cpf" placeholder="000.000.000-00" required>
+      </label>
+      <label class="campo">Celular com DDD
+        <input type="tel" name="telefone" inputmode="numeric" data-mascara="tel" autocomplete="tel" placeholder="(62) 90000-0000" required>
+      </label>
+      <label class="campo">E-mail <span class="opcional">(opcional)</span>
+        <input type="email" name="email" autocomplete="email" placeholder="voce@corretora.com.br">
+      </label>
+      <label class="campo">Corretora ou empresa <span class="opcional">(opcional)</span>
+        <input type="text" name="empresa" autocomplete="organization" placeholder="Nome da corretora">
+      </label>
+      <label class="campo">CNPJ da corretora <span class="opcional">(opcional, identifica associados)</span>
+        <input type="text" name="cnpj" inputmode="numeric" data-mascara="cnpj" placeholder="00.000.000/0000-00">
+      </label>
+      <label class="aceite">
+        <input type="checkbox" name="consentimento" required>
+        <span>Autorizo o Sincor-GO a usar estes dados para organizar o evento, confirmar minha presença e realizar os sorteios, com exibição do meu nome no telão caso eu seja sorteado.</span>
+      </label>
+      <button class="cta" type="submit"><span>Confirmar inscrição</span><span id="ilha"></span></button>
+    </form></div>
+  </main>
+  <footer class="rodape">Evento oficial Sincor-GO</footer>
+</div>
+<script type="module">
+import { api, $, mascaras, dadosForm, cabecalhoEvento, ilha } from '/comum.js';
+const codigo = new URLSearchParams(location.search).get('k'); // veio do QR da entrada
+const slug = decodeURIComponent(location.pathname.split('/')[2] || '');
+const aviso = $('#aviso');
+const form = $('#form');
+$('#ilha').outerHTML = ilha();
+const mostrar = (msg) => { aviso.textContent = msg; aviso.hidden = false; aviso.scrollIntoView({ block: 'center' }); };
+
+try {
+  const ev = await api(`/api/publico/evento/${encodeURIComponent(slug)}`);
+  cabecalhoEvento(ev);
+  document.title = `${ev.nome} | Sincor-GO`;
+  if (ev.descricao) $('#descricao').textContent = ev.descricao;
+  if (ev.tipo !== 'aberto') mostrar('Este evento é somente com ingresso. Fale com o Sincor-GO.');
+  else if (!ev.inscricoes_abertas) mostrar('As inscrições deste evento estão encerradas.');
+  else $('#folha').hidden = false;
+} catch (e) {
+  $('#nome').textContent = 'Evento não encontrado';
+  mostrar(e.message);
+}
+mascaras();
+
+form.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  aviso.hidden = true;
+  const botao = form.querySelector('button');
+  botao.disabled = true;
+  try {
+    const dados = { ...dadosForm(form), consentimento: form.consentimento.checked, codigo };
+    const r = await api(`/api/publico/evento/${encodeURIComponent(slug)}/inscricao`, { body: dados });
+    location.href = `/i/${r.token}`;
+  } catch (e) {
+    mostrar(e.message);
+    botao.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
