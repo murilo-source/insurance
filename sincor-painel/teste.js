@@ -239,7 +239,11 @@ test('parceiro dá a identidade visual do evento', async () => {
   const LOGO = 'data:image/png;base64,iVBORw0KGgo=';
   assert.equal((await api('/api/parceiros', { body: { nome: 'Seguradora X', cor: 'azul', cor_destaque: '#ffcc00' } })).status, 422);
   assert.equal((await api('/api/parceiros', { body: { nome: 'Seguradora X', cor: '#004488', cor_destaque: '#ffcc00', logo: LOGO } })).status, 200);
-  const [p] = (await api('/api/parceiros')).json;
+  const lista = (await api('/api/parceiros')).json;
+  // O banco novo já vem com os parceiros do sindicato, com logo e cores.
+  assert.ok(lista.find((x) => x.nome === 'Mapfre').logo.startsWith('data:image/png'));
+  assert.equal((await api('/api/parceiros/iniciais', { method: 'POST' })).json.novos, 0);
+  const p = lista.find((x) => x.nome === 'Seguradora X');
   const ev = (await api('/api/eventos', { body: { nome: 'Noite da Seguradora X', tipo: 'aberto', parceiro_id: p.id } })).json;
   const pub = (await api(`/api/publico/evento/${ev.slug}`, { anonimo: true })).json;
   assert.deepEqual(pub.tema, { nome: 'Seguradora X', logo: LOGO, cor: '#004488', cor_destaque: '#ffcc00' });

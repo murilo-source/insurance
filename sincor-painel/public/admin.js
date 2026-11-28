@@ -528,10 +528,38 @@ async function lerLogo(arquivo) {
     tela.width = Math.max(1, Math.round(img.naturalWidth * escala));
     tela.height = Math.max(1, Math.round(img.naturalHeight * escala));
     tela.getContext('2d').drawImage(img, 0, 0, tela.width, tela.height);
-    return tela.toDataURL('image/png');
+    return { logo: tela.toDataURL('image/png'), cores: coresDoLogo(tela) };
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+// Sugere as cores do parceiro a partir do logo: agrupa os pixels coloridos por matiz
+// e fica com os dois grupos mais presentes.
+function coresDoLogo(tela) {
+  const { data } = tela.getContext('2d').getImageData(0, 0, tela.width, tela.height);
+  const grupos = new Map();
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    const [r, g, b] = [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255];
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+    if (d === 0 || l < 0.12 || l > 0.8) continue;
+    if (d / (1 - Math.abs(2 * l - 1)) < 0.35) continue;
+    let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    const k = Math.floor((((h * 60) + 360) % 360) / 20);
+    const v = grupos.get(k) || [0, 0, 0, 0];
+    v[0]++; v[1] += data[i]; v[2] += data[i + 1]; v[3] += data[i + 2];
+    grupos.set(k, v);
+  }
+  const ordem = [...grupos.entries()].sort((a, b) => b[1][0] - a[1][0]);
+  if (!ordem.length || ordem[0][1][0] < 40) return null;
+  const hexa = (c) => '#' + c.map((x) => Math.round(x).toString(16).padStart(2, '0')).join('');
+  const media = (v) => [v[1] / v[0], v[2] / v[0], v[3] / v[0]];
+  const [k0, v0] = ordem[0];
+  const cor = media(v0);
+  const outro = ordem.slice(1).find(([k, v]) => Math.min((k - k0 + 18) % 18, (k0 - k + 18) % 18) >= 3 && v[0] >= 0.12 * v0[0]);
+  const destaque = outro ? media(outro[1]) : cor.map((c) => c + (255 - c) * 0.62);
+  return { cor: hexa(cor), cor_destaque: hexa(destaque) };
 }
 
 function previaTema(t) {
@@ -550,6 +578,7 @@ async function telaParceiros() {
   tela.innerHTML = `
     <h1>Parceiros</h1>
     <p class="suave">Cadastre as seguradoras e empresas parceiras com logo e cores. Ao escolher o parceiro em um evento, a inscrição, o convite, a tela de presença e o sorteio no telão ficam com a identidade dele.</p>
+    <p><button class="botao claro" id="iniciais">Carregar parceiros do Sincor-GO que ainda faltam</button></p>
     <form class="cartao" id="f-parceiro">
       <h2 id="titulo-form">Novo parceiro</h2>
       <input type="hidden" name="id">
@@ -560,7 +589,7 @@ async function telaParceiros() {
             <label>Cor principal <input type="color" name="cor" value="#0d2b4e" style="display:block;margin-top:4px;width:90px;height:42px"></label>
             <label>Cor de destaque <input type="color" name="cor_destaque" value="#e0a526" style="display:block;margin-top:4px;width:90px;height:42px"></label>
           </div>
-          <label>Logo <span class="opcional">(PNG, JPG ou SVG; de preferência com fundo transparente)</span>
+          <label>Logo <span class="opcional">(PNG, JPG ou SVG; as cores são sugeridas a partir dele)</span>
             <input type="file" id="logo" accept="image/*" style="display:block;margin-top:4px">
           </label>
         </div>
@@ -587,7 +616,12 @@ async function telaParceiros() {
   $('#logo').addEventListener('change', async () => {
     const aviso = form.querySelector('.aviso-form');
     aviso.hidden = true;
-    try { logo = $('#logo').files[0] ? await lerLogo($('#logo').files[0]) : null; }
+    try {
+      const lido = $('#logo').files[0] ? await lerLogo($('#logo').files[0]) : null;
+      logo = lido?.logo ?? null;
+      // As cores vêm sugeridas do próprio logo; a equipe pode ajustar depois.
+      if (lido?.cores) { form.cor.value = lido.cores.cor; form.cor_destaque.value = lido.cores.cor_destaque; }
+    }
     catch { logo = null; aviso.textContent = 'Não consegui abrir essa imagem. Use PNG, JPG ou SVG.'; aviso.hidden = false; }
     prever();
   });
@@ -602,6 +636,10 @@ async function telaParceiros() {
     form.scrollIntoView({ behavior: 'smooth' });
   }));
   $('#limpar').addEventListener('click', telaParceiros);
+  $('#iniciais').addEventListener('click', async () => {
+    const r = await api('/api/parceiros/iniciais', { method: 'POST' });
+    if (r.novos) telaParceiros(); else $('#iniciais').textContent = 'Todos já estão cadastrados';
+  });
   tela.querySelectorAll('[data-remover]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Remover este parceiro? Os eventos que o usam voltam ao visual padrão do Sincor-GO.')) return;
     await api(`/api/parceiros/${b.dataset.remover}`, { method: 'DELETE' });

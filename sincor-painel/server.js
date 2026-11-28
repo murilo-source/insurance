@@ -2,6 +2,7 @@ import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
 import QRCode from 'qrcode';
 import { iniciar, q, tx } from './db.js';
 import { lerAssociados } from './planilha.js';
@@ -710,6 +711,22 @@ app.post('/api/parceiros', admin, async (req, res) => {
   }
   res.json({ ok: true });
 });
+// Parceiros do Sincor-GO já conhecidos (logos recortados do convite da confraternização).
+// Só inclui os que ainda não existem pelo nome; nunca sobrescreve o que a equipe editou.
+async function carregarParceirosIniciais() {
+  const lista = JSON.parse(await readFile(path.join(RAIZ, 'parceiros-iniciais.json'), 'utf8'));
+  const existentes = new Set((await q('select lower(nome) as nome from parceiros')).map((p) => p.nome));
+  let novos = 0;
+  for (const p of lista) {
+    if (existentes.has(p.nome.toLowerCase())) continue;
+    await q('insert into parceiros (nome, cor, cor_destaque, logo) values ($1,$2,$3,$4)', [p.nome, p.cor, p.cor_destaque, p.logo]);
+    novos++;
+  }
+  return novos;
+}
+app.post('/api/parceiros/iniciais', admin, async (req, res) => {
+  res.json({ novos: await carregarParceirosIniciais() });
+});
 app.delete('/api/parceiros/:id', admin, async (req, res) => {
   await q('delete from parceiros where id = $1', [Number(req.params.id) || 0]);
   res.json({ ok: true });
@@ -764,6 +781,7 @@ app.use((err, req, res, next) => {
 async function garantirAdmin() {
   const [tem] = await q('select 1 as ok from usuarios limit 1');
   if (tem) return;
+  await carregarParceirosIniciais(); // banco novo já nasce com os parceiros do sindicato
   const email = (process.env.ADMIN_EMAIL || 'admin@sincor.local').toLowerCase();
   const senha = process.env.ADMIN_SENHA || crypto.randomBytes(9).toString('base64url');
   await q(`insert into usuarios (nome, email, senha, papel) values ('Administrador', $1, $2, 'admin')`, [email, hashSenha(senha)]);
