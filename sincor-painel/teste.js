@@ -125,22 +125,47 @@ test('sorteio: exclusivo de associados nunca sai para não associado e ninguém 
   assert.equal(depois.historico.length, 3);
 });
 
-test('ingresso nominal: trava de associado, selfie, uso único e repasse', async () => {
-  const ev = (await api('/api/eventos', { body: { nome: 'Jantar do Corretor', tipo: 'ingresso' } })).json;
+test('ingresso nominal: cota por associação (PF e PJ), acompanhantes, selfie, uso único e repasse', async () => {
+  // Lista: Ana associada na PF; a corretora do Bruno associada na PJ.
+  await api('/api/associados/importar?arquivo=l.csv&confirmar=1&substituir=1', {
+    raw: Buffer.from('Nome;CPF/CNPJ\nAna Souza Lima;529.982.247-25\nCorretora do Bruno;11.222.333/0001-81\n'),
+  });
+  const CNPJ = '11222333000181';
+  const ev = (await api('/api/eventos', { body: { nome: 'Jantar do Corretor', tipo: 'ingresso', cota_associado: 2 } })).json;
+  assert.equal(ev.cota_associado, 2);
   // Inscrição pública não vale para evento com ingresso.
   assert.equal((await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: ana, anonimo: true })).status, 403);
 
   const comprador = { nome: 'Ana Souza Lima', cpf: ana.cpf };
-  // Ana (associada) tenta comprar ingresso de associado no nome da Carla (não associada): bloqueado.
-  const fraude = await api(`/api/eventos/${ev.id}/ingressos`, { body: { titular: carla, comprador, categoria: 'associado' } });
-  assert.equal(fraude.status, 422);
-  // Como preço cheio, pode.
-  const cheio = await api(`/api/eventos/${ev.id}/ingressos`, { body: { titular: carla, comprador, categoria: 'nao_associado' } });
-  assert.equal(cheio.status, 200);
-  const venda = (await api(`/api/eventos/${ev.id}/ingressos`, { body: { titular: ana, comprador, categoria: 'associado' } })).json;
-  const token = venda.participante.token;
+  const vender = (titular, extra) => api(`/api/eventos/${ev.id}/ingressos`, { body: { titular, comprador, categoria: 'associado', ...extra } });
+  const dani = { nome: 'Daniela Reis Prado', cpf: '935.411.347-80', telefone: '62966664444' };
+  const eva = { nome: 'Eva Martins Sá', cpf: '000.000.001-91', telefone: '62955554444' };
+
+  // Preço de associado exige dizer de qual associação sai a cota, e ela precisa estar na lista.
+  assert.equal((await vender(carla, {})).status, 422);
+  assert.equal((await vender(carla, { associacao: carla.cpf })).status, 422);
+  // Carla não é a Ana: só entra na cota da Ana como acompanhante.
+  assert.equal((await vender(carla, { associacao: ana.cpf })).status, 422);
+  const venda = (await vender(ana, { associacao: ana.cpf })).json;
+  assert.equal(venda.participante.acompanhante, false);
+  const acomp = await vender(carla, { associacao: ana.cpf, acompanhante: true });
+  assert.equal(acomp.status, 200);
+  assert.equal(acomp.json.participante.associacao_nome, 'Ana Souza Lima');
+  // Cota da PF esgotada (2 de 2)...
+  const estouro = await vender(dani, { associacao: ana.cpf, acompanhante: true });
+  assert.equal(estouro.status, 422);
+  assert.match(estouro.json.erro, /2 de 2/);
+  // ...mas a cota da PJ é outra, e também tem limite.
+  assert.equal((await vender(dani, { associacao: CNPJ, acompanhante: true })).status, 200);
+  const vendaBruno = (await vender(bruno, { associacao: CNPJ })).json;
+  assert.equal((await vender(eva, { associacao: CNPJ, acompanhante: true })).status, 422);
+  const cota = (await api(`/api/eventos/${ev.id}/cota?doc=${CNPJ}`)).json;
+  assert.deepEqual([cota.associado, cota.usados, cota.cota, cota.tem_proprio], [true, 2, 2, true]);
+  // Fora da cota, só como preço cheio.
+  assert.equal((await api(`/api/eventos/${ev.id}/ingressos`, { body: { titular: eva, comprador, categoria: 'nao_associado' } })).status, 200);
 
   // Sem selfie o QR não aparece.
+  const token = venda.participante.token;
   let convite = (await api(`/api/publico/convite/${token}`, { anonimo: true })).json;
   assert.equal(convite.precisa_foto, true);
   assert.equal(convite.qr, null);
@@ -158,14 +183,16 @@ test('ingresso nominal: trava de associado, selfie, uso único e repasse', async
   assert.equal(ficha.participante.foto, FOTO);
   assert.equal(ficha.participante.comprador_nome, 'Ana Souza Lima');
 
-  // Repasse para não associado só como preço cheio; o QR antigo morre.
+  // Repasse: continua na cota da Ana (como acompanhante), QR antigo morre, selfie zera.
   const id = venda.participante.id;
-  const dani = { nome: 'Daniela Reis Prado', cpf: '935.411.347-80', telefone: '62966664444' };
-  assert.equal((await api(`/api/participantes/${id}/transferir`, { body: { titular: dani } })).status, 422);
-  const repasse = await api(`/api/participantes/${id}/transferir`, { body: { titular: dani, categoria: 'nao_associado', motivo: 'Não pode ir' } });
-  assert.equal(repasse.status, 200);
+  const fabio = { nome: 'Fábio Nunes Teles', cpf: '390.533.447-05', telefone: '62944443333' };
+  const repasse = await api(`/api/participantes/${id}/transferir`, { body: { titular: fabio, motivo: 'Não pode ir' } });
+  assert.equal(repasse.status, 200, JSON.stringify(repasse.json));
   assert.notEqual(repasse.json.participante.token, token);
   assert.equal(repasse.json.participante.tem_foto, false);
+  assert.equal(repasse.json.participante.acompanhante, true);
+  assert.equal(repasse.json.participante.associacao_doc, '52998224725');
+  assert.equal((await api(`/api/eventos/${ev.id}/cota?doc=52998224725`)).json.usados, 2);
   assert.equal((await api(`/api/eventos/${ev.id}/verificar`, { body: { codigo: token } })).json.situacao, 'invalido');
   assert.equal((await api(`/api/publico/convite/${token}`, { anonimo: true })).status, 404);
   const detalhe = (await api(`/api/participantes/${id}`)).json;
@@ -175,18 +202,54 @@ test('ingresso nominal: trava de associado, selfie, uso único e repasse', async
   // Entrada: usa uma vez; depois não pode mais repassar.
   await api(`/api/publico/convite/${repasse.json.participante.token}/foto`, { body: { foto: FOTO, consentimento: true }, anonimo: true });
   assert.equal((await api(`/api/participantes/${id}/checkin`, { method: 'POST' })).status, 200);
-  assert.equal((await api(`/api/participantes/${id}/transferir`, { body: { titular: bruno, categoria: 'associado' } })).status, 409);
+  assert.equal((await api(`/api/participantes/${id}/transferir`, { body: { titular: ana } })).status, 409);
 
-  // Associado que sai da lista depois da compra gera alerta na portaria.
-  const vendaBruno = (await api(`/api/eventos/${ev.id}/ingressos`, { body: { titular: bruno, comprador: { nome: 'Bruno Alves Costa' }, categoria: 'associado' } })).json;
-  const semBruno = 'Nome;CPF\nAna Souza Lima;529.982.247-25\n';
-  await api('/api/associados/importar?arquivo=l.csv&confirmar=1&substituir=1', { raw: Buffer.from(semBruno) });
+  // Associação que sai da lista depois da compra gera alerta na portaria.
+  await api('/api/associados/importar?arquivo=l.csv&confirmar=1&substituir=1', { raw: Buffer.from('Nome;CPF\nAna Souza Lima;529.982.247-25\n') });
   const alerta = (await api(`/api/eventos/${ev.id}/verificar`, { body: { id: vendaBruno.participante.id } })).json;
   assert.equal(alerta.situacao, 'atencao');
   assert.ok(alerta.alertas.some((a) => a.includes('não consta mais')));
 
   const csv = (await api(`/api/eventos/${ev.id}/exportar.csv`)).json;
   assert.ok(csv.includes('Daniela Reis Prado'));
+});
+
+test('QR da entrada: presença pelo próprio celular, código expirado e inscrição na hora', async () => {
+  const ev = (await api('/api/eventos', { body: { nome: 'Encontro Regional', tipo: 'aberto' } })).json;
+  const { token } = (await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: ana, anonimo: true })).json;
+  const entrada = (await api(`/api/eventos/${ev.id}/qr-entrada`)).json;
+  const codigo = new URL(entrada.url).searchParams.get('k');
+  assert.ok(entrada.url.includes(`/c/${ev.slug}?k=`) && entrada.svg.includes('<svg'));
+  const presenca = (corpo) => api(`/api/publico/evento/${ev.slug}/presenca`, { body: corpo, anonimo: true });
+  assert.equal((await presenca({ cpf: ana.cpf, codigo: 'codigo-velho' })).status, 403);
+  assert.equal((await presenca({ cpf: carla.cpf, codigo })).status, 404);
+  const ok = await presenca({ cpf: ana.cpf, codigo });
+  assert.deepEqual(ok.json, { nome: 'Ana', ja_estava: false });
+  assert.equal((await presenca({ cpf: ana.cpf, codigo })).json.ja_estava, true);
+  assert.equal((await api(`/api/publico/convite/${token}`, { anonimo: true })).json.presente, true);
+  // Quem se inscreve pelo QR da entrada já entra presente; pelo link comum, não.
+  await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: { ...carla, codigo }, anonimo: true });
+  await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: { ...bruno, codigo: 'falso' }, anonimo: true });
+  const depois = (await api(`/api/eventos/${ev.id}`)).json;
+  assert.deepEqual([depois.inscritos, depois.presentes], [3, 2]);
+  assert.equal(depois.segredo, undefined);
+});
+
+test('parceiro dá a identidade visual do evento', async () => {
+  const LOGO = 'data:image/png;base64,iVBORw0KGgo=';
+  assert.equal((await api('/api/parceiros', { body: { nome: 'Seguradora X', cor: 'azul', cor_destaque: '#ffcc00' } })).status, 422);
+  assert.equal((await api('/api/parceiros', { body: { nome: 'Seguradora X', cor: '#004488', cor_destaque: '#ffcc00', logo: LOGO } })).status, 200);
+  const [p] = (await api('/api/parceiros')).json;
+  const ev = (await api('/api/eventos', { body: { nome: 'Noite da Seguradora X', tipo: 'aberto', parceiro_id: p.id } })).json;
+  const pub = (await api(`/api/publico/evento/${ev.slug}`, { anonimo: true })).json;
+  assert.deepEqual(pub.tema, { nome: 'Seguradora X', logo: LOGO, cor: '#004488', cor_destaque: '#ffcc00' });
+  // Editar sem mandar logo mantém o logo; trocar o parceiro do evento e apagar o parceiro.
+  await api('/api/parceiros', { body: { id: p.id, nome: 'Seguradora XYZ', cor: '#112233', cor_destaque: '#ffcc00' } });
+  assert.equal((await api(`/api/publico/evento/${ev.slug}`, { anonimo: true })).json.tema.logo, LOGO);
+  assert.equal((await api(`/api/eventos/${ev.id}`, { method: 'PATCH', body: { parceiro_id: null } })).json.tema, null);
+  await api(`/api/eventos/${ev.id}`, { method: 'PATCH', body: { parceiro_id: p.id } });
+  await api(`/api/parceiros/${p.id}`, { method: 'DELETE' });
+  assert.equal((await api(`/api/publico/evento/${ev.slug}`, { anonimo: true })).json.tema, null);
 });
 
 test('usuário de portaria confere e dá entrada, mas não sorteia nem vende', async () => {

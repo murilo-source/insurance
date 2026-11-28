@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>QR de presença | Sincor-GO</title>
+<link rel="stylesheet" href="/estilo.css">
+<style>
+  body { background: var(--marca); color: var(--sobre-marca); min-height: 100vh; display: grid; place-items: center; text-align: center; }
+  main { padding: 2vh 20px; max-width: 1100px; }
+  .sobre { color: var(--marca-destaque); font-weight: 700; letter-spacing: .16em; text-transform: uppercase; font-size: clamp(.8rem, 1.4vw, 1.1rem); }
+  h1 { font-size: clamp(1.6rem, 4.5vw, 3.2rem); margin: .2em 0 .4em; }
+  #qr { background: #fff; padding: 2vh; border-radius: 24px; width: min(46vh, 82vw); margin: 0 auto; }
+  #qr svg { display: block; width: 100%; height: auto; }
+  .passo { font-size: clamp(1.1rem, 2.4vw, 1.8rem); font-weight: 600; margin: 2.5vh 0 .3em; text-wrap: balance; }
+  .contagem { opacity: .85; font-size: clamp(.95rem, 1.8vw, 1.3rem); font-variant-numeric: tabular-nums; }
+  [data-parceiro] .parceiro img { max-height: clamp(48px, 8vh, 90px); max-width: 320px; }
+  .parceiro-rotulo { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <div data-parceiro hidden></div>
+  <div class="sobre">Sincor-GO · Confirme sua presença</div>
+  <h1 id="evento">…</h1>
+  <div id="qr"></div>
+  <div class="passo">Aponte a câmera do celular para o QR Code e digite seu CPF</div>
+  <div class="contagem" id="contagem"></div>
+  <div id="aviso" class="aviso erro" hidden></div>
+</main>
+<script type="module">
+import { api, $, aplicarTema } from '/comum.js';
+const eventoId = location.pathname.split('/')[3];
+const aviso = $('#aviso');
+
+async function atualizar() {
+  try {
+    const [ev, qr] = await Promise.all([api(`/api/eventos/${eventoId}`), api(`/api/eventos/${eventoId}/qr-entrada`)]);
+    if ($('#evento').textContent === '…') aplicarTema(ev.tema);
+    $('#evento').textContent = ev.nome;
+    $('#qr').innerHTML = qr.svg;
+    $('#contagem').textContent = `${ev.presentes} de ${ev.inscritos} inscritos já confirmaram presença`;
+    aviso.hidden = true;
+  } catch (e) {
+    if (e.status === 401) return (location.href = '/admin');
+    aviso.textContent = e.message;
+    aviso.hidden = false;
+  }
+}
+atualizar();
+// O código do QR muda a cada minuto; a tela se renova sozinha.
+setInterval(atualizar, 20000);
+</script>
+</body>
+</html>

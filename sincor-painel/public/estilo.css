@@ -14,6 +14,9 @@
   --vermelho: #b3261e;
   --vermelho-fundo: #fde7e5;
   --raio: 12px;
+  --marca: var(--azul);
+  --sobre-marca: #ffffff;
+  --marca-destaque: var(--ouro);
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -76,14 +79,14 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 
 .botao {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  padding: 11px 18px; border-radius: 8px; border: 1px solid var(--azul); background: var(--azul);
-  color: #fff; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none;
+  padding: 11px 18px; border-radius: 8px; border: 1px solid var(--marca); background: var(--marca);
+  color: var(--sobre-marca); font: inherit; font-weight: 600; cursor: pointer; text-decoration: none;
 }
-.botao:hover { background: var(--azul-claro); border-color: var(--azul-claro); }
+.botao:hover { filter: brightness(1.18); }
 .botao.claro { background: #fff; color: var(--azul); border-color: #b9c3d0; }
-.botao.claro:hover { background: #eef2f7; }
+.botao.claro:hover { background: #eef2f7; filter: none; }
 .botao.perigo { background: #fff; color: var(--vermelho); border-color: #e3b1ad; }
-.botao.perigo:hover { background: var(--vermelho-fundo); }
+.botao.perigo:hover { background: var(--vermelho-fundo); filter: none; }
 .botao.grande { width: 100%; padding: 15px 18px; font-size: 1.05rem; }
 .botao.mini { padding: 6px 10px; font-size: .875rem; }
 .botao:disabled { opacity: .55; cursor: not-allowed; }
@@ -141,7 +144,18 @@ code.link { background: #eef2f7; padding: 6px 8px; border-radius: 6px; font-size
 .convite { text-align: center; }
 .convite .qr { width: min(280px, 80%); margin: 12px auto; padding: 10px; background: #fff; border: 1px solid var(--borda); border-radius: 12px; }
 .convite .qr svg { display: block; width: 100%; height: auto; }
-.faixa { background: var(--azul); color: #fff; padding: 28px 16px 22px; text-align: center; }
-.faixa .sobre { color: var(--ouro); font-weight: 700; font-size: .8rem; letter-spacing: .12em; text-transform: uppercase; }
+.faixa { background: var(--marca); color: var(--sobre-marca); padding: 28px 16px 22px; text-align: center; }
+.faixa .sobre { color: var(--marca-destaque); font-weight: 700; font-size: .8rem; letter-spacing: .12em; text-transform: uppercase; }
 .faixa h1 { margin: 6px 0 4px; font-size: 1.6rem; }
-.faixa p { margin: 0; color: #cfdcec; }
+.faixa p { margin: 0; opacity: .82; }
+
+/* Logo do parceiro: sempre sobre fundo branco, para funcionar com qualquer logo. */
+.parceiro {
+  display: inline-flex; align-items: center; justify-content: center; background: #fff; color: #1b2430;
+  border-radius: 12px; padding: 10px 16px; min-height: 56px; margin-bottom: 6px;
+}
+.parceiro img { display: block; max-height: 56px; max-width: 220px; }
+.parceiro-rotulo { display: block; font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; opacity: .8; margin-bottom: 12px; }
+.previa-tema { border-radius: 10px; padding: 14px; text-align: center; min-width: 200px; }
+.previa-tema .parceiro { min-height: 44px; padding: 6px 12px; margin: 0; }
+.previa-tema .parceiro img { max-height: 40px; max-width: 150px; }

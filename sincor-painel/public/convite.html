@@ -9,13 +9,14 @@
 </head>
 <body>
 <header class="faixa">
+  <div data-parceiro hidden></div>
   <div class="sobre">Sincor-GO</div>
   <h1 id="evento">Carregando…</h1>
   <p id="detalhe"></p>
 </header>
 <main class="pagina estreita" id="conteudo"></main>
 <script type="module">
-import { api, $, esc, fmtQuando } from '/comum.js';
+import { api, $, esc, fmtQuando, aplicarTema } from '/comum.js';
 const token = location.pathname.split('/')[2] || '';
 const conteudo = $('#conteudo');
 let fotoPronta = null;
@@ -29,6 +30,7 @@ async function carregar() {
     conteudo.innerHTML = `<div class="aviso erro">${esc(e.message)}</div>`;
     return;
   }
+  aplicarTema(c.evento.tema);
   $('#evento').textContent = c.evento.nome;
   $('#detalhe').textContent = [fmtQuando(c.evento.quando), c.evento.local].filter(Boolean).join(' · ');
   const ingresso = c.evento.tipo === 'ingresso';

@@ -43,7 +43,7 @@
 <canvas id="quadro" hidden></canvas>
 <script src="/vendor/jsQR.js"></script>
 <script type="module">
-import { api, esc, $, fmtCpf, fmtHora } from '/comum.js';
+import { api, esc, $, fmtCpf, fmtDoc, fmtHora } from '/comum.js';
 const eventoId = location.pathname.split('/')[3];
 const saida = $('#saida');
 const video = $('#video');
@@ -89,7 +89,8 @@ function mostrar(f, confirmado = false) {
               <dt>CPF</dt><dd>${esc(fmtCpf(p.cpf))}</dd>
               ${p.empresa ? `<dt>Empresa</dt><dd>${esc(p.empresa)}</dd>` : ''}
               <dt>Associado</dt><dd>${p.associado_hoje ? 'Sim' : 'Não'}</dd>
-              ${ingresso ? `<dt>Ingresso</dt><dd>${p.categoria === 'associado' ? 'Associado' : 'Não associado (preço cheio)'}</dd>
+              ${ingresso ? `<dt>Ingresso</dt><dd>${p.categoria === 'associado' ? (p.acompanhante ? 'Associado · acompanhante' : 'Associado · o próprio') : 'Não associado (preço cheio)'}</dd>
+                ${p.associacao_doc ? `<dt>Cota de</dt><dd>${esc(p.associacao_nome || 'fora da lista')} · ${esc(fmtDoc(p.associacao_doc))}</dd>` : ''}
                 <dt>Comprado por</dt><dd>${esc(p.comprador_nome || '')}${p.comprador_cpf ? ` · CPF ${esc(fmtCpf(p.comprador_cpf))}` : ''}</dd>` : ''}
               ${p.checkin_em ? `<dt>Entrada</dt><dd>${esc(fmtHora(p.checkin_em))}</dd>` : ''}
             </dl>

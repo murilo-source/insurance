@@ -49,3 +49,36 @@ export function mascaras(raiz = document) {
 }
 
 export const dadosForm = (form) => Object.fromEntries(new FormData(form).entries());
+
+// ---------- Tema do parceiro (seguradora) ----------
+function luminancia(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+export function contraste(a, b) {
+  const [claro, escuro] = [luminancia(a), luminancia(b)].sort((x, y) => y - x);
+  return (claro + 0.05) / (escuro + 0.05);
+}
+
+// Aplica as cores e o logo do parceiro na página. O texto sobre a cor da marca
+// é escolhido (branco ou escuro) para continuar legível com qualquer cor.
+export function aplicarTema(tema) {
+  if (!tema) return;
+  const raiz = document.documentElement.style;
+  const sobre = contraste(tema.cor, '#ffffff') >= 4.5 ? '#ffffff' : '#111827';
+  raiz.setProperty('--marca', tema.cor);
+  raiz.setProperty('--sobre-marca', sobre);
+  raiz.setProperty('--marca-destaque', contraste(tema.cor_destaque, tema.cor) >= 3 ? tema.cor_destaque : sobre);
+  // No telão o fundo é sempre escuro: o destaque só entra se aparecer bem sobre ele.
+  if (contraste(tema.cor_destaque, '#101010') >= 4.5) raiz.setProperty('--destaque-telao', tema.cor_destaque);
+  document.body.classList.add('tematico');
+  for (const el of document.querySelectorAll('[data-parceiro]')) {
+    el.innerHTML = `<span class="parceiro">${tema.logo ? `<img src="${esc(tema.logo)}" alt="${esc(tema.nome)}">` : `<b>${esc(tema.nome)}</b>`}</span>
+      <span class="parceiro-rotulo">Oferecimento ${esc(tema.nome)}</span>`;
+    el.hidden = false;
+  }
+}

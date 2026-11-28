@@ -26,12 +26,17 @@ Abra http://localhost:3000/admin. No primeiro uso o terminal mostra o e-mail e a
 | `/e/nome-do-evento` | Corretor | Inscrição em evento aberto |
 | `/i/código` | Corretor | Convite ou ingresso com QR Code (e envio da selfie) |
 | `/admin/portaria/ID` | Recepção | Leitura do QR pelo celular e busca por nome/CPF |
+| `/admin/entrada/ID` | Monitor na entrada | QR único de presença, que cada pessoa lê com o próprio celular |
+| `/c/nome-do-evento` | Corretor | Confirmação de presença pelo CPF, aberta pelo QR da entrada |
 | `/admin/sorteio/ID` | Telão | Roleta do sorteio |
 
 ## Regras que o sistema aplica
 
 - **Associado** é quem tem o CPF, ou o CNPJ da empresa, na lista importada em Associados. A conferência é feita na hora, então atualizar a lista vale imediatamente.
-- Ingresso de categoria "associado" só é emitido ou repassado para quem está na lista. Para os demais, só como "não associado (preço cheio)".
+- **Uma pessoa, uma inscrição.** A inscrição é pelo CPF da pessoa e cada evento aceita um CPF uma vez. Quem é associado na PF e na PJ concorre uma vez só.
+- **Cota de ingressos por associação.** Ingresso a preço de associado sai da cota de um CPF ou CNPJ da lista. A quantidade por associação é definida em cada evento (padrão 2). Quem é associado na PF e na PJ tem uma cota para cada documento. Em cada cota, um ingresso é do próprio associado e os demais são de acompanhantes; tudo fica registrado. Fora da cota, só como "não associado (preço cheio)".
+- **Presença pelo QR da entrada** (eventos de inscrição aberta): o código do QR muda a cada minuto e vale por cinco, para ninguém confirmar presença de fora do evento. Quem chega sem inscrição se inscreve na hora e já fica presente.
+- **Parceiros:** cada evento pode ter um parceiro (seguradora) com logo e cores. A inscrição, o convite, a presença e o telão assumem essa identidade. O texto sobre a cor da marca é ajustado sozinho para continuar legível.
 - O QR Code do ingresso só aparece depois da selfie. O titular não consegue trocar a foto; só a equipe libera uma nova.
 - Repasse só pelo painel. O QR antigo deixa de valer, o novo titular envia a própria selfie e o histórico fica registrado.
 - Sorteio: só entra quem confirmou presença, ninguém ganha duas vezes no mesmo evento, e o ganhador é escolhido no servidor com gerador aleatório criptográfico.

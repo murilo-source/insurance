@@ -82,6 +82,19 @@ create table if not exists sorteios (
   feito_por integer references usuarios(id),
   sorteado_em timestamptz not null default now()
 );
+create table if not exists parceiros (
+  id integer generated always as identity primary key,
+  nome text not null,
+  logo text,
+  cor text not null default '#0d2b4e',
+  cor_destaque text not null default '#e0a526',
+  criado_em timestamptz not null default now()
+);
+alter table eventos add column if not exists parceiro_id integer references parceiros(id) on delete set null;
+alter table eventos add column if not exists cota_associado integer not null default 2;
+alter table eventos add column if not exists segredo text;
+alter table participacoes add column if not exists associacao_doc text;
+alter table participacoes add column if not exists acompanhante boolean not null default false;
 `;
 
 let consultar; // (sql, params) => linhas

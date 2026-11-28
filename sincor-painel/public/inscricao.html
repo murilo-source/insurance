@@ -8,6 +8,7 @@
 </head>
 <body>
 <header class="faixa">
+  <div data-parceiro hidden></div>
   <div class="sobre">Sincor-GO</div>
   <h1 id="nome">Carregando…</h1>
   <p id="detalhe"></p>
@@ -43,7 +44,8 @@
   </form>
 </main>
 <script type="module">
-import { api, $, mascaras, fmtQuando, dadosForm } from '/comum.js';
+import { api, $, mascaras, fmtQuando, dadosForm, aplicarTema } from '/comum.js';
+const codigo = new URLSearchParams(location.search).get('k'); // veio do QR da entrada
 const slug = decodeURIComponent(location.pathname.split('/')[2] || '');
 const aviso = $('#aviso');
 const form = $('#form');
@@ -51,6 +53,7 @@ const mostrar = (msg) => { aviso.textContent = msg; aviso.hidden = false; aviso.
 
 try {
   const ev = await api(`/api/publico/evento/${encodeURIComponent(slug)}`);
+  aplicarTema(ev.tema);
   $('#nome').textContent = ev.nome;
   document.title = `${ev.nome} | Sincor-GO`;
   $('#detalhe').textContent = [fmtQuando(ev.quando), ev.local].filter(Boolean).join(' · ');
@@ -70,7 +73,7 @@ form.addEventListener('submit', async (ev) => {
   const botao = form.querySelector('button');
   botao.disabled = true;
   try {
-    const dados = { ...dadosForm(form), consentimento: form.consentimento.checked };
+    const dados = { ...dadosForm(form), consentimento: form.consentimento.checked, codigo };
     const r = await api(`/api/publico/evento/${encodeURIComponent(slug)}/inscricao`, { body: dados });
     location.href = `/i/${r.token}`;
   } catch (e) {

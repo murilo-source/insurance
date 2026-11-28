@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Confirmar presença | Sincor-GO</title>
+<link rel="stylesheet" href="/estilo.css">
+</head>
+<body>
+<header class="faixa">
+  <div data-parceiro hidden></div>
+  <div class="sobre">Sincor-GO</div>
+  <h1 id="nome">Carregando…</h1>
+  <p id="detalhe"></p>
+</header>
+<main class="pagina estreita" id="conteudo">
+  <form id="form" class="cartao" hidden>
+    <h2>Confirme sua presença</h2>
+    <p class="suave">Digite o CPF usado na inscrição.</p>
+    <label>CPF
+      <input type="text" name="cpf" inputmode="numeric" data-mascara="cpf" placeholder="000.000.000-00" autocomplete="off" required>
+    </label>
+    <div id="aviso" class="aviso erro" hidden></div>
+    <button class="botao grande" type="submit">Confirmar presença</button>
+  </form>
+</main>
+<script type="module">
+import { api, $, esc, mascaras, fmtQuando, aplicarTema } from '/comum.js';
+const slug = decodeURIComponent(location.pathname.split('/')[2] || '');
+const codigo = new URLSearchParams(location.search).get('k') || '';
+const form = $('#form');
+const aviso = $('#aviso');
+const conteudo = $('#conteudo');
+
+try {
+  const ev = await api(`/api/publico/evento/${encodeURIComponent(slug)}`);
+  aplicarTema(ev.tema);
+  $('#nome').textContent = ev.nome;
+  document.title = `Presença · ${ev.nome}`;
+  $('#detalhe').textContent = [fmtQuando(ev.quando), ev.local].filter(Boolean).join(' · ');
+  form.hidden = false;
+} catch (e) {
+  $('#nome').textContent = 'Evento não encontrado';
+  conteudo.innerHTML = `<div class="aviso erro">${esc(e.message)}</div>`;
+}
+mascaras();
+
+form.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  aviso.hidden = true;
+  const botao = form.querySelector('button');
+  botao.disabled = true;
+  try {
+    const r = await api(`/api/publico/evento/${encodeURIComponent(slug)}/presenca`, { body: { cpf: form.cpf.value, codigo } });
+    conteudo.innerHTML = `
+      <div class="cartao centro">
+        <div class="aviso ok" style="font-size:1.15rem">${r.ja_estava ? 'Sua presença já estava confirmada' : 'Presença confirmada'}, ${esc(r.nome)}!</div>
+        <p>Você já está concorrendo aos sorteios. Bom evento!</p>
+      </div>`;
+  } catch (e) {
+    if (e.status === 404) {
+      // CPF sem inscrição: oferece a inscrição na hora, que já vale como presença.
+      aviso.innerHTML = `${esc(e.message)} <a href="/e/${encodeURIComponent(slug)}?k=${encodeURIComponent(codigo)}"><b>Fazer minha inscrição agora</b></a>`;
+    } else {
+      aviso.textContent = e.message;
+    }
+    aviso.hidden = false;
+    botao.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

@@ -14,6 +14,11 @@ const PRODUCAO = process.env.NODE_ENV === 'production';
 // Verdadeiro quando o CPF do participante ou o CNPJ da empresa dele está na lista ativa de associados.
 const ASSOC = `exists(select 1 from associados a where a.ativo and (a.documento = p.cpf or a.documento = p.cnpj))`;
 
+// Campos calculados que acompanham cada participante nas consultas.
+const CAMPOS = `${ASSOC} as associado_hoje,
+  exists(select 1 from associados a where a.ativo and a.documento = p.associacao_doc) as associacao_ativa,
+  (select a.nome from associados a where a.documento = p.associacao_doc) as associacao_nome`;
+
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const novoToken = () => crypto.randomBytes(16).toString('base64url');
 
@@ -27,12 +32,6 @@ function senhaConfere(senha, guardada) {
   const calculado = crypto.scryptSync(senha, sal, 64);
   const esperado = Buffer.from(hash, 'hex');
   return esperado.length === calculado.length && crypto.timingSafeEqual(calculado, esperado);
-}
-
-async function ehAssociado(cpf, cnpj) {
-  const docs = [cpf, cnpj].filter(Boolean);
-  const [r] = await q('select 1 as ok from associados where ativo and documento = any($1) limit 1', [docs]);
-  return Boolean(r);
 }
 
 const app = express();
@@ -126,11 +125,18 @@ async function eventoPorSlug(slug) {
   return ev;
 }
 
+// Identidade visual do parceiro (seguradora) escolhido para o evento.
+async function temaDe(parceiroId) {
+  if (!parceiroId) return null;
+  const [t] = await q('select nome, logo, cor, cor_destaque from parceiros where id = $1', [parceiroId]);
+  return t || null;
+}
+
 app.get('/api/publico/evento/:slug', async (req, res) => {
   const ev = await eventoPorSlug(req.params.slug);
   res.json({
     nome: ev.nome, quando: ev.quando, local: ev.local, descricao: ev.descricao,
-    tipo: ev.tipo, inscricoes_abertas: ev.inscricoes_abertas,
+    tipo: ev.tipo, inscricoes_abertas: ev.inscricoes_abertas, tema: await temaDe(ev.parceiro_id),
   });
 });
 
@@ -150,17 +156,58 @@ app.post('/api/publico/evento/:slug/inscricao', limite(30), async (req, res) => 
     throw new Erro(409, 'Este CPF já está inscrito. Se for você, use o mesmo celular da inscrição ou procure a recepção.');
   }
   const token = novoToken();
+  // Quem se inscreve a partir do QR da entrada já fica com a presença confirmada.
+  const naEntrada = codigoEntradaValido(ev, req.body?.codigo);
   await q(
-    `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, consentimento_em)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())`,
-    [ev.id, token, d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep],
+    `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, consentimento_em, checkin_em)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9, now(), case when $10 then now() end)`,
+    [ev.id, token, d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, naEntrada],
   );
   res.json({ token });
 });
 
+// ---------- Presença pelo QR da entrada ----------
+// O QR exibido na entrada carrega um código que muda a cada minuto e vale por 5,
+// para que só confirme presença quem está de fato no local.
+const JANELA_MS = 60_000;
+const codigoEntrada = (ev, janela) =>
+  crypto.createHmac('sha256', ev.segredo).update(`${ev.id}:${janela}`).digest('base64url').slice(0, 12);
+function codigoEntradaValido(ev, codigo) {
+  if (!ev.segredo || typeof codigo !== 'string' || !codigo) return false;
+  const agora = Math.floor(Date.now() / JANELA_MS);
+  for (let i = 0; i < 5; i++) if (codigoEntrada(ev, agora - i) === codigo) return true;
+  return false;
+}
+
+app.post('/api/publico/evento/:slug/presenca', limite(30), async (req, res) => {
+  const ev = await eventoPorSlug(req.params.slug);
+  if (ev.tipo !== 'aberto') throw new Erro(403, 'Neste evento a entrada é pela portaria, com o seu ingresso.');
+  if (!codigoEntradaValido(ev, req.body?.codigo)) {
+    throw new Erro(403, 'Este QR Code expirou. Aponte a câmera de novo para o QR da entrada.');
+  }
+  const cpf = soDigitos(req.body?.cpf);
+  if (!cpfValido(cpf)) throw new Erro(422, 'CPF inválido.');
+  const [p] = await q(
+    `select id, nome, checkin_em from participacoes where evento_id = $1 and cpf = $2 and status = 'ativo'`,
+    [ev.id, cpf],
+  );
+  if (!p) throw new Erro(404, 'Não encontrei inscrição com este CPF.');
+  if (!p.checkin_em) await q('update participacoes set checkin_em = now() where id = $1 and checkin_em is null', [p.id]);
+  res.json({ nome: p.nome.split(' ')[0], ja_estava: Boolean(p.checkin_em) });
+});
+
+app.get('/api/eventos/:id/qr-entrada', equipe, async (req, res) => {
+  let [ev] = await q('select * from eventos where id = $1', [Number(req.params.id) || 0]);
+  if (!ev) throw new Erro(404, 'Evento não encontrado.');
+  if (ev.tipo !== 'aberto') throw new Erro(422, 'O QR de entrada só existe em eventos de inscrição aberta.');
+  if (!ev.segredo) [ev] = await q('update eventos set segredo = $2 where id = $1 returning *', [ev.id, novoToken()]);
+  const url = `${urlBase(req)}/c/${ev.slug}?k=${codigoEntrada(ev, Math.floor(Date.now() / JANELA_MS))}`;
+  res.json({ url, svg: await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }) });
+});
+
 async function conviteDe(token) {
   const [p] = await q(
-    `select p.*, e.nome as ev_nome, e.quando as ev_quando, e.local as ev_local, e.tipo as ev_tipo
+    `select p.*, e.nome as ev_nome, e.quando as ev_quando, e.local as ev_local, e.tipo as ev_tipo, e.parceiro_id as ev_parceiro
      from participacoes p join eventos e on e.id = p.evento_id where p.token = $1`,
     [token],
   );
@@ -173,7 +220,7 @@ app.get('/api/publico/convite/:token', async (req, res) => {
   const precisaFoto = p.ev_tipo === 'ingresso' && !p.foto;
   const pronto = p.status === 'ativo' && !precisaFoto;
   res.json({
-    evento: { nome: p.ev_nome, quando: p.ev_quando, local: p.ev_local, tipo: p.ev_tipo },
+    evento: { nome: p.ev_nome, quando: p.ev_quando, local: p.ev_local, tipo: p.ev_tipo, tema: await temaDe(p.ev_parceiro) },
     nome: p.nome,
     cpf: mascararCpf(p.cpf),
     categoria: p.categoria,
@@ -218,6 +265,8 @@ function dadosEvento(b = {}) {
     quando: texto(b.quando, 20) || null,
     local: texto(b.local, 160) || null,
     descricao: String(b.descricao ?? '').trim().slice(0, 1000) || null,
+    cota: Math.min(50, Math.max(1, Math.trunc(Number(b.cota_associado)) || 2)),
+    parceiro: Math.trunc(Number(b.parceiro_id)) || null,
   };
 }
 
@@ -228,22 +277,29 @@ const RESUMO_EVENTO = `
     (select count(*)::int from participacoes p where p.evento_id = e.id and p.status = 'ativo' and p.checkin_em is not null and ${ASSOC}) as associados_presentes
   from eventos e`;
 
+async function conferirParceiro(d) {
+  if (d.parceiro && !(await q('select 1 as ok from parceiros where id = $1', [d.parceiro])).length) d.parceiro = null;
+}
+
 async function eventoPorId(id) {
   const [ev] = await q(`${RESUMO_EVENTO} where e.id = $1`, [Number(id) || 0]);
   if (!ev) throw new Erro(404, 'Evento não encontrado.');
+  delete ev.segredo;
+  ev.tema = await temaDe(ev.parceiro_id);
   return ev;
 }
 
 app.get('/api/eventos', equipe, async (req, res) => {
-  res.json(await q(`${RESUMO_EVENTO} order by e.criado_em desc`));
+  res.json((await q(`${RESUMO_EVENTO} order by e.criado_em desc`)).map(({ segredo, ...e }) => e));
 });
 app.post('/api/eventos', admin, async (req, res) => {
   const d = dadosEvento(req.body);
+  await conferirParceiro(d);
   let slug = slugDe(d.nome);
   for (let i = 2; (await q('select 1 as ok from eventos where slug = $1', [slug])).length; i++) slug = `${slugDe(d.nome)}-${i}`;
   const [ev] = await q(
-    'insert into eventos (slug, nome, tipo, quando, local, descricao) values ($1,$2,$3,$4,$5,$6) returning id',
-    [slug, d.nome, d.tipo, d.quando, d.local, d.descricao],
+    'insert into eventos (slug, nome, tipo, quando, local, descricao, cota_associado, segredo, parceiro_id) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id',
+    [slug, d.nome, d.tipo, d.quando, d.local, d.descricao, d.cota, novoToken(), d.parceiro],
   );
   res.json(await eventoPorId(ev.id));
 });
@@ -252,8 +308,9 @@ app.patch('/api/eventos/:id', admin, async (req, res) => {
   const atual = await eventoPorId(req.params.id);
   const d = dadosEvento({ ...atual, ...req.body, tipo: atual.tipo });
   const abertas = typeof req.body?.inscricoes_abertas === 'boolean' ? req.body.inscricoes_abertas : atual.inscricoes_abertas;
-  await q('update eventos set nome=$1, quando=$2, local=$3, descricao=$4, inscricoes_abertas=$5 where id=$6', [
-    d.nome, d.quando, d.local, d.descricao, abertas, atual.id,
+  await conferirParceiro(d);
+  await q('update eventos set nome=$1, quando=$2, local=$3, descricao=$4, inscricoes_abertas=$5, cota_associado=$6, parceiro_id=$7 where id=$8', [
+    d.nome, d.quando, d.local, d.descricao, abertas, d.cota, d.parceiro, atual.id,
   ]);
   res.json(await eventoPorId(atual.id));
 });
@@ -263,11 +320,13 @@ const paraLista = (p) => ({
   id: p.id, nome: p.nome, cpf: p.cpf, empresa: p.empresa, telefone: p.telefone, email: p.email,
   categoria: p.categoria, associado_hoje: p.associado_hoje, tem_foto: Boolean(p.foto),
   comprador_nome: p.comprador_nome, checkin_em: p.checkin_em, status: p.status, criado_em: p.criado_em,
+  associacao_doc: p.associacao_doc, associacao_nome: p.associacao_nome, associacao_ativa: p.associacao_ativa,
+  acompanhante: p.acompanhante,
 });
 
 async function participante(id) {
   const [p] = await q(
-    `select p.*, ${ASSOC} as associado_hoje, e.tipo as ev_tipo from participacoes p
+    `select p.*, ${CAMPOS}, e.tipo as ev_tipo from participacoes p
      join eventos e on e.id = p.evento_id where p.id = $1`,
     [Number(id) || 0],
   );
@@ -287,9 +346,9 @@ function fichaPortaria(p) {
     const hora = new Date(p.checkin_em).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
     alertas.push(`Este QR Code JÁ FOI USADO às ${hora}.`);
   }
-  if (p.status === 'ativo' && p.categoria === 'associado' && !p.associado_hoje) {
+  if (p.status === 'ativo' && p.categoria === 'associado' && !p.associacao_ativa) {
     if (situacao === 'ok') situacao = 'atencao';
-    alertas.push('Ingresso de associado, mas o titular não consta mais na lista de associados.');
+    alertas.push('Ingresso de associado, mas a associação usada na compra não consta mais na lista de associados.');
   }
   if (p.status === 'ativo' && p.ev_tipo === 'ingresso' && !p.foto) {
     if (situacao === 'ok') situacao = 'atencao';
@@ -311,7 +370,7 @@ app.get('/api/eventos/:id/participantes', equipe, async (req, res) => {
   const busca = texto(req.query.busca, 80);
   const digitos = soDigitos(busca);
   const linhas = await q(
-    `select p.*, ${ASSOC} as associado_hoje from participacoes p
+    `select p.*, ${CAMPOS} from participacoes p
      where p.evento_id = $1
        and ($2 = '' or p.nome ilike '%' || $2 || '%' or coalesce(p.empresa,'') ilike '%' || $2 || '%'
             or ($3 <> '' and p.cpf like '%' || $3 || '%'))
@@ -330,6 +389,48 @@ app.get('/api/participantes/:id', equipe, async (req, res) => {
   res.json({ ...fichaPortaria(p), transferencias });
 });
 
+// Ingresso a preço de associado: sai da cota da associação (CPF ou CNPJ) usada na compra.
+// Cada associação tem direito a "cota_associado" ingressos por evento: o do próprio associado
+// e os de acompanhantes. Quem é associado na PF e na PJ tem uma cota para cada documento.
+async function usoDaCota(ev, doc, ignorarId = 0) {
+  return q(
+    `select acompanhante from participacoes
+     where evento_id = $1 and associacao_doc = $2 and categoria = 'associado' and status = 'ativo' and id <> $3`,
+    [ev.id, doc, ignorarId],
+  );
+}
+async function vinculoAssociado(ev, corpo, titular, ignorarId = 0) {
+  const doc = soDigitos(corpo?.associacao);
+  if (!cpfValido(doc) && !cnpjValido(doc)) throw new Erro(422, 'Informe o CPF ou CNPJ da associação usada na compra.');
+  const [assoc] = await q('select nome from associados where ativo and documento = $1', [doc]);
+  if (!assoc) throw new Erro(422, 'Este CPF/CNPJ não está na lista de associados. Emita como "Não associado (preço cheio)".');
+  const usados = await usoDaCota(ev, doc, ignorarId);
+  if (usados.length >= ev.cota_associado) {
+    throw new Erro(422, `A cota de ${assoc.nome} já foi usada: ${usados.length} de ${ev.cota_associado} ingressos neste evento.`);
+  }
+  const acompanhante = corpo?.acompanhante === true;
+  if (!acompanhante) {
+    if (doc.length === 11 && titular.cpf !== doc) {
+      throw new Erro(422, 'O CPF do titular é diferente do CPF do associado. Marque este ingresso como acompanhante.');
+    }
+    if (usados.some((u) => !u.acompanhante)) {
+      throw new Erro(422, 'Esta associação já tem o ingresso do próprio associado. Os demais devem ser de acompanhantes.');
+    }
+  }
+  return { doc, acompanhante };
+}
+
+app.get('/api/eventos/:id/cota', admin, async (req, res) => {
+  const ev = await eventoPorId(req.params.id);
+  const doc = soDigitos(req.query.doc);
+  const [assoc] = await q('select nome from associados where ativo and documento = $1', [doc]);
+  const usados = assoc ? await usoDaCota(ev, doc, Number(req.query.ignorar) || 0) : [];
+  res.json({
+    associado: Boolean(assoc), nome: assoc?.nome ?? null, cota: ev.cota_associado,
+    usados: usados.length, tem_proprio: usados.some((u) => !u.acompanhante),
+  });
+});
+
 // Venda de ingresso nominal (evento do tipo "ingresso").
 app.post('/api/eventos/:id/ingressos', admin, async (req, res) => {
   const ev = await eventoPorId(req.params.id);
@@ -341,17 +442,16 @@ app.post('/api/eventos/:id/ingressos', admin, async (req, res) => {
   if (compradorNome.length < 5) throw new Erro(422, 'Informe o nome de quem comprou.');
   const compradorCpf = soDigitos(req.body?.comprador?.cpf);
   if (compradorCpf && !cpfValido(compradorCpf)) throw new Erro(422, 'CPF do comprador inválido.');
-  if (categoria === 'associado' && !(await ehAssociado(d.cpf, d.cnpj))) {
-    throw new Erro(422, 'O titular não está na lista de associados. Emita como "Não associado (preço cheio)".');
-  }
   const [dup] = await q(`select 1 as ok from participacoes where evento_id=$1 and cpf=$2 and status='ativo'`, [ev.id, d.cpf]);
   if (dup) throw new Erro(409, 'Já existe um ingresso ativo neste evento para este CPF.');
+  const vinculo = categoria === 'associado' ? await vinculoAssociado(ev, req.body, d) : { doc: null, acompanhante: false };
   const [novo] = await q(
     `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, categoria,
-       comprador_nome, comprador_cpf, comprador_telefone)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning id`,
+       comprador_nome, comprador_cpf, comprador_telefone, associacao_doc, acompanhante)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning id`,
     [ev.id, novoToken(), d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, categoria,
-      compradorNome, compradorCpf || null, soDigitos(req.body?.comprador?.telefone) || null],
+      compradorNome, compradorCpf || null, soDigitos(req.body?.comprador?.telefone) || null,
+      vinculo.doc, vinculo.acompanhante],
   );
   res.json(fichaPortaria(await participante(novo.id)));
 });
@@ -414,11 +514,15 @@ app.post('/api/participantes/:id/transferir', admin, async (req, res) => {
   const categoria = req.body?.categoria || p.categoria;
   if (!['associado', 'nao_associado'].includes(categoria)) throw new Erro(422, 'Categoria inválida.');
   if (d.cpf === p.cpf) throw new Erro(422, 'O novo titular é a mesma pessoa.');
-  if (categoria === 'associado' && !(await ehAssociado(d.cpf, d.cnpj))) {
-    throw new Erro(422, 'O novo titular não é associado. O repasse só pode ser feito como "Não associado (preço cheio)".');
-  }
   const [dup] = await q(`select 1 as ok from participacoes where evento_id=$1 and cpf=$2 and status='ativo'`, [p.evento_id, d.cpf]);
   if (dup) throw new Erro(409, 'O novo titular já tem ingresso ativo neste evento.');
+  // O ingresso repassado continua contando na cota da associação que comprou.
+  const vinculo = categoria === 'associado'
+    ? await vinculoAssociado(
+        await eventoPorId(p.evento_id),
+        { associacao: req.body?.associacao || p.associacao_doc, acompanhante: req.body?.acompanhante ?? true },
+        d, p.id)
+    : { doc: null, acompanhante: false };
   await tx(async (t) => {
     await t.q(
       'insert into transferencias (participacao_id, de_nome, de_cpf, para_nome, para_cpf, motivo, feito_por) values ($1,$2,$3,$4,$5,$6,$7)',
@@ -426,8 +530,9 @@ app.post('/api/participantes/:id/transferir', admin, async (req, res) => {
     );
     await t.q(
       `update participacoes set token=$1, nome=$2, cpf=$3, cnpj=$4, email=$5, telefone=$6, empresa=$7, susep=$8,
-         categoria=$9, foto=null, consentimento_em=null where id=$10`,
-      [novoToken(), d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, categoria, p.id],
+         categoria=$9, foto=null, consentimento_em=null, associacao_doc=$11, acompanhante=$12 where id=$10`,
+      [novoToken(), d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, categoria, p.id,
+        vinculo.doc, vinculo.acompanhante],
     );
   });
   res.json(fichaPortaria(await participante(p.id)));
@@ -436,7 +541,7 @@ app.post('/api/participantes/:id/transferir', admin, async (req, res) => {
 app.get('/api/eventos/:id/exportar.csv', admin, async (req, res) => {
   const ev = await eventoPorId(req.params.id);
   const linhas = await q(
-    `select p.*, ${ASSOC} as associado_hoje from participacoes p where p.evento_id = $1 order by p.nome`,
+    `select p.*, ${CAMPOS} from participacoes p where p.evento_id = $1 order by p.nome`,
     [ev.id],
   );
   const celula = (v) => {
@@ -445,10 +550,11 @@ app.get('/api/eventos/:id/exportar.csv', admin, async (req, res) => {
     return `"${s.replace(/"/g, '""')}"`;
   };
   const hora = (d) => (d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '');
-  const cab = ['Nome', 'CPF', 'Empresa', 'CNPJ', 'Celular', 'E-mail', 'SUSEP', 'Associado', 'Categoria', 'Comprador', 'Status', 'Presença'];
+  const cab = ['Nome', 'CPF', 'Empresa', 'CNPJ', 'Celular', 'E-mail', 'SUSEP', 'Associado', 'Categoria', 'Associação usada', 'Documento da associação', 'Acompanhante', 'Comprador', 'Status', 'Presença'];
   const corpo = linhas.map((p) =>
     [p.nome, p.cpf, p.empresa, p.cnpj, p.telefone, p.email, p.susep, p.associado_hoje ? 'Sim' : 'Não',
       p.categoria === 'associado' ? 'Associado' : p.categoria === 'nao_associado' ? 'Não associado' : '',
+      p.associacao_nome, p.associacao_doc, p.categoria === 'associado' ? (p.acompanhante ? 'Sim' : 'Não') : '',
       p.comprador_nome, p.status, hora(p.checkin_em)].map(celula).join(';'),
   );
   res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${ev.slug}.csv"` });
@@ -476,7 +582,7 @@ app.get('/api/eventos/:id/sorteios', equipe, async (req, res) => {
      from sorteios s join participacoes p on p.id = s.ganhador_id where s.evento_id = $1 order by s.id desc`,
     [ev.id],
   );
-  res.json({ evento: { id: ev.id, nome: ev.nome }, elegiveis: cont, historico });
+  res.json({ evento: { id: ev.id, nome: ev.nome, tema: ev.tema }, elegiveis: cont, historico });
 });
 
 app.post('/api/eventos/:id/sorteios', admin, async (req, res) => {
@@ -581,6 +687,34 @@ app.delete('/api/associados/:id', admin, async (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- Parceiros (seguradoras que dão a identidade visual do evento) ----------
+app.get('/api/parceiros', equipe, async (req, res) => {
+  res.json(await q('select id, nome, logo, cor, cor_destaque from parceiros order by nome'));
+});
+app.post('/api/parceiros', admin, async (req, res) => {
+  const nome = texto(req.body?.nome, 80);
+  if (nome.length < 2) throw new Erro(422, 'Informe o nome do parceiro.');
+  const cor = String(req.body?.cor ?? '');
+  const destaque = String(req.body?.cor_destaque ?? '');
+  if (!/^#[0-9a-f]{6}$/i.test(cor) || !/^#[0-9a-f]{6}$/i.test(destaque)) throw new Erro(422, 'Escolha as duas cores.');
+  const logo = req.body?.logo ? String(req.body.logo) : null;
+  if (logo && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo) || logo.length > 500_000)) {
+    throw new Erro(422, 'Não consegui usar essa imagem de logo. Tente um PNG ou JPG menor.');
+  }
+  const id = Number(req.body?.id) || 0;
+  if (id) {
+    // Sem logo novo, mantém o que já estava gravado.
+    await q('update parceiros set nome=$1, cor=$2, cor_destaque=$3, logo=coalesce($4, logo) where id=$5', [nome, cor, destaque, logo, id]);
+  } else {
+    await q('insert into parceiros (nome, cor, cor_destaque, logo) values ($1,$2,$3,$4)', [nome, cor, destaque, logo]);
+  }
+  res.json({ ok: true });
+});
+app.delete('/api/parceiros/:id', admin, async (req, res) => {
+  await q('delete from parceiros where id = $1', [Number(req.params.id) || 0]);
+  res.json({ ok: true });
+});
+
 // ---------- Equipe ----------
 app.get('/api/equipe', admin, async (req, res) => {
   res.json(await q('select id, nome, email, papel, ativo from usuarios order by nome'));
@@ -611,6 +745,8 @@ const pagina = (arquivo) => (req, res) => res.sendFile(path.join(PUBLICO, arquiv
 app.get('/', (req, res) => res.redirect('/admin'));
 app.get('/e/:slug', pagina('inscricao.html'));
 app.get('/i/:token', pagina('convite.html'));
+app.get('/c/:slug', pagina('presenca.html'));
+app.get('/admin/entrada/:id', pagina('entrada.html'));
 app.get('/admin', pagina('admin.html'));
 app.get('/admin/portaria/:id', pagina('portaria.html'));
 app.get('/admin/sorteio/:id', pagina('sorteio.html'));

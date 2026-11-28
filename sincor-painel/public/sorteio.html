@@ -8,6 +8,9 @@
 <link rel="stylesheet" href="/estilo.css">
 <style>
   body { background: radial-gradient(ellipse at 50% 0%, #1c4f8a 0%, #0d2b4e 45%, #071a31 100%) fixed; color: #fff; min-height: 100vh; }
+  body.tematico { background: linear-gradient(180deg, color-mix(in srgb, var(--marca) 45%, #000) 0%, color-mix(in srgb, var(--marca) 26%, #000) 50%, color-mix(in srgb, var(--marca) 12%, #000) 100%) fixed; --fade: color-mix(in srgb, var(--marca) 20%, #000); --ouro: var(--destaque-telao, #e0a526); }
+  .palco [data-parceiro] .parceiro img { max-height: clamp(48px, 8vh, 90px); max-width: 320px; }
+  .palco .parceiro-rotulo { display: none; }
   .palco { max-width: 1100px; margin: 0 auto; padding: 3vh 20px 40px; text-align: center; }
   .sobre { color: var(--ouro); font-weight: 700; letter-spacing: .16em; text-transform: uppercase; font-size: clamp(.8rem, 1.4vw, 1.1rem); }
   h1 { font-size: clamp(1.6rem, 4vw, 3rem); margin: .2em 0 .1em; }
@@ -16,8 +19,8 @@
   .roleta { position: relative; height: calc(var(--h) * 5); overflow: hidden; margin: 3vh auto; max-width: 900px;
     border-radius: 20px; background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.14); --h: clamp(56px, 9vh, 92px); }
   .roleta::before, .roleta::after { content: ""; position: absolute; left: 0; right: 0; height: calc(var(--h) * 2); z-index: 2; pointer-events: none; }
-  .roleta::before { top: 0; background: linear-gradient(#0a2140, transparent); }
-  .roleta::after { bottom: 0; background: linear-gradient(transparent, #0a2140); }
+  .roleta::before { top: 0; background: linear-gradient(var(--fade, #0a2140), transparent); }
+  .roleta::after { bottom: 0; background: linear-gradient(transparent, var(--fade, #0a2140)); }
   .roleta .marca-centro { position: absolute; left: 0; right: 0; top: calc(var(--h) * 2); height: var(--h); z-index: 1;
     border-block: 3px solid var(--ouro); background: rgba(224,165,38,.14); }
   .fita { will-change: transform; }
@@ -34,7 +37,7 @@
   .opcoes input:checked + span { background: #fff; color: var(--azul); }
   .opcoes input:focus-visible + span { outline: 3px solid var(--ouro); outline-offset: -3px; }
   .sortear { background: var(--ouro); border-color: var(--ouro); color: #2a1c00; font-size: 1.15rem; padding: 12px 34px; }
-  .sortear:hover { background: #f0b93b; border-color: #f0b93b; }
+  .sortear:hover { filter: brightness(1.1); }
 
   .vencedor-caixa { margin: 2vh auto 0; max-width: 900px; animation: surgir .6s ease-out; }
   .vencedor-caixa .nome { font-size: clamp(2.2rem, 7vw, 5.5rem); font-weight: 800; line-height: 1.05; color: var(--ouro); text-wrap: balance; }
@@ -48,6 +51,7 @@
   .historico .ausente { opacity: .5; text-decoration: line-through; }
   .canto { position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; z-index: 5; }
   .canto .botao { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.25); color: #fff; }
+  .vencedor-caixa .botao.claro { background: rgba(255,255,255,.92); }
   #confete { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
   .aviso { max-width: 600px; margin: 12px auto; }
   @media (prefers-reduced-motion: reduce) { .vencedor-caixa { animation: none; } }
@@ -57,6 +61,7 @@
 <canvas id="confete"></canvas>
 <div class="canto"><button class="botao mini" id="cheia">Tela cheia</button></div>
 <main class="palco">
+  <div data-parceiro hidden></div>
   <div class="sobre">Sincor-GO · Sorteio</div>
   <h1 id="evento">…</h1>
   <div id="premio-titulo"></div>
@@ -83,7 +88,8 @@
   </section>
 </main>
 <script type="module">
-import { api, esc, $ } from '/comum.js';
+import { api, esc, $, aplicarTema } from '/comum.js';
+let temaAplicado = false;
 const eventoId = location.pathname.split('/')[3];
 const roleta = $('#roleta');
 const fita = $('#fita');
@@ -96,6 +102,7 @@ let girando = false;
 async function carregar() {
   try {
     const d = await api(`/api/eventos/${eventoId}/sorteios`);
+    if (!temaAplicado) { aplicarTema(d.evento.tema); temaAplicado = true; }
     $('#evento').textContent = d.evento.nome;
     $('#n-todos').textContent = d.elegiveis.todos;
     $('#n-assoc').textContent = d.elegiveis.associados;
