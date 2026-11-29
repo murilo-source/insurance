@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Sincor-GO · Portal de eventos</title>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=block" rel="stylesheet">
+<style>
+:root { --noite: #00152e; --azul: #002e5d; --azul-2: #0a3f78; --claro: #1a5296; --ouro: #d8ae52; --ouro-2: #f0d38a; --papel: #f6f4ee; --tinta: #0f1c2e; --suave: #5a6a80; --nevoa: #a9bedb; }
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@page { size: 1920px 1080px; margin: 0; }
+html, body { width: 1920px; }
+body { font-family: "Poppins", system-ui, sans-serif; color: var(--tinta); }
+.s { position: relative; width: 1920px; height: 1080px; overflow: hidden; page-break-after: always; break-after: page; }
+.s:last-child { page-break-after: auto; break-after: auto; }
+.escuro { color: #fff; background: radial-gradient(1200px 900px at 82% -10%, #14518f 0%, rgba(20, 81, 143, 0) 60%), radial-gradient(900px 700px at -8% 112%, #0a3f78 0%, rgba(10, 63, 120, 0) 65%), linear-gradient(160deg, #002e5d 0%, #001a38 55%, #00112a 100%); }
+.papel { background: radial-gradient(1100px 800px at 105% -15%, #e9dfc4 0%, rgba(233, 223, 196, 0) 60%), var(--papel); }
+svg.arcos { position: absolute; inset: 0; width: 1920px; height: 1080px; }
+
+.kicker { font-size: 19px; font-weight: 600; letter-spacing: .38em; text-transform: uppercase; color: var(--ouro); display: flex; align-items: center; gap: 18px; }
+.kicker::before { content: ""; width: 52px; height: 3px; background: var(--ouro); }
+.papel .kicker { color: #9a7624; } .papel .kicker::before { background: #9a7624; }
+h1 { font-weight: 800; letter-spacing: -.025em; line-height: 1.02; }
+h2 { font-size: 66px; font-weight: 700; letter-spacing: -.02em; line-height: 1.08; margin-top: 22px; }
+.papel h2 { color: var(--azul); }
+h2 em, h1 em { font-style: normal; color: var(--ouro); }
+.papel h2 em { color: #a67d1f; }
+.lead { font-size: 25px; line-height: 1.6; color: var(--suave); margin-top: 22px; font-weight: 400; }
+.escuro .lead { color: var(--nevoa); }
+
+.lista { list-style: none; margin-top: 44px; display: grid; gap: 28px; }
+.lista li { display: grid; grid-template-columns: 58px 1fr; gap: 22px; align-items: start; }
+.ic { width: 58px; height: 58px; border-radius: 17px; display: grid; place-items: center; background: linear-gradient(145deg, rgba(240, 211, 138, .22), rgba(216, 174, 82, .08)); border: 1.5px solid rgba(216, 174, 82, .55); color: var(--ouro-2); }
+.papel .ic { background: var(--azul); border-color: var(--azul); color: var(--ouro-2); }
+.ic svg { width: 29px; height: 29px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.lista b { display: block; font-size: 25px; font-weight: 600; line-height: 1.35; }
+.lista span { display: block; font-size: 19px; line-height: 1.5; color: var(--suave); margin-top: 3px; }
+.escuro .lista span { color: var(--nevoa); }
+
+/* aparelhos */
+.fone { position: absolute; width: var(--w, 340px); padding: calc(var(--w, 340px) * .032); border-radius: calc(var(--w, 340px) * .15); background: linear-gradient(145deg, #3a4659, #0c1422 40%, #1b2536); box-shadow: 0 50px 90px rgba(0, 10, 28, .45), 0 0 0 1.5px rgba(255, 255, 255, .16) inset; transform: rotate(var(--r, 0deg)); }
+.fone .tela { position: relative; border-radius: calc(var(--w, 340px) * .12); overflow: hidden; aspect-ratio: 390 / 844; background: #002e5d; }
+.fone img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.fone .ilha { position: absolute; top: calc(var(--w, 340px) * .052); left: 50%; width: 30%; height: calc(var(--w, 340px) * .07); border-radius: 99px; background: #05080f; transform: translateX(-50%); z-index: 2; }
+.fone.sem-ilha .ilha { display: none; }
+.janela { position: absolute; width: var(--w, 1000px); border-radius: 18px; overflow: hidden; background: #0e1726; box-shadow: 0 55px 100px rgba(0, 10, 28, .45), 0 0 0 1px rgba(255, 255, 255, .14); transform: rotate(var(--r, 0deg)); }
+.janela .barra { height: 40px; display: flex; align-items: center; gap: 9px; padding: 0 18px; background: #1a2638; }
+.janela .barra i { width: 12px; height: 12px; border-radius: 50%; background: #ef6a5e; } .janela .barra i:nth-child(2) { background: #f4be4f; } .janela .barra i:nth-child(3) { background: #62c554; }
+.janela img { display: block; width: 100%; }
+
+.nota { position: absolute; left: 110px; bottom: 44px; z-index: 4; font-size: 15px; letter-spacing: .04em; color: #6b7a90; }
+.escuro .nota { color: #6f8ab2; }
+.num { position: absolute; right: 64px; bottom: 40px; font-size: 15px; font-weight: 600; letter-spacing: .2em; color: #8795aa; }
+.escuro .num { color: #6f8ab2; }
+.marca-canto { position: absolute; top: 58px; right: 64px; height: 50px; }
+.coluna { position: absolute; left: 110px; top: 118px; width: 640px; z-index: 3; }
+
+/* capa */
+.capa .logo { position: absolute; left: 110px; top: 92px; width: 470px; }
+.capa .texto { position: absolute; left: 110px; top: 374px; width: 1000px; }
+.capa h1 { font-size: 112px; margin-top: 34px; }
+.capa p { font-size: 29px; line-height: 1.55; color: var(--nevoa); margin-top: 36px; max-width: 800px; font-weight: 300; }
+.halo { position: absolute; border-radius: 50%; background: radial-gradient(circle, rgba(216, 174, 82, .30), rgba(216, 174, 82, 0) 68%); }
+
+/* jornada */
+.jornada { position: absolute; left: 78px; right: 78px; top: 332px; display: grid; grid-template-columns: repeat(6, 1fr); }
+.trilho { position: absolute; left: 225px; right: 225px; top: 360px; height: 3px; background: linear-gradient(90deg, #a67d1f, var(--ouro-2), #a67d1f); }
+.passo { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.passo .n { width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; background: var(--azul); color: var(--ouro-2); font-weight: 700; font-size: 22px; border: 5px solid var(--papel); box-shadow: 0 0 0 2px var(--ouro); z-index: 2; }
+.passo b { font-size: 23px; color: var(--azul); margin-top: 20px; font-weight: 700; }
+.passo span { font-size: 16px; line-height: 1.45; color: var(--suave); margin-top: 6px; max-width: 245px; height: 50px; }
+.passo .fone { position: relative; --w: 212px; margin-top: 24px; box-shadow: 0 30px 50px rgba(0, 20, 50, .28); }
+.passo .balao-caixa { width: 100%; height: 100%; background: #e9e2d8; padding: 54px 12px 0; }
+.passo .balao-caixa img { height: auto; border-radius: 10px; margin-bottom: 10px; box-shadow: 0 3px 8px rgba(0, 0, 0, .12); }
+
+/* folhas do relatório */
+.folha { position: absolute; width: var(--w, 420px); box-shadow: 0 45px 80px rgba(0, 20, 50, .32), 0 0 0 1px rgba(0, 20, 50, .08); border-radius: 6px; overflow: hidden; transform: rotate(var(--r, 0deg)); }
+.folha img { display: block; width: 100%; }
+
+/* encerramento */
+.fim { color: #fff; text-align: center; background: radial-gradient(1100px 760px at 50% 4%, #17599b 0%, rgba(23, 89, 155, 0) 62%), radial-gradient(900px 620px at 50% 118%, rgba(216, 174, 82, .22) 0%, rgba(216, 174, 82, 0) 65%), linear-gradient(165deg, #002e5d 0%, #001a38 52%, #000d21 100%); }
+.fim .selo { position: absolute; left: 640px; top: 92px; width: 640px; }
+.fim h1 { position: absolute; left: 0; right: 0; top: 330px; font-size: 104px; line-height: 1.1; }
+.fim h1 em { display: block; background: linear-gradient(100deg, #b88a2c 8%, #f6dc98 46%, #d8ae52 62%, #f0d38a 92%); -webkit-background-clip: text; background-clip: text; color: transparent; padding-bottom: 8px; }
+.quarenta { position: absolute; left: 0; top: 590px; width: 1920px; height: 130px; }
+.pilares { position: absolute; left: 210px; right: 210px; top: 762px; display: grid; grid-template-columns: repeat(3, 1fr); }
+.pilares div { padding: 0 44px; }
+.pilares div + div { border-left: 1.5px solid rgba(216, 174, 82, .35); }
+.pilares b { display: block; font-size: 25px; font-weight: 700; letter-spacing: .3em; text-transform: uppercase; color: var(--ouro-2); }
+.pilares span { display: block; font-size: 21px; line-height: 1.55; font-weight: 300; color: #c4d6ee; margin-top: 12px; }
+.assinatura { position: absolute; left: 0; right: 0; bottom: 56px; font-size: 17px; letter-spacing: .22em; text-transform: uppercase; color: #7f9cc6; font-weight: 500; }
+/* mural de parceiros */
+.mural { position: absolute; left: 110px; right: 110px; top: 338px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 18px; }
+.mural div { height: 112px; border-radius: 20px; background: #fff; display: grid; place-items: center; padding: 18px 34px; box-shadow: 0 14px 30px rgba(0, 30, 70, .09), 0 0 0 1px rgba(0, 46, 93, .07); }
+.mural img { max-width: 250px; max-height: 80px; width: 100%; height: 80px; object-fit: contain; }
+/* indicadores */
+.indicadores { position: absolute; left: 110px; top: 508px; display: grid; grid-template-columns: repeat(2, 372px); gap: 22px; }
+.indicadores div { background: var(--azul); color: #fff; border-radius: 24px; padding: 30px 32px; min-height: 190px; border-bottom: 6px solid var(--ouro); box-shadow: 0 22px 44px rgba(0, 30, 70, .2); }
+.indicadores b { display: block; font-size: 29px; line-height: 1.2; font-weight: 700; }
+.indicadores span { display: block; font-size: 18px; line-height: 1.5; color: var(--nevoa); margin-top: 10px; }
+.carimbo { position: absolute; z-index: 5; left: 1218px; top: 884px; transform: rotate(-4deg); background: var(--ouro-2); color: #00152e; font-size: 22px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; padding: 15px 30px; border-radius: 99px; box-shadow: 0 18px 34px rgba(0, 20, 50, .35); }
+.lado ul { list-style: none; }
+.lado li { position: relative; padding-left: 28px; }
+.lado li::before { content: ""; position: absolute; left: 0; top: .55em; width: 11px; height: 11px; border-radius: 3px; background: var(--ouro); transform: rotate(45deg); }
+/* mais negócios */
+.ciclo { position: absolute; left: 110px; right: 110px; top: 304px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 46px; }
+.ciclo div { position: relative; background: #fff; border-radius: 24px; padding: 26px 30px; min-height: 196px; box-shadow: 0 18px 36px rgba(0, 30, 70, .1); }
+.ciclo div:not(:last-child)::after { content: "→"; position: absolute; right: -37px; top: 72px; font-size: 30px; color: #a67d1f; }
+.ciclo i { font-style: normal; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--azul); color: var(--ouro-2); font-weight: 700; font-size: 19px; }
+.ciclo b { display: block; font-size: 28px; color: var(--azul); margin-top: 12px; }
+.ciclo span { display: block; font-size: 17px; line-height: 1.45; color: var(--suave); margin-top: 4px; }
+.lados { position: absolute; left: 110px; right: 110px; top: 540px; bottom: 100px; display: grid; grid-template-columns: 1fr 1fr; gap: 30px; }
+.lado { border-radius: 30px; padding: 40px 48px; background: #fff; box-shadow: 0 22px 44px rgba(0, 30, 70, .11); color: var(--azul); }
+.parceiro-lado { color: #fff; background: radial-gradient(700px 400px at 100% 0%, #14518f, rgba(20, 81, 143, 0) 65%), linear-gradient(160deg, #002e5d, #00152e); }
+.lado h3 { font-size: 31px; font-weight: 700; margin-bottom: 8px; }
+.lado li { font-size: 23px; line-height: 1.45; margin-top: 34px; }
+.chip { display: inline-block; font-style: normal; font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; background: var(--ouro-2); color: #00152e; border-radius: 99px; padding: 3px 12px; margin-left: 12px; vertical-align: 3px; white-space: nowrap; }
+/* entrada e votação */
+.painel { position: absolute; top: 262px; width: 832px; height: 722px; border-radius: 34px; padding: 30px 40px; text-align: center; background: linear-gradient(160deg, rgba(255, 255, 255, .11), rgba(255, 255, 255, .025)); border: 1.5px solid rgba(255, 255, 255, .15); }
+.painel.destaque { border-color: rgba(216, 174, 82, .6); background: linear-gradient(160deg, rgba(216, 174, 82, .18), rgba(216, 174, 82, .03)); }
+.painel h3 { font-size: 34px; font-weight: 700; }
+.painel.destaque h3 { color: var(--ouro-2); }
+.painel p { font-size: 19px; color: var(--nevoa); margin-top: 4px; }
+.legenda-fone { position: absolute; top: 900px; width: 366px; text-align: center; z-index: 3; }
+.legenda-fone b { display: block; font-size: 22px; font-weight: 600; }
+.legenda-fone span { display: block; font-size: 16px; color: var(--nevoa); margin-top: 2px; }
+.legenda-fone .chip { display: inline-block; font-style: normal; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; background: var(--ouro-2); color: #00152e; border-radius: 99px; padding: 3px 11px; margin-left: 10px; vertical-align: 3px; }
+</style>
+</head>
+<body>
+
+<!-- Capa -->
+<section class="s escuro capa">
+  <svg class="arcos" viewBox="0 0 1920 1080"><path d="M1120 -40 C1540 260 1050 720 1360 1120" fill="none" stroke="#d8ae52" stroke-width="2.5"/><path d="M1085 -40 C1505 260 1015 720 1325 1120" fill="none" stroke="#d8ae52" stroke-width="1" opacity=".45"/><path d="M1120 -40 C1540 260 1050 720 1360 1120 L1960 1120 L1960 -40 Z" fill="#0a3f78" opacity=".28"/></svg>
+  <div class="halo" style="width:900px;height:900px;right:60px;top:80px"></div>
+  <img class="logo" src="img/sincor-go-40-anos.png" alt="">
+  <div class="texto">
+    <div class="kicker">Portal de eventos</div>
+    <h1>Do convite<br>ao relatório.<br><em>Um só lugar.</em></h1>
+    <p>O portal do Sincor-GO para convidar, receber, comunicar e medir cada encontro com o corretor.</p>
+  </div>
+  <div class="fone" style="--w:322px;--r:-9deg;left:1100px;top:250px"><div class="ilha"></div><div class="tela"><img src="img/inscricao.jpg"></div></div>
+  <div class="fone" style="--w:322px;--r:9deg;left:1535px;top:270px"><div class="ilha"></div><div class="tela"><img src="img/email.jpg"></div></div>
+  <div class="fone" style="--w:376px;left:1292px;top:152px"><div class="ilha"></div><div class="tela"><img src="img/convite.jpg"></div></div>
+</section>
+
+<!-- Jornada -->
+<section class="s papel">
+  <img class="marca-canto" src="img/marca-azul.png" alt="">
+  <div style="position:absolute;left:110px;top:92px">
+    <div class="kicker">A jornada do corretor</div>
+    <h2>Seis momentos, <em>uma única inscrição</em>.</h2>
+    <p class="lead">A pessoa preenche os dados uma vez. O portal cuida do que vem depois.</p>
+  </div>
+  <div class="trilho"></div>
+  <div class="jornada">
+    <div class="passo"><div class="n">1</div><b>Inscrição</b><span>Um link, com a identidade do parceiro</span><div class="fone"><div class="ilha"></div><div class="tela"><img src="img/inscricao.jpg"></div></div></div>
+    <div class="passo"><div class="n">2</div><b>Convite</b><span>QR Code pessoal na hora</span><div class="fone"><div class="ilha"></div><div class="tela"><img src="img/convite.jpg"></div></div></div>
+    <div class="passo"><div class="n">3</div><b>Lembrete</b><span>No dia e hora que a organização escolher</span><div class="fone"><div class="ilha"></div><div class="tela"><div class="balao-caixa"><img src="img/balao-lembrete.png"></div></div></div></div>
+    <div class="passo"><div class="n">4</div><b>Entrada</b><span>Presença confirmada na portaria</span><div class="fone sem-ilha"><div class="tela"><img src="img/portaria.jpg"></div></div></div>
+    <div class="passo"><div class="n">5</div><b>Avaliação</b><span>Nota e comentário de quem esteve</span><div class="fone"><div class="ilha"></div><div class="tela"><img src="img/avaliacao.jpg"></div></div></div>
+    <div class="passo"><div class="n">6</div><b>Certificado</b><span>Com o material, por e-mail</span><div class="fone"><div class="ilha"></div><div class="tela" style="background:#e8ecf3"><img src="img/agradecimento.jpg" style="height:auto;margin-top:30px"></div></div><div style="position:absolute;right:-6px;top:448px;width:258px;transform:rotate(-7deg);box-shadow:0 26px 44px rgba(0,20,50,.34);border-radius:5px;overflow:hidden;z-index:3"><img src="img/cert-1.png" style="display:block;width:100%"></div></div>
+  </div>
+  <div class="nota">Telas reais do portal. Eventos, pessoas e números são fictícios; marcas parceiras exibidas como exemplo.</div><div class="num">02 / 11</div>
+</section>
+
+<!-- Uma página por parceiro -->
+<section class="s escuro">
+  <img class="marca-canto" src="img/marca-branca.png" alt="">
+  <div class="halo" style="width:1300px;height:1300px;left:310px;top:120px"></div>
+  <div style="position:absolute;left:110px;top:92px">
+    <div class="kicker">Antes do evento</div>
+    <h2>Cada parceiro, <em>uma página própria</em>.</h2>
+    <p class="lead">Logo e cores na inscrição, no convite, nos <i style="font-style:normal;white-space:nowrap">e-mails</i> e no telão. Com programação, vagas, lista de espera e QR Code.</p>
+  </div>
+  <div class="fone" style="--w:292px;--r:-4deg;left:210px;top:372px"><div class="ilha"></div><div class="tela"><img src="img/inscricao.jpg"></div></div><div class="fone" style="--w:292px;--r:-1.3deg;left:620px;top:352px"><div class="ilha"></div><div class="tela"><img src="img/parceiro-porto.jpg"></div></div><div class="fone" style="--w:292px;--r:1.3deg;left:1008px;top:352px"><div class="ilha"></div><div class="tela"><img src="img/parceiro-bradesco.jpg"></div></div><div class="fone" style="--w:292px;--r:4deg;left:1418px;top:372px"><div class="ilha"></div><div class="tela"><img src="img/parceiro-tokio.jpg"></div></div>
+  <div class="nota">Telas reais do portal. Eventos, pessoas e números são fictícios; marcas parceiras exibidas como exemplo.</div><div class="num">03 / 11</div>
+</section>
+<!-- Parceiros -->
+<section class="s papel">
+  <img class="marca-canto" src="img/marca-azul.png" alt="">
+  <div style="position:absolute;left:110px;top:92px">
+    <div class="kicker">Parceiros</div>
+    <h2>As marcas <em>já estão no portal</em>.</h2>
+    <p class="lead">25 cadastros com logo e cores prontos para o próximo evento.</p>
+  </div>
+  <div class="mural"><div><img src="img/logos/00.png" alt="Allianz"></div><div><img src="img/logos/01.png" alt="Bancorbrás"></div><div><img src="img/logos/02.png" alt="Bradesco Seguros"></div><div><img src="img/logos/03.png" alt="Capemisa"></div><div><img src="img/logos/04.png" alt="Cerrado Assessoria"></div><div><img src="img/logos/05.png" alt="ENS"></div><div><img src="img/logos/06.png" alt="Fenacor"></div><div><img src="img/logos/07.png" alt="HDI Seguros"></div><div><img src="img/logos/08.png" alt="Ibracor"></div><div><img src="img/logos/09.png" alt="Icatu Seguros"></div><div><img src="img/logos/10.png" alt="Junto Seguros"></div><div><img src="img/logos/11.png" alt="Machado Assessoria"></div><div><img src="img/logos/12.png" alt="Mapfre"></div><div><img src="img/logos/13.png" alt="Maxpar"></div><div><img src="img/logos/14.png" alt="Nuvo Assessoria"></div><div><img src="img/logos/15.png" alt="Pac Assessoria"></div><div><img src="img/logos/16.png" alt="Porto"></div><div><img src="img/logos/17.png" alt="Pottencial Seguradora"></div><div><img src="img/logos/18.png" alt="Sancor Seguros"></div><div><img src="img/logos/19.png" alt="Sicoob Credseguro"></div><div><img src="img/logos/20.png" alt="Sindseg MG/GO/MT/DF"></div><div><img src="img/logos/21.png" alt="Sompo Seguros"></div><div><img src="img/logos/22.png" alt="Tokio Marine"></div><div><img src="img/logos/23.png" alt="Yelum Seguradora"></div><div><img src="img/logos/24.png" alt="Zurich"></div></div>
+  <div class="num">04 / 11</div>
+</section>
+<!-- Na porta -->
+<section class="s papel">
+  <img class="marca-canto" src="img/marca-azul.png" alt="">
+  <div class="coluna">
+    <div class="kicker">No dia do evento</div>
+    <h2>Fila que anda.<br><em>Sala que vibra.</em></h2>
+    <ul class="lista">
+      <li><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 12h8"/></svg></div><div><b>Portaria no celular</b><span>Lê o QR Code ou busca pelo nome. Cada ingresso entra uma vez só.</span></div></li>
+      <li><div class="ic"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.500"/><path d="M10.500 17.500h3"/></svg></div><div><b>QR Code na entrada</b><span>A própria pessoa confirma presença. O código muda a cada minuto.</span></div></li>
+      <li><div class="ic"><svg viewBox="0 0 24 24"><path d="M5 9h14v4H5zM6.500 13v7h11v-7M12 9v11M12 9c-4 0-5-5-2-5 1.500 0 2 2.500 2 5 0-2.500.5-5 2-5 3 0 2 5-2 5"/></svg></div><div><b>Sorteio no telão</b><span>Só concorre quem está presente: todos ou apenas associados.</span></div></li>
+    </ul>
+  </div>
+  <div class="janela" style="--w:990px;left:770px;top:165px"><div class="barra"><i></i><i></i><i></i></div><img src="img/sorteio.jpg"></div>
+  <div class="janela" style="--w:500px;--r:-4deg;left:800px;top:652px"><div class="barra"><i></i><i></i><i></i></div><img src="img/entrada.jpg"></div>
+  <div class="fone sem-ilha" style="--w:258px;--r:5deg;left:1606px;top:420px"><div class="tela"><img src="img/portaria.jpg"></div></div>
+  <div class="nota" style="max-width:600px;line-height:1.7;bottom:38px">Telas reais do portal. Eventos, pessoas e números são fictícios; marcas parceiras exibidas como exemplo.</div><div class="num">05 / 11</div>
+</section>
+
+<!-- Entrada e votação -->
+<section class="s escuro">
+  <img class="marca-canto" src="img/marca-branca.png" alt="">
+  <div style="position:absolute;left:110px;top:92px">
+    <div class="kicker">Entrada e votação</div>
+    <h2>Entrada por QR Code. <em>Voto secreto.</em></h2>
+  </div>
+  <div class="painel" style="left:110px"><h3>Na entrada do evento</h3><p>Cada convite entra uma vez só.</p></div>
+  <div class="painel destaque" style="left:978px"><h3>Prêmio Bandeirante</h3><p>Voto pelo celular, para quem tem registro na SUSEP.</p></div>
+  <div class="fone" style="--w:214px;left:221px;top:432px"><div class=ilha></div><div class="tela"><img src="img/convite.jpg"></div></div>
+  <div class="fone" style="--w:214px;left:607px;top:432px"><div class=ilha></div><div class="tela"><svg viewBox="0 0 390 844" style="display:block;width:100%;height:100%">
+<defs><radialGradient id="luz" cx=".5" cy=".45" r=".6"><stop offset="0" stop-color="#17599b"/><stop offset="1" stop-color="#000d21"/></radialGradient></defs>
+<rect width="390" height="844" fill="url(#luz)"/>
+<text x="195" y="116" text-anchor="middle" font-family="Poppins" font-size="27" font-weight="700" fill="#fff">Leitura facial</text>
+<text x="195" y="148" text-anchor="middle" font-family="Poppins" font-size="15" font-weight="500" letter-spacing="3" fill="#f0d38a">PILOTO</text>
+<ellipse cx="195" cy="392" rx="128" ry="182" fill="none" stroke="#f0d38a" stroke-width="3" stroke-dasharray="11 10"/>
+<g fill="none" stroke="#bcd4f3" stroke-width="2.4" stroke-linecap="round" opacity=".9">
+<path d="M195 232c-62 0-92 48-90 118 1 38 8 70 24 105 17 38 40 68 66 68s49-30 66-68c16-35 23-67 24-105 2-70-28-118-90-118z"/>
+<path d="M140 338q20-15 44-3M206 335q24-12 44 3M148 356q17-11 34 0-17 10-34 0zM208 356q17-11 34 0-17 10-34 0zM195 352v54q-12 14-2 18h14M166 460q29 22 58 0-29-9-58 0z"/></g>
+<g stroke="#f0d38a" stroke-width="1" opacity=".45"><line x1="195" y1="262" x2="150" y2="290"/><line x1="195" y1="262" x2="240" y2="290"/><line x1="150" y1="290" x2="133" y2="350"/><line x1="240" y1="290" x2="257" y2="350"/><line x1="150" y1="290" x2="165" y2="338"/><line x1="240" y1="290" x2="225" y2="338"/><line x1="165" y1="338" x2="190" y2="352"/><line x1="225" y1="338" x2="200" y2="352"/><line x1="190" y1="352" x2="195" y2="398"/><line x1="200" y1="352" x2="195" y2="398"/><line x1="133" y1="350" x2="125" y2="408"/><line x1="257" y1="350" x2="265" y2="408"/><line x1="125" y1="408" x2="172" y2="420"/><line x1="265" y1="408" x2="218" y2="420"/><line x1="195" y1="398" x2="172" y2="420"/><line x1="195" y1="398" x2="218" y2="420"/><line x1="172" y1="420" x2="160" y2="462"/><line x1="218" y1="420" x2="230" y2="462"/><line x1="160" y1="462" x2="195" y2="452"/><line x1="195" y1="452" x2="230" y2="462"/><line x1="160" y1="462" x2="195" y2="486"/><line x1="230" y1="462" x2="195" y2="486"/><line x1="125" y1="408" x2="150" y2="500"/><line x1="265" y1="408" x2="240" y2="500"/><line x1="150" y1="500" x2="195" y2="540"/><line x1="240" y1="500" x2="195" y2="540"/><line x1="195" y1="486" x2="195" y2="540"/><line x1="165" y1="338" x2="150" y2="290"/><line x1="225" y1="338" x2="240" y2="290"/><line x1="190" y1="352" x2="200" y2="352"/><line x1="172" y1="420" x2="195" y2="452"/><line x1="218" y1="420" x2="195" y2="452"/></g><g fill="#f6dc98"><circle cx="195" cy="262" r="3.6"/><circle cx="150" cy="290" r="3.6"/><circle cx="240" cy="290" r="3.6"/><circle cx="133" cy="350" r="3.6"/><circle cx="165" cy="338" r="3.6"/><circle cx="190" cy="352" r="3.6"/><circle cx="200" cy="352" r="3.6"/><circle cx="225" cy="338" r="3.6"/><circle cx="257" cy="350" r="3.6"/><circle cx="195" cy="398" r="3.6"/><circle cx="172" cy="420" r="3.6"/><circle cx="218" cy="420" r="3.6"/><circle cx="160" cy="462" r="3.6"/><circle cx="195" cy="452" r="3.6"/><circle cx="230" cy="462" r="3.6"/><circle cx="195" cy="486" r="3.6"/><circle cx="125" cy="408" r="3.6"/><circle cx="265" cy="408" r="3.6"/><circle cx="150" cy="500" r="3.6"/><circle cx="240" cy="500" r="3.6"/><circle cx="195" cy="540" r="3.6"/></g>
+<g fill="none" stroke="#f6dc98" stroke-width="6" stroke-linecap="round"><path d="M48 236v-34h34M342 236v-34h-34M48 552v34h34M342 552v34h-34"/></g>
+<rect x="42" y="656" width="306" height="78" rx="39" fill="#fff"/>
+<circle cx="84" cy="695" r="19" fill="#e3f5ea"/><path d="M75 695l6 7 13-14" fill="none" stroke="#11783f" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="206" y="702" text-anchor="middle" font-family="Poppins" font-size="19" font-weight="600" fill="#0f1c2e">Rosto centralizado</text></svg></div></div>
+  <div class="fone" style="--w:214px;left:1089px;top:432px"><div class=ilha></div><div class="tela"><img src="img/cedula.jpg"></div></div>
+  <div class="fone" style="--w:214px;left:1475px;top:432px"><div class=ilha></div><div class="tela"><img src="img/voto-ok.jpg"></div></div>
+  <div class="legenda-fone" style="left:145px"><b>QR Code</b><span>O convite é lido na portaria</span></div>
+  <div class="legenda-fone" style="left:531px"><b>Leitura facial<em class="chip">Em teste</em></b><span>Rosto analisado no próprio aparelho</span></div>
+  <div class="legenda-fone" style="left:1013px"><b>Um voto</b><span>Por CPF ou CNPJ, categoria a categoria</span></div>
+  <div class="legenda-fone" style="left:1399px"><b>Apuração</b><span>Registro conferido e resultado lacrado</span></div>
+  <div class="nota">Dados e indicados fictícios. Leitura facial: ilustração de um piloto em teste; a entrada oficial é por QR Code.</div><div class="num">06 / 11</div>
+</section>
+<!-- Comunicação -->
+<section class="s escuro">
+  <img class="marca-canto" src="img/marca-branca.png" alt="">
+  <div class="halo" style="width:900px;height:900px;right:200px;top:100px"></div>
+  <div class="coluna">
+    <div class="kicker">Comunicação</div>
+    <h2>Cada mensagem<br><em>na hora certa</em>,<br>e registrada.</h2>
+    <ul class="lista">
+      <li><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="5.500" width="18" height="13" rx="2.500"/><path d="M4 7.500l8 6 8-6"/></svg></div><div><b>E-mail e WhatsApp</b><span>Confirmação na inscrição, lembrete no dia escolhido e agradecimento com o material do parceiro e certificado.</span></div></li>
+      <li><div class="ic"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 12h3M14 12h3"/></svg></div><div><b>Régua à vista</b><span>O que saiu, o que está na fila e o que falhou, etapa por etapa.</span></div></li>
+      <li><div class="ic"><svg viewBox="0 0 24 24"><path d="M6 3.500h9l4 4V20.500H6zM15 3.500v4h4M9 12h7M9 15.500h7"/></svg></div><div><b>Registro auditável</b><span>Para quem, quando, o assunto ou o texto e quem pediu. Com planilha.</span></div></li>
+    </ul>
+  </div>
+  <div class="janela" style="--w:900px;left:810px;top:190px"><div class="barra"><i></i><i></i><i></i></div><img src="img/regua.jpg"></div>
+  <div class="fone" style="--w:326px;--r:6deg;left:1520px;top:300px"><div class="ilha"></div><div class="tela"><img src="img/email.jpg"></div></div>
+  <div style="position:absolute;left:870px;top:592px;width:352px;transform:rotate(-3deg);background:#e9e2d8;border-radius:26px;padding:18px;box-shadow:0 40px 80px rgba(0,8,24,.5)"><img src="img/balao-confirmacao.png" style="display:block;width:100%;border-radius:14px"></div>
+  <div class="nota">Telas reais do portal com dados fictícios. Envios por e-mail e WhatsApp em fase de implantação.</div><div class="num">07 / 11</div>
+</section>
+
+<!-- Gestão -->
+<section class="s papel">
+  <img class="marca-canto" src="img/marca-azul.png" alt="">
+  <div style="position:absolute;left:110px;top:92px">
+    <div class="kicker">Por dentro do portal</div>
+    <h2>Abriu o portal, <em>já sabe o que fazer</em>.</h2>
+    <p class="lead">Próximo evento, pendências e os números do ano. No computador, menu à esquerda; no celular, na palma da mão.</p>
+  </div>
+  <div class="janela" style="--w:930px;left:110px;top:354px"><div class="barra"><i></i><i></i><i></i></div><img src="img/inicio.jpg"></div>
+  <div class="janela" style="--w:780px;--r:3deg;left:965px;top:466px"><div class="barra"><i></i><i></i><i></i></div><img src="img/resultados.jpg"></div>
+  <div class="fone" style="--w:262px;--r:-4deg;left:1575px;top:305px"><div class="ilha"></div><div class="tela"><img src="img/inicio-celular.jpg"></div></div>
+  <div class="nota">Telas reais do portal. Eventos, pessoas e números são fictícios; marcas parceiras exibidas como exemplo.</div><div class="num">08 / 11</div>
+</section>
+
+<!-- Números -->
+<section class="s papel">
+  <img class="marca-canto" src="img/marca-azul.png" alt="">
+  <div class="coluna" style="top:92px;width:780px">
+    <div class="kicker">Depois do evento</div>
+    <h2>Você enxerga<br><em>o que aconteceu</em>.</h2>
+    <p class="lead">Números consolidados para a diretoria decidir e para o parceiro avaliar o investimento.</p>
+  </div>
+  <div class="indicadores">
+    <div><b>Inscritos e presentes</b><span>Quantos confirmaram e quantos foram</span></div>
+    <div><b>Corretoras na sala</b><span>Quem do mercado participou</span></div>
+    <div><b>Satisfação</b><span>Recomendação, conteúdo e organização</span></div>
+    <div><b>Engajamento</b><span>Horas de palestra × pessoas presentes</span></div>
+  </div>
+  <div class="folha" style="--w:430px;--r:-8deg;left:905px;top:236px"><img src="img/relatorio-4.jpg"></div>
+  <div class="folha" style="--w:430px;--r:8deg;left:1395px;top:250px"><img src="img/relatorio-2.jpg"></div>
+  <div class="folha" style="--w:495px;left:1118px;top:190px"><img src="img/relatorio-1.jpg"></div>
+  <div class="carimbo">Modelo ilustrativo</div>
+  <div class="nota">Relatório de exemplo, com eventos e números fictícios. Os dados pessoais ficam com o Sindicato.</div><div class="num">09 / 11</div>
+</section>
+
+<!-- Mais negócios -->
+<section class="s papel">
+  <img class="marca-canto" src="img/marca-azul.png" alt="">
+  <div style="position:absolute;left:110px;top:92px">
+    <div class="kicker">Mais negócios em 2027</div>
+    <h2>Do encontro <em>ao negócio</em>.</h2>
+  </div>
+  <div class="ciclo"><div><i>1</i><b>Convidar</b><span>O parceiro entra no calendário com a própria marca</span></div><div><i>2</i><b>Reunir</b><span>Corretores na sala, com presença confirmada</span></div><div><i>3</i><b>Medir</b><span>Quantos foram, de quais corretoras e que nota deram</span></div><div><i>4</i><b>Renovar</b><span>Resultado na mesa para ampliar a parceria</span></div></div>
+  <div class="lados">
+    <div class="lado parceiro-lado"><h3>Para o parceiro</h3><ul>
+      <li>Contato com o corretor goiano em um ambiente do Sindicato</li>
+      <li>Marca antes, durante e depois do evento</li>
+      <li>Material técnico entregue a quem esteve lá</li>
+      <li>“Quero falar com o parceiro”: o contato segue só de quem pedir<em class="chip">Previsto para 2027</em></li>
+    </ul></div>
+    <div class="lado"><h3>Para o Sindicato e o corretor</h3><ul>
+      <li>Parcerias com a entrega demonstrada em relatório</li>
+      <li>Quem ainda não é associado aparece, e pode ser convidado</li>
+      <li>Agenda ajustada pelas notas e pelos comentários</li>
+      <li>Mais conteúdo e relacionamento para o corretor vender</li>
+    </ul></div>
+  </div>
+  <div class="num">10 / 11</div>
+</section>
+<!-- Encerramento -->
+<section class="s fim">
+  <svg class="arcos" viewBox="0 0 1920 1080"><g fill="none" stroke="#d8ae52"><path d="M-40 250 C250 330 330 760 120 1120" stroke-width="2"/><path d="M-40 195 C310 290 400 770 180 1120" stroke-width=".9" opacity=".45"/><path d="M1960 250 C1670 330 1590 760 1800 1120" stroke-width="2"/><path d="M1960 195 C1610 290 1520 770 1740 1120" stroke-width=".9" opacity=".45"/></g></svg>
+  <img class="selo" src="img/sincor-go-40-anos.png" alt="">
+  <h1>Solidez de 40 anos.<em>Inovação para os próximos.</em></h1>
+  <svg class="quarenta" viewBox="0 0 1920 130"><defs><radialGradient id="brilho"><stop offset="0" stop-color="#f6dc98" stop-opacity=".65"/><stop offset="1" stop-color="#f6dc98" stop-opacity="0"/></radialGradient></defs><circle cx="1453" cy="65" r="64" fill="url(#brilho)"/><rect x="397.5" y="56.0" width="5" height="18.0" rx="2.5" fill="#e7c473" opacity="0.22"/><rect x="424.5" y="55.9" width="5" height="18.1" rx="2.5" fill="#e7c473" opacity="0.23"/><rect x="451.5" y="55.8" width="5" height="18.4" rx="2.5" fill="#e7c473" opacity="0.24"/><rect x="478.5" y="55.6" width="5" height="18.8" rx="2.5" fill="#e7c473" opacity="0.25"/><rect x="505.5" y="55.4" width="5" height="19.2" rx="2.5" fill="#e7c473" opacity="0.26"/><rect x="532.5" y="55.1" width="5" height="19.7" rx="2.5" fill="#e7c473" opacity="0.27"/><rect x="559.5" y="54.8" width="5" height="20.3" rx="2.5" fill="#e7c473" opacity="0.29"/><rect x="586.5" y="54.5" width="5" height="20.9" rx="2.5" fill="#e7c473" opacity="0.30"/><rect x="613.5" y="54.2" width="5" height="21.6" rx="2.5" fill="#e7c473" opacity="0.32"/><rect x="640.5" y="53.8" width="5" height="22.4" rx="2.5" fill="#e7c473" opacity="0.34"/><rect x="667.5" y="53.4" width="5" height="23.2" rx="2.5" fill="#e7c473" opacity="0.35"/><rect x="694.5" y="53.0" width="5" height="24.1" rx="2.5" fill="#e7c473" opacity="0.37"/><rect x="721.5" y="52.5" width="5" height="25.0" rx="2.5" fill="#e7c473" opacity="0.39"/><rect x="748.5" y="52.0" width="5" height="25.9" rx="2.5" fill="#e7c473" opacity="0.41"/><rect x="775.5" y="51.5" width="5" height="26.9" rx="2.5" fill="#e7c473" opacity="0.43"/><rect x="802.5" y="51.0" width="5" height="28.0" rx="2.5" fill="#e7c473" opacity="0.45"/><rect x="829.5" y="50.5" width="5" height="29.1" rx="2.5" fill="#e7c473" opacity="0.46"/><rect x="856.5" y="49.9" width="5" height="30.2" rx="2.5" fill="#e7c473" opacity="0.49"/><rect x="883.5" y="49.3" width="5" height="31.4" rx="2.5" fill="#e7c473" opacity="0.51"/><rect x="910.5" y="48.7" width="5" height="32.6" rx="2.5" fill="#e7c473" opacity="0.53"/><rect x="937.5" y="48.1" width="5" height="33.8" rx="2.5" fill="#e7c473" opacity="0.55"/><rect x="964.5" y="47.5" width="5" height="35.1" rx="2.5" fill="#e7c473" opacity="0.57"/><rect x="991.5" y="46.8" width="5" height="36.4" rx="2.5" fill="#e7c473" opacity="0.59"/><rect x="1018.5" y="46.1" width="5" height="37.8" rx="2.5" fill="#e7c473" opacity="0.61"/><rect x="1045.5" y="45.4" width="5" height="39.2" rx="2.5" fill="#e7c473" opacity="0.63"/><rect x="1072.5" y="44.7" width="5" height="40.6" rx="2.5" fill="#e7c473" opacity="0.66"/><rect x="1099.5" y="44.0" width="5" height="42.0" rx="2.5" fill="#e7c473" opacity="0.68"/><rect x="1126.5" y="43.2" width="5" height="43.5" rx="2.5" fill="#e7c473" opacity="0.70"/><rect x="1153.5" y="42.5" width="5" height="45.1" rx="2.5" fill="#e7c473" opacity="0.73"/><rect x="1180.5" y="41.7" width="5" height="46.6" rx="2.5" fill="#e7c473" opacity="0.75"/><rect x="1207.5" y="40.9" width="5" height="48.2" rx="2.5" fill="#e7c473" opacity="0.77"/><rect x="1234.5" y="40.1" width="5" height="49.9" rx="2.5" fill="#e7c473" opacity="0.80"/><rect x="1261.5" y="39.2" width="5" height="51.5" rx="2.5" fill="#e7c473" opacity="0.82"/><rect x="1288.5" y="38.4" width="5" height="53.2" rx="2.5" fill="#e7c473" opacity="0.85"/><rect x="1315.5" y="37.5" width="5" height="54.9" rx="2.5" fill="#e7c473" opacity="0.87"/><rect x="1342.5" y="36.7" width="5" height="56.7" rx="2.5" fill="#e7c473" opacity="0.90"/><rect x="1369.5" y="35.8" width="5" height="58.5" rx="2.5" fill="#e7c473" opacity="0.92"/><rect x="1396.5" y="34.9" width="5" height="60.3" rx="2.5" fill="#e7c473" opacity="0.95"/><rect x="1423.5" y="33.9" width="5" height="62.1" rx="2.5" fill="#e7c473" opacity="0.97"/><rect x="1450.5" y="33.0" width="5" height="64.0" rx="2.5" fill="#e7c473" opacity="1.00"/><circle cx="1487" cy="65" r="4.20" fill="#f6dc98" opacity="0.95"/><circle cx="1513" cy="65" r="3.65" fill="#f6dc98" opacity="0.79"/><circle cx="1539" cy="65" r="3.10" fill="#f6dc98" opacity="0.63"/><circle cx="1565" cy="65" r="2.55" fill="#f6dc98" opacity="0.47"/><circle cx="1591" cy="65" r="2.00" fill="#f6dc98" opacity="0.31"/></svg>
+  <div class="pilares">
+    <div><b>Solidez</b><span>Quatro décadas ao lado do corretor de seguros em Goiás.</span></div>
+    <div><b>Inovação</b><span>Do convite ao relatório, em um só portal.</span></div>
+    <div><b>Parceria</b><span>Vamos construir 2027 juntos.</span></div>
+  </div>
+  <div class="assinatura">Sindicato dos Corretores de Seguros de Goiás · www.sincorgo.com</div>
+</section>
+</body>
+</html>
