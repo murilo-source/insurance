@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { q } from './db.js';
 import { Erro } from './validar.js';
-import { dataPorExtenso } from './datas.js';
+import { dataPorExtenso, horasDaProgramacao } from './datas.js';
 import { lerAgradecimento } from './email-modelos.js';
 
 const marca = (arquivo) => readFile(fileURLToPath(new URL(`./public/marca/${arquivo}`, import.meta.url)));
@@ -87,7 +87,7 @@ export async function desenharCertificados(dados) {
     const frase = limpar(
       `participou do evento “${dados.evento}”, promovido pelo Sindicato dos Corretores de Seguros de Goiás`
       + `${dados.local ? `, realizado em ${dados.local}` : ''}`
-      + `${dados.horas ? `, com carga horária de ${dados.horas} ${dados.horas === 1 ? 'hora' : 'horas'}` : ''}.`,
+      + `${dados.horas ? `, com carga horária de ${dados.horas.toLocaleString('pt-BR')} ${dados.horas === 1 ? 'hora' : 'horas'}` : ''}.`,
     );
     quebrar(frase, normal, 13.5, larguraUtil - 20).slice(0, 5).forEach((linha, i) => centro(linha, A - 290 - i * 21, normal, 13.5));
     const data = dataPorExtenso(dados.quando);
@@ -120,14 +120,15 @@ export async function desenharCertificados(dados) {
 // Certificados de um evento, com o que a equipe preencheu na aba "Depois do evento".
 export async function certificadoDe(eventoId, nomes) {
   const [e] = await q(
-    `select e.nome, e.quando, e.local, e.agradecimento, x.logo from eventos e left join parceiros x on x.id = e.parceiro_id where e.id = $1`,
+    `select e.nome, e.quando, e.local, e.agradecimento, e.carga_horaria, x.logo from eventos e left join parceiros x on x.id = e.parceiro_id where e.id = $1`,
     [eventoId],
   );
   if (!e) throw new Erro(404, 'Evento não encontrado.');
   const cfg = lerAgradecimento(e.agradecimento);
+  const programacao = await q('select inicio, fim from palestras where evento_id = $1', [eventoId]);
   const imagem = /^data:image\/(png|jpeg);base64,(.+)$/.exec(e.logo || '');
   return desenharCertificados({
-    nomes, evento: e.nome, quando: e.quando, local: e.local, horas: cfg.horas,
+    nomes, evento: e.nome, quando: e.quando, local: e.local, horas: Number(cfg.horas) || Number(e.carga_horaria) || horasDaProgramacao(programacao),
     assinaturas: [{ nome: cfg.assinante, cargo: cfg.cargo }, { nome: cfg.assinante2, cargo: cfg.cargo2 }],
     apoio: imagem ? Buffer.from(imagem[2], 'base64') : null,
   });

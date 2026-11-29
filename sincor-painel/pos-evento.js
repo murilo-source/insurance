@@ -4,7 +4,7 @@ import { q } from './db.js';
 import { Erro, texto } from './validar.js';
 import { certificadoDe } from './certificado.js';
 import { DIRETORIA } from './diretoria.js';
-import { somarDia } from './datas.js';
+import { lembreteDe } from './datas.js';
 import {
   emailLigado, enfileirarAgradecimentos, lerAgradecimento, montarEmail, exemploParaPrevia, enviarEmailTeste, ANEXO_MAXIMO,
 } from './email.js';
@@ -53,9 +53,9 @@ export function rotasPosEvento(app, { admin, eventoPorId, limite }) {
     const tipo = TIPOS_DE_EMAIL.includes(req.query.tipo) ? req.query.tipo : 'confirmacao';
     const d = await exemploParaPrevia(Number(req.params.id) || 0);
     if (!d) throw new Erro(404, 'Evento não encontrado.');
-    // O lembrete é mostrado como chegaria na véspera.
-    const dia = /^\d{4}-\d{2}-\d{2}/.exec(d.ev_quando || '')?.[0];
-    const agora = tipo === 'lembrete' && dia ? new Date(`${somarDia(dia, -1)}T15:00:00Z`) : new Date();
+    // O lembrete é mostrado como chegaria no dia marcado para o envio.
+    const momento = lembreteDe({ quando: d.ev_quando, lembrete_em: d.ev_lembrete_em });
+    const agora = tipo === 'lembrete' && momento ? new Date(`${momento.slice(0, 10)}T15:00:00Z`) : new Date();
     // Endereço completo: a prévia abre em um quadro isolado, onde caminho relativo não carrega as imagens.
     res.type('html').send(montarEmail(tipo, d, agora, `${req.protocol}://${req.get('host')}`).html);
   });
@@ -151,7 +151,7 @@ export function rotasPosEvento(app, { admin, eventoPorId, limite }) {
   app.post('/api/eventos/:id/agradecimento/enviar', admin, async (req, res) => {
     const ev = await eventoPorId(req.params.id);
     if (!emailLigado()) throw new Erro(409, 'O envio de e-mail ainda não está configurado neste painel.');
-    const novos = await enfileirarAgradecimentos(ev.id);
+    const novos = await enfileirarAgradecimentos(ev.id, req.usuario.nome);
     if (!novos) throw new Erro(409, 'Não há presentes com e-mail aguardando o agradecimento.');
     res.json({ na_fila: novos });
   });

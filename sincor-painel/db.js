@@ -59,8 +59,6 @@ create table if not exists participacoes (
   status text not null default 'ativo' check (status in ('ativo','cancelado')),
   criado_em timestamptz not null default now()
 );
-create unique index if not exists participacoes_cpf_unico
-  on participacoes (evento_id, cpf) where status = 'ativo';
 create table if not exists transferencias (
   id integer generated always as identity primary key,
   participacao_id integer not null references participacoes(id) on delete cascade,
@@ -196,7 +194,9 @@ create table if not exists materiais (
   conteudo bytea not null,
   criado_em timestamptz not null default now()
 );
--- Fila das mensagens de WhatsApp (confirmação e lembrete no dia).
+-- Dia e hora (de Goiânia) escolhidos para o lembrete de presença. Vazio: véspera às 9h.
+alter table eventos add column if not exists lembrete_em text;
+-- Fila das mensagens de WhatsApp (confirmação e lembrete).
 create table if not exists whats (
   id integer generated always as identity primary key,
   participacao_id integer not null references participacoes(id) on delete cascade,
@@ -208,6 +208,72 @@ create table if not exists whats (
   proxima_em timestamptz not null default now(),
   criado_em timestamptz not null default now(),
   enviado_em timestamptz
+);
+-- Horas de palestra de cada evento (entram nos resultados e no certificado).
+alter table eventos add column if not exists carga_horaria numeric(5,1);
+-- Vagas e lista de espera. A pessoa tem no máximo uma inscrição viva por evento.
+alter table eventos add column if not exists vagas integer;
+alter table participacoes add column if not exists promovido_em timestamptz;
+alter table participacoes drop constraint if exists participacoes_status_check;
+alter table participacoes add constraint participacoes_status_check check (status in ('ativo','cancelado','espera'));
+drop index if exists participacoes_cpf_unico;
+create unique index if not exists participacoes_cpf_vivo on participacoes (evento_id, cpf) where status <> 'cancelado';
+-- Programação, avaliação, custos e patrocínio de cada evento.
+create table if not exists palestras (
+  id integer generated always as identity primary key,
+  evento_id integer not null references eventos(id) on delete cascade,
+  ordem integer not null,
+  inicio text,
+  fim text,
+  titulo text not null,
+  palestrante text,
+  apresentacao text
+);
+create table if not exists avaliacoes (
+  id integer generated always as identity primary key,
+  participacao_id integer not null unique references participacoes(id) on delete cascade,
+  recomenda integer not null check (recomenda between 0 and 10),
+  conteudo integer check (conteudo between 1 and 5),
+  organizacao integer check (organizacao between 1 and 5),
+  comentario text,
+  criado_em timestamptz not null default now()
+);
+create table if not exists lancamentos (
+  id integer generated always as identity primary key,
+  evento_id integer not null references eventos(id) on delete cascade,
+  tipo text not null check (tipo in ('custo','patrocinio')),
+  descricao text not null,
+  valor numeric(12,2) not null check (valor > 0),
+  registrado_por text,
+  criado_em timestamptz not null default now()
+);
+-- Visitas à sede do sindicato, fora dos eventos.
+create table if not exists visitas (
+  id integer generated always as identity primary key,
+  nome text not null,
+  cpf text,
+  empresa text,
+  telefone text,
+  motivo text not null,
+  observacao text,
+  entrada timestamptz not null default now(),
+  saida timestamptz,
+  registrado_por text
+);
+-- Registro para conferência: o que saiu, para onde e a pedido de quem.
+alter table emails add column if not exists assunto text;
+alter table emails add column if not exists pedido_por text;
+alter table whats add column if not exists para text;
+alter table whats add column if not exists texto text;
+create table if not exists avisos_enviados (
+  id integer generated always as identity primary key,
+  evento_id integer not null references eventos(id) on delete cascade,
+  titulo text not null,
+  mensagem text not null,
+  enviados integer not null,
+  falhas integer not null,
+  pedido_por text,
+  criado_em timestamptz not null default now()
 );
 `;
 

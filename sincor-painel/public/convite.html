@@ -28,7 +28,7 @@
   <footer class="rodape">Evento oficial Sincor-GO</footer>
 </div>
 <script type="module">
-import { api, $, esc, fmtQuando, cabecalhoEvento, ilha, icone, temAvisos, iphoneSemAvisos, assinaturaAtual, ativarAvisos } from '/comum.js';
+import { api, $, esc, fmtQuando, cabecalhoEvento, ilha, icone, temAvisos, iphoneSemAvisos, assinaturaAtual, ativarAvisos, listaDaProgramacao } from '/comum.js';
 const token = location.pathname.split('/')[2] || '';
 const conteudo = $('#conteudo');
 let fotoPronta = null;
@@ -47,7 +47,14 @@ async function carregar() {
   const ingresso = c.evento.tipo === 'ingresso';
   const primeiro = c.nome.split(' ')[0];
 
-  if (c.status !== 'ativo') {
+  if (c.status === 'espera') {
+    conteudo.innerHTML = `<div class="folha"><div class="miolo">
+      <h2>${esc(primeiro)}, você está na lista de espera</h2>
+      <p class="apoio">As vagas acabaram. Se abrir uma, avisamos você e o QR Code aparece neste mesmo link.</p>
+      <div class="nota atencao">Sua posição na fila: <b>${c.posicao}</b></div>
+      ${listaDaProgramacao(c.programacao)}
+    </div></div>`;
+  } else if (c.status !== 'ativo') {
     conteudo.innerHTML = `<div class="folha"><div class="miolo"><div class="nota erro" style="margin:0">Este ingresso foi cancelado. Fale com o Sincor-GO.</div></div></div>`;
   } else if (c.precisa_foto) {
     conteudo.innerHTML = `
@@ -102,9 +109,43 @@ async function carregar() {
             : 'Só quem confirma presença participa dos sorteios. Guarde este link ou tire um print.'}</p>
         </div>
       </div></div>
+      ${c.programacao.length ? `<div class="folha" style="margin-top:14px"><div class="miolo">${listaDaProgramacao(c.programacao)}</div></div>` : ''}
+      <div id="avaliar" style="margin-top:14px"></div>
       <div id="avisos" style="margin-top:14px"></div>`;
+    if (c.avaliacao) formAvaliacao(c.avaliacao.resposta);
     ligarAvisos();
   }
+}
+
+// Avaliação do evento, para quem esteve presente.
+function formAvaliacao(resposta) {
+  const escolhas = (nome, de, ate, atual) => `<div class="notas" role="radiogroup">${Array.from({ length: ate - de + 1 }, (_, i) => i + de)
+    .map((n) => `<label><input type="radio" name="${nome}" value="${n}" ${atual === n ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div>`;
+  const lugar = $('#avaliar');
+  lugar.innerHTML = `<div class="folha"><form class="miolo" id="f-avaliar">
+    <h2>O que você achou?</h2>
+    <fieldset class="pergunta"><legend>De 0 a 10, quanto você recomendaria este evento a um colega?</legend>${escolhas('recomenda', 0, 10, resposta?.recomenda)}</fieldset>
+    <fieldset class="pergunta"><legend>Conteúdo, de 1 a 5</legend>${escolhas('conteudo', 1, 5, resposta?.conteudo)}</fieldset>
+    <fieldset class="pergunta"><legend>Organização, de 1 a 5</legend>${escolhas('organizacao', 1, 5, resposta?.organizacao)}</fieldset>
+    <label class="campo">Comentário <span class="opcional">(opcional)</span><textarea name="comentario" rows="3" maxlength="600">${esc(resposta?.comentario || '')}</textarea></label>
+    <p class="apoio">A equipe vê as respostas sem o seu nome.</p>
+    <div class="nota erro" id="erro-avaliar" hidden></div>
+    <button class="cta" type="submit"><span>${resposta ? 'Atualizar resposta' : 'Enviar avaliação'}</span>${ilha()}</button>
+  </form></div>`;
+  $('#f-avaliar').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const dados = Object.fromEntries(new FormData(e.target).entries());
+    const erro = $('#erro-avaliar');
+    erro.hidden = true;
+    if (dados.recomenda === undefined) { erro.textContent = 'Escolha uma nota de 0 a 10.'; erro.hidden = false; return; }
+    for (const k of ['recomenda', 'conteudo', 'organizacao']) if (dados[k] !== undefined) dados[k] = Number(dados[k]);
+    try {
+      await api(`/api/publico/convite/${encodeURIComponent(token)}/avaliacao`, { body: dados });
+      lugar.innerHTML = `<div class="folha"><div class="miolo" style="text-align:center"><div class="selo-ok">${icone('certo')}</div><h2 class="confirmado">Obrigado pela avaliação!</h2></div></div>`;
+    } catch (x) { erro.textContent = x.message; erro.hidden = false; }
+  });
+  // Quem veio pelo botão do e-mail cai direto na pergunta.
+  if (location.hash === '#avaliar') lugar.scrollIntoView({ block: 'start' });
 }
 
 // Quem quiser recebe no celular os avisos do evento e o resultado do próprio sorteio.

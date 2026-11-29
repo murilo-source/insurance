@@ -50,6 +50,23 @@ A versão do `package.json` aparece no canto de todas as telas. Ao publicar uma 
 | `/c/nome-do-evento` | Corretor | Confirmação de presença pelo CPF, aberta pelo QR da entrada |
 | `/admin/sorteio/ID` | Telão | Roleta do sorteio |
 
+## Início, comunicação e resultados
+
+- **Início** (administrador): próximo evento com inscritos, presentes e dia do lembrete; os seguintes; o que precisa de atenção (envio desligado, mensagens com erro, votos a conferir, agradecimento pendente, evento sem horas) e os números do ano.
+- **Comunicação**: **Régua** de cada evento (confirmação, lembrete, dia do evento e agradecimento, com o que saiu, o que está na fila e o que falhou); **Modelos** dos e-mails e das mensagens de WhatsApp; **Registro** de cada mensagem (situação, horários, destino, assunto ou texto, motivo de não envio e quem pediu), com planilha. "Enviada" é aceita pelo serviço de envio; não confirma entrega nem leitura. Mensagens de teste e as copiadas à mão não entram.
+- **Resultados**: presenças, comparecimento, pessoas diferentes, corretoras, estreantes e quem voltou, horas de palestra e horas de engajamento (horas × presentes), por mês, por evento, por corretora e por parceiro; dá para imprimir ou salvar em PDF. Presença é a inscrição com entrada confirmada, nos eventos que já começaram.
+- **Pessoas**: quem se inscreveu e quem esteve, com o histórico de cada um e planilha. A planilha tem CPF e contatos.
+- Cada evento tem **horas de palestra** (também usadas no certificado quando a carga horária não é informada) e o botão **Editar evento**.
+- No celular e em telas de até 1.339 px o menu mostra Início, Eventos, Comunicação, Resultados e **Mais**.
+
+## Vagas, programação, avaliação, contas e visitas
+
+- **Vagas e lista de espera:** com limite de vagas, quem chega depois entra na espera (sem QR Code e sem lembrete) e recebe o aviso. Cancelamento ou mais vagas chamam a pessoa mais antiga, que recebe a confirmação; depois do início do evento, só a equipe chama (**Dar a vaga** na ficha, mesmo com o evento lotado). Em evento com ingresso, não se emite além das vagas.
+- **Programação e palestrantes:** aba do evento; aparece na inscrição e no convite. Sem horas informadas, resultados e certificado somam os horários.
+- **Avaliação:** abre no convite de quem teve a presença confirmada, a partir do horário de início, e vai por link no agradecimento. Nota de 0 a 10 (NPS), conteúdo, organização e comentário. A equipe vê sem o nome (no banco a resposta fica ligada à inscrição).
+- **Custos e patrocínio:** aba do evento, só administrador.
+- **Visitas à sede:** menu Visitas (administrador e portaria): chegada, motivo, saída, histórico do mês e planilha (só administrador).
+
 ## Regras que o sistema aplica
 
 - **Associado** é quem tem o CPF, ou o CNPJ da empresa, na lista importada em Associados. A conferência é feita na hora, então atualizar a lista vale imediatamente.
@@ -66,19 +83,23 @@ A versão do `package.json` aparece no canto de todas as telas. Ao publicar uma 
 
 E-mail e corretora são obrigatórios na inscrição e na emissão de ingresso.
 
+### Lembrete de presença
+
+Na criação do evento, o campo **Enviar o lembrete de presença em** já vem preenchido com a véspera às 9h; quem organiza escolhe outro dia e hora. Na página do evento, o cartão **Lembrete de presença** permite mudar depois: o que ainda não saiu passa para a nova data, e quem já recebeu não recebe de novo. O horário precisa estar na janela de envio do WhatsApp (8h às 21h) e antes do início do evento. Vale para o e-mail e para o WhatsApp.
+
 ### E-mail (Resend)
 
 - **Confirmação** assim que a pessoa se inscreve ou o ingresso é emitido (e para o novo titular no repasse).
-- **Lembrete na véspera**, a partir das 9h (`EMAIL_HORA_LEMBRETE`), para quem se inscreveu antes daquele dia.
+- **Lembrete de presença** no dia e hora marcados em cada evento (veja abaixo), para quem se inscreveu até aquele horário.
 - Ligado quando `RESEND_API_KEY`, `EMAIL_REMETENTE` e `URL_PUBLICA` estão definidos. O domínio do remetente precisa estar verificado no Resend. O plano gratuito do Resend limita a 100 e-mails por dia e 3.000 por mês; acima disso os e-mails esperam na fila.
 - Os envios entram em uma fila: falha temporária é repetida, e o evento mostra quantos saíram, quantos esperam e o último erro. A ficha da pessoa tem **Reenviar e-mail**.
 
 ### WhatsApp do sindicato (Evolution API v2)
 
 - Menu **WhatsApp**: gera o QR Code, o celular do sindicato lê em *Aparelhos conectados*, e a tela mostra o número conectado.
-- O envio automático começa **pausado**. Ligado, manda a confirmação na inscrição e o **lembrete no dia do evento** (a partir das 8h) a quem se inscreveu antes e ainda não chegou.
-- Uma mensagem por vez, com pelo menos 60 segundos de intervalo (mais alguns segundos sorteados), das 8h às 21h, no máximo 300 por dia. Ajuste em `WHATS_INTERVALO_SEG`, `WHATS_HORARIO`, `WHATS_LIMITE_DIA` e `WHATS_HORA_LEMBRETE`.
-- **Atenção ao horário:** a uma por minuto, 200 lembretes levam cerca de 3h30. Lembrete que não sair antes do início do evento é descartado; para eventos de manhã ou com muita gente, o e-mail da véspera é o canal garantido.
+- O envio automático começa **pausado**. Ligado, manda a confirmação na inscrição e o **lembrete de presença** no dia e hora marcados no evento, a quem se inscreveu até ali e ainda não chegou.
+- Uma mensagem por vez, com pelo menos 60 segundos de intervalo (mais alguns segundos sorteados), das 8h às 21h, no máximo 300 por dia. Ajuste em `WHATS_INTERVALO_SEG`, `WHATS_HORARIO`, e `WHATS_LIMITE_DIA`.
+- **Atenção ao prazo:** a uma por minuto, 200 lembretes levam cerca de 3h30. Lembrete que não sair antes do início do evento é descartado; para eventos de manhã, marque o envio na véspera ou antes.
 - Se o envio ficar sem resposta, a mensagem não é repetida, para não chegar em dobro.
 - **A conexão por QR Code não é a API oficial do WhatsApp.** O intervalo e o limite reduzem o risco de bloqueio, mas não o eliminam. Use um número do sindicato dedicado a isso.
 - Configuração: `EVOLUTION_URL` e `EVOLUTION_API_KEY`. Se o servidor Evolution atende outras empresas, crie a instância no Evolution e informe a **chave da instância**, nunca a chave geral do servidor; o nome vai em `EVOLUTION_INSTANCIA`.
@@ -144,7 +165,7 @@ Variáveis de ambiente (a lista completa, com e-mail e WhatsApp, está em `.env.
 - A logo do Sincor-GO vem do site do sindicato (www.sincorgo.com), com as cores do convite oficial (dourado e branco). Os arquivos estão em `public/marca/`; o ícone do painel é a asa da marca.
 - Os links que circulam (inscrição, convite, presença e votação) levam título, descrição e imagem de prévia, que aparecem no WhatsApp quando o painel está hospedado.
 - Logos dos parceiros (`parceiros-iniciais.json`), em alta resolução e todos em PNG (é o que o e-mail e o certificado conseguem mostrar): sites oficiais (Sicoob Credseguro, Sindseg, Sompo, Maxpar, Fenacor, ENS, Icatu, Ibracor via Fenacor, Consórcio Bancorbrás, Capemisa por relatório publicado pela própria seguradora, HDI), Wikimedia Commons (HDI, Tokio Marine) e o acervo da MG (Allianz, Bradesco, Junto, Mapfre, Porto, Pottencial, Sancor, Yelum, Zurich). Em Sicoob Credseguro e Bancorbrás o arquivo oficial era para fundo escuro e foi colorido para fundo claro; o da Tokio Marine, empilhado, foi remontado na horizontal.
-- **Sem logo ainda:** Cerrado Assessoria, Machado Assessoria, Nuvo Assessoria e Pac Assessoria. Peça o arquivo a cada uma e envie na tela Parceiros.
+- **Assessorias** (28/11/2026, dos endereços indicados pela organização): Cerrado (símbolo do site dela, com o nome composto ao lado como a página mostra), Nuvo (página de links), Machado's & Ferreira's (símbolo do perfil, sem o nome escrito) e Pac (foto do perfil no Instagram). Se alguma mandar o arquivo original, envie na tela Parceiros.
 - Antes do primeiro evento real, vale confirmar com cada parceiro se o arquivo é o da identidade atual dele.
 
 ## Dados pessoais (LGPD)

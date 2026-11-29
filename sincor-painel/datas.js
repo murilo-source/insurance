@@ -30,9 +30,37 @@ export const dataPorExtenso = (quando) =>
     ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(`${quando.slice(0, 10)}T12:00:00Z`))
     : '';
 
-// "hoje", "amanhã" ou "em breve", em relação a agora.
+// "hoje", "amanhã" ou "no dia 10/12", em relação a agora.
 export function proximidadeDe(quando, agora = new Date()) {
   const dia = String(quando || '').slice(0, 10);
   const hoje = diaEm(agora);
-  return dia === hoje ? 'hoje' : dia === somarDia(hoje, 1) ? 'amanhã' : 'em breve';
+  if (dia === hoje) return 'hoje';
+  if (dia === somarDia(hoje, 1)) return 'amanhã';
+  return /^\d{4}-\d{2}-\d{2}$/.test(dia) ? `no dia ${dia.slice(8)}/${dia.slice(5, 7)}` : 'em breve';
+}
+
+// Horas de palestra somadas a partir da programação (itens com início e fim).
+export function horasDaProgramacao(itens) {
+  const minutos = (h) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
+  const total = (itens || []).reduce((s, i) => (i.inicio && i.fim && i.fim > i.inicio ? s + minutos(i.fim) - minutos(i.inicio) : s), 0);
+  return Math.round(total / 6) / 10;
+}
+
+// ---------- Lembrete de presença ----------
+// Datas no formato "AAAA-MM-DDTHH:MM", que dá para comparar como texto.
+export const HORA_PADRAO_LEMBRETE = '09:00';
+export const agoraLocal = (agora = new Date()) => `${diaEm(agora)}T${horarioEm(agora)}`;
+
+// Quando sai o lembrete: o que foi marcado no evento ou, sem marcação, a véspera.
+export function lembreteDe({ quando, lembrete_em } = {}) {
+  const dia = /^\d{4}-\d{2}-\d{2}/.exec(quando || '')?.[0];
+  if (!dia) return null;
+  return lembrete_em || `${somarDia(dia, -1)}T${HORA_PADRAO_LEMBRETE}`;
+}
+
+// Evento sem hora marcada só conta como passado no dia seguinte.
+export function jaComecou(quando, agora = new Date()) {
+  const texto = String(quando || '');
+  if (!/^\d{4}-\d{2}-\d{2}/.test(texto)) return false;
+  return texto.length >= 16 ? texto.slice(0, 16) <= agoraLocal(agora) : texto.slice(0, 10) < diaEm(agora);
 }

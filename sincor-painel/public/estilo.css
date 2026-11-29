@@ -245,6 +245,8 @@ body.entrada .pagina {
   .topo nav a svg { width: 22px; height: 22px; }
   .topo nav a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .topo nav a.ativo, .topo nav a:hover { background: none; color: var(--ouro); }
+  .topo nav a.extra { display: none; }
+  .topo nav a.so-celular { display: flex; }
   html:has(#menu a) { --folga-rodape: 66px; }
   html:has(#menu a) .pagina { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
   .pagina { padding-top: 16px; }
@@ -292,8 +294,91 @@ td .botao.mini { white-space: nowrap; }
 dialog.larga { width: min(680px, calc(100vw - 16px)); }
 .modelo-email { display: block; width: 100%; height: min(68vh, 760px); border: 1px solid var(--borda); border-radius: 12px; background: #e8ecf3; }
 
+/* Comunicação: abas, régua, mensagens e registro. */
+.abas-links a { font-weight: 600; color: var(--suave); text-decoration: none; padding: 10px 14px; border-bottom: 3px solid transparent; }
+.abas-links a.ativo { color: var(--azul); border-bottom-color: var(--ouro); }
+.regua { list-style: none; margin: 0; padding: 0; }
+.etapa { position: relative; padding-left: 44px; }
+.etapa::before { content: ""; position: absolute; left: 15px; top: 32px; bottom: 0; width: 2px; background: var(--borda); }
+.etapa:last-child::before { display: none; }
+.etapa .marcador { position: absolute; left: 0; top: 14px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: #fff; border: 2px solid var(--ouro); color: var(--azul); font-weight: 700; }
+.etapa.feita .marcador { background: var(--azul); border-color: var(--azul); color: #fff; }
+.etapa.feita::before { background: var(--azul); }
+.etapa .cartao { min-width: 0; }
+.canal { display: flex; flex-direction: column; gap: 4px; padding: 10px 0 0; margin-top: 10px; border-top: 1px solid var(--borda); }
+.grade-mensagens { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); margin-bottom: 12px; }
+.balao { background: #dcf8c6; border-radius: 4px 14px 14px 14px; padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .92rem; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.lista-registro { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; }
+.registro { background: #fff; border: 1px solid var(--borda); border-radius: var(--raio); padding: 14px; min-width: 0; overflow-wrap: anywhere; }
+.registro summary { cursor: pointer; color: var(--azul-claro); margin-top: 6px; }
+.registro dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0 0; }
+.registro dt { color: var(--suave); }
+.registro dd { margin: 0; min-width: 0; }
+.registro dd.conteudo { white-space: pre-wrap; }
+.texto-erro { color: var(--vermelho); }
+@media (max-width: 480px) {
+  .etapa { padding-left: 36px; }
+  .etapa .marcador { width: 28px; height: 28px; font-size: .85rem; }
+  .etapa::before { left: 13px; }
+  .abas-links a { padding: 10px 9px; }
+  .registro dl { grid-template-columns: 1fr; gap: 0; }
+  .registro dd { margin-bottom: 6px; }
+}
+
+/* Abas do evento. */
+.item-programa { border: 1px solid var(--borda); border-radius: var(--raio); padding: 12px; margin: 0 0 12px; min-width: 0; }
+.grade-hora { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+input[type=time], input[type=month] { display: block; width: 100%; margin-top: 4px; padding: 10px 12px; border: 1px solid #b9c3d0; border-radius: 8px; background: #fff; color: var(--texto); font: inherit; }
+
+/* Início e resultados. */
+/* Com a tela larga o menu mostra tudo; menor que isso, o resto fica em "Mais". */
+@media (min-width: 1340px) { .topo nav a.so-celular { display: none; } }
+@media (min-width: 761px) and (max-width: 1339px) { .topo nav a.extra { display: none; } }
+.destaque { background: var(--azul); color: #fff; border-radius: var(--raio); padding: 22px; margin-bottom: 16px; border-bottom: 4px solid var(--ouro); }
+.destaque h2 { font-size: 1.45rem; margin: 4px 0 6px; }
+.destaque > .pequeno { color: var(--ouro); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; font-size: .75rem; }
+.destaque-numeros { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 14px 0; }
+.destaque-numeros b { font-size: 1.2rem; }
+.destaque .botao.claro { border-color: transparent; }
+.numero.valor b { font-size: clamp(1.05rem, 5vw, 1.5rem); overflow-wrap: anywhere; line-height: 1.6; }
+.numero { min-width: 0; }
+.numero small { display: block; color: var(--suave); font-size: .75rem; margin-top: 2px; }
+.lista-simples { list-style: none; margin: 0; padding: 0; }
+.lista-simples li { display: flex; flex-wrap: wrap; gap: 6px 12px; justify-content: space-between; align-items: center; padding: 10px 0; border-top: 1px solid var(--borda); }
+.lista-simples li:first-child { border-top: 0; }
+.lista-simples li > span:first-child { flex: 1; min-width: 180px; }
+.atalho { display: flex; align-items: center; gap: 14px; text-decoration: none; color: inherit; }
+.atalho svg { width: 24px; height: 24px; color: var(--azul); }
+.grafico { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 2px; }
+.grafico .coluna { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.grafico .valor { font-size: .72rem; font-weight: 700; height: 1.2em; font-variant-numeric: tabular-nums; }
+.grafico .trilho { height: 140px; width: 100%; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid #b9c3d0; }
+.grafico i { display: block; width: min(24px, 80%); background: var(--azul-claro); border-radius: 4px 4px 0 0; }
+.grafico .coluna:hover i { background: var(--azul); }
+.grafico .rotulo { font-size: .7rem; color: var(--suave); }
+th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.so-impressao { display: none; }
+/* No celular, cada linha da tabela vira um bloco com o nome de cada número. */
+@media screen and (max-width: 560px) {
+  table.empilha thead { display: none; }
+  table.empilha, table.empilha tbody, table.empilha tr, table.empilha td { display: block; width: 100%; }
+  table.empilha tr { padding: 10px 0; border-bottom: 1px solid var(--borda); }
+  table.empilha tr:last-child { border-bottom: 0; }
+  table.empilha td { display: flex; justify-content: space-between; gap: 12px; padding: 1px 0; border: 0; text-align: right; }
+  table.empilha td:first-child { display: block; text-align: left; font-weight: 600; margin-bottom: 4px; }
+  table.empilha td:not(:first-child)::before { content: attr(data-rotulo); color: var(--suave); text-align: left; }
+}
+@media print {
+  .topo, .sem-impressao, .abas-links, #versao, h1 { display: none !important; }
+  .so-impressao { display: block; }
+  body { background: #fff; }
+  .pagina { padding: 0; max-width: none; }
+  .cartao, .numero, .destaque { break-inside: avoid; }
+  .destaque, .grafico i { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
 /* Telas médias: o menu cabe em uma linha. */
-@media (min-width: 761px) and (max-width: 1180px) {
+@media (min-width: 761px) and (max-width: 1499px) {
   .topo { gap: 10px; }
   .topo #quem { display: none; }
   .topo nav a, .topo .sair { padding: 6px 8px; font-size: .86rem; gap: 5px; }

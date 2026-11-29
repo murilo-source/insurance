@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piloto de leitura facial | Sincor-GO</title>
+<style>
+  :root { --azul: #002e5d; --ouro: #d3a94f; --texto: #1b2430; --suave: #5d6b7c; --borda: #d9dfe7; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 10.5pt/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--texto); background: #fff; }
+  main { max-width: 780px; margin: 0 auto; padding: 24px; }
+  header { background: var(--azul); color: #fff; border-radius: 14px; padding: 22px 24px; border-bottom: 5px solid var(--ouro); }
+  header img { width: 190px; display: block; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 20pt; line-height: 1.2; }
+  header p { margin: 6px 0 0; color: #dbe6f3; }
+  h2 { font-size: 13pt; color: var(--azul); margin: 24px 0 8px; border-bottom: 2px solid var(--ouro); padding-bottom: 4px; break-after: avoid; }
+  h3 { font-size: 11pt; margin: 14px 0 4px; break-after: avoid; }
+  ul, ol { margin: 6px 0; padding-left: 20px; }
+  li { margin: 3px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; break-inside: avoid; }
+  th, td { border: 1px solid var(--borda); padding: 6px 9px; text-align: left; vertical-align: top; }
+  th { background: #f3f5f8; font-size: 9pt; text-transform: uppercase; letter-spacing: .03em; }
+  .destaque { background: #fff7e0; border-left: 4px solid var(--ouro); padding: 10px 14px; border-radius: 6px; margin: 12px 0; break-inside: avoid; }
+  .fluxo { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 10px 0; break-inside: avoid; }
+  .passo { border: 1px solid var(--borda); border-radius: 10px; padding: 10px; font-size: 9pt; }
+  .passo b { display: block; color: var(--azul); font-size: 14pt; }
+  .telas { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; break-inside: avoid; }
+  .celular { border: 6px solid #10213a; border-radius: 22px; padding: 10px; font-size: 8.5pt; text-align: center; min-height: 270px; display: flex; flex-direction: column; gap: 7px; }
+  .rotulo { font-weight: 700; color: var(--suave); font-size: 8pt; text-transform: uppercase; letter-spacing: .08em; }
+  .fotos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .foto { aspect-ratio: 3 / 4; border-radius: 8px; background: #e8edf3; display: grid; place-items: center; color: var(--suave); font-size: 8pt; }
+  .visor { flex: 1; min-height: 120px; border-radius: 12px; background: #1c2c46; display: grid; place-items: center; }
+  .oval { width: 70px; height: 92px; border: 2px dashed var(--ouro); border-radius: 50%; }
+  .selo { border-radius: 8px; padding: 6px; font-weight: 700; }
+  .verde { background: #e2f5ea; color: #14804a; }
+  .amarelo { background: #fff2cc; color: #8a5a00; }
+  .botao { border-radius: 8px; padding: 8px; background: var(--azul); color: #fff; font-weight: 700; }
+  .botao.claro { background: #fff; color: var(--azul); border: 1px solid #b9c3d0; }
+  .fonte { font-size: 8.5pt; color: var(--suave); }
+  a { color: #1a5296; }
+  @page { size: A4; margin: 12mm; }
+  @media print { main { padding: 0; max-width: none; } header, th, .destaque, .celular, .foto, .visor, .selo, .botao { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+  @media (max-width: 640px) { .fluxo, .telas { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <img src="../public/marca/sincor-go-40-anos.png" alt="Sincor-GO">
+  <h1>Piloto de leitura facial na portaria</h1>
+  <p>Desenho para decisão. Nada disto está construído. Versão de 28/11/2026.</p>
+</header>
+
+<div class="destaque"><b>Proposta:</b> começar pelo rosto como <b>conferência</b> do ingresso (etapa A) e só depois, se os números forem bons, permitir <b>entrar pelo rosto</b> sem mostrar o QR Code (etapa B). Tudo calculado no próprio aparelho da portaria, opcional para o participante e com a pessoa da portaria dando a palavra final.</div>
+
+<h2>1. O que o piloto faz e o que não faz</h2>
+<table>
+  <tr><th>Faz</th><th>Não faz</th></tr>
+  <tr><td>Vale só em evento com ingresso nominal, que já pede selfie.</td><td>Não vale para inscrição aberta.</td></tr>
+  <tr><td>Compara o rosto na câmera com a selfie de quem aceitou.</td><td>Não procura ninguém em base externa e não identifica quem não é do evento.</td></tr>
+  <tr><td>Sugere; quem libera é a portaria.</td><td>Não libera nem barra ninguém sozinho.</td></tr>
+  <tr><td>Mantém o QR Code funcionando para todos.</td><td>Não obriga ninguém a usar o rosto.</td></tr>
+</table>
+
+<h2>2. Como funciona</h2>
+<div class="fluxo">
+  <div class="passo"><b>1</b>No convite, a pessoa envia a selfie e, em uma <u>caixa separada</u>, aceita ou não o uso do rosto na entrada.</div>
+  <div class="passo"><b>2</b>No dia, o aparelho da portaria carrega só as selfies de quem aceitou e calcula a "assinatura" de cada rosto.</div>
+  <div class="passo"><b>3</b>A câmera captura o rosto na fila. A comparação acontece no aparelho.</div>
+  <div class="passo"><b>4</b>A tela mostra a foto do ingresso ao lado da pessoa e o resultado. A portaria confirma.</div>
+  <div class="passo"><b>5</b>Fecha a tela: as assinaturas somem da memória. Fica registrado quem confirmou e por qual meio.</div>
+</div>
+<table>
+  <tr><th>Etapa</th><th>Como entra</th><th>Risco</th></tr>
+  <tr><td><b>A · Conferência</b></td><td>Lê o QR Code; a câmera confere se é a mesma pessoa da selfie.</td><td>Menor: compara um com um. Ajuda contra repasse de ingresso.</td></tr>
+  <tr><td><b>B · Entrada pelo rosto</b></td><td>Só olha para a câmera; o sistema procura entre os que aceitaram.</td><td>Maior: um entre centenas erra mais. Precisa passar nos testes da etapa A.</td></tr>
+</table>
+
+<h2>3. Telas na portaria</h2>
+<div class="telas">
+  <div><div class="rotulo">Etapa B · aguardando</div><div class="celular"><div class="visor"><div class="oval"></div></div><div>Peça para a pessoa olhar para a câmera.</div><div class="botao claro">Ler QR Code</div></div></div>
+  <div><div class="rotulo">Provável mesma pessoa</div><div class="celular"><div class="fotos"><div class="foto">selfie do ingresso</div><div class="foto">câmera agora</div></div><div class="selo verde">Parece a mesma pessoa</div><div><b>Nome do titular</b><br>Associado</div><div class="botao">Confirmar entrada</div><div class="botao claro">Não é esta pessoa</div></div></div>
+  <div><div class="rotulo">Sem certeza</div><div class="celular"><div class="fotos"><div class="foto">selfie do ingresso</div><div class="foto">câmera agora</div></div><div class="selo amarelo">Não deu para confirmar</div><div>Confira um documento com foto ou use o QR Code.</div><div class="botao claro">Ler QR Code</div><div class="botao claro">Buscar por nome</div></div></div>
+</div>
+
+<h2>4. Tecnologia proposta</h2>
+<ul>
+  <li><b>Biblioteca Human</b> (<code>@vladmandic/human</code>), de código aberto, licença MIT, que roda no navegador. Última versão publicada no npm: 3.3.6, de 26/08/2025. A alternativa mais conhecida do mesmo autor, <code>face-api</code>, é indicada por ele como substituída pela Human.</li>
+  <li>Os arquivos da biblioteca e os modelos ficam no servidor do painel: o rosto não é enviado a outra empresa.</li>
+  <li>Sem custo por leitura. Exige endereço com https, celular ou tablet recente com câmera e boa luz na entrada.</li>
+  <li>A assinatura do rosto não é gravada no banco: é calculada quando a portaria abre e descartada quando fecha.</li>
+</ul>
+
+<h2>5. Limites que precisam estar claros</h2>
+<ul>
+  <li><b>Foto ou vídeo podem enganar a câmera.</b> A detecção de "pessoa de verdade" no próprio aparelho ainda precisa ser testada e não deve ser tratada como garantia. Por isso a portaria decide.</li>
+  <li>Luz ruim, óculos, boné, selfie antiga ou mal tirada aumentam o erro.</li>
+  <li>A precisão pode variar entre grupos de pessoas: o teste precisa incluir idades e tons de pele diferentes.</li>
+  <li>Pessoas muito parecidas (irmãos, gêmeos) podem ser confundidas.</li>
+</ul>
+
+<h2>6. Dados pessoais (LGPD)</h2>
+<p>Dado biométrico é <b>dado pessoal sensível</b> (art. 5º, II), e só pode ser tratado nas hipóteses do art. 11. A ANPD já classificou como de alto risco o cadastramento biométrico e o reconhecimento facial em estádios. A base legal deve ser definida pelo jurídico do sindicato; o desenho parte destas exigências:</p>
+<ul>
+  <li>Consentimento específico e destacado, separado do aceite da inscrição, com a opção de recusar sem perder nada.</li>
+  <li>Alternativa sempre disponível: QR Code ou documento com foto.</li>
+  <li>Uso apenas para a entrada daquele evento; só maiores de 18 anos.</li>
+  <li>Prazo para apagar a selfie (sugestão: 30 dias depois do evento). <b>Hoje o painel não apaga sozinho</b>: precisa ser construído.</li>
+  <li>Pessoa pode retirar o consentimento pelo próprio convite.</li>
+  <li>Relatório de impacto à proteção de dados antes do primeiro uso real.</li>
+  <li>Registro de cada entrada com o meio usado e quem confirmou, sem guardar a imagem da câmera.</li>
+</ul>
+<p class="fonte">Referências para o jurídico: <a href="https://www.mattosfilho.com.br/?p=120622">Reconhecimento facial em estádios e a experiência regulatória brasileira (Mattos Filho)</a>; <a href="https://www.gov.br/participamaisbrasil/ts-dados-biometricos">Tomada de subsídios da ANPD sobre dados biométricos</a>.</p>
+
+<h2>7. Como testar antes de usar com o público</h2>
+<table>
+  <tr><th>Fase</th><th>Com quem</th><th>Passa se</th></tr>
+  <tr><td>0 · Bancada</td><td>10 a 20 voluntários da equipe, com a luz do local, incluindo tentativas com foto no celular.</td><td>Reconhece a pessoa certa de primeira em pelo menos 95% e nenhuma pessoa errada é sugerida como certa.</td></tr>
+  <tr><td>1 · Um evento pequeno (etapa A)</td><td>Quem aceitar; QR Code para todos.</td><td>Nenhuma entrada errada e fila não mais lenta que com o QR Code.</td></tr>
+  <tr><td>2 · Etapa B</td><td>Um segundo evento, até 200 pessoas.</td><td>Mesmos critérios, com menos de 1 em cada 20 precisando do QR Code.</td></tr>
+</table>
+<p>Medir em cada fase: quantos aceitaram, acertos de primeira, sugestões erradas, tempo por pessoa e quantos voltaram para o QR Code. Os percentuais acima são propostas de partida, para o sindicato ajustar.</p>
+
+<h2>8. O que falta para construir</h2>
+<ol>
+  <li>Autorização para baixar a biblioteca e os modelos para o projeto.</li>
+  <li>Caixa de consentimento no convite, prazo de exclusão e opção de retirar o aceite.</li>
+  <li>Tela da portaria com a câmera, a comparação e o registro.</li>
+  <li>Página de teste da fase 0, que mostra os números de acerto.</li>
+  <li>Painel publicado em endereço com https (necessário para a câmera).</li>
+</ol>
+
+<h2>9. Decisões do sindicato</h2>
+<ul style="list-style: none; padding-left: 0; line-height: 2.1">
+  <li>☐ Seguir com o piloto, começando pela etapa A.</li>
+  <li>☐ Jurídico: base legal, texto do consentimento e relatório de impacto.</li>
+  <li>☐ Prazo para apagar as selfies: ______ dias.</li>
+  <li>☐ Evento escolhido para a fase 1: ______________________.</li>
+  <li>☐ Aparelho da portaria: ______________________.</li>
+</ul>
+</main>
+</body>
+</html>

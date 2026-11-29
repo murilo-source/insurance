@@ -67,3 +67,10 @@ export function validarPessoa(b = {}) {
 }
 
 export { texto };
+
+// Célula de planilha CSV. O apóstrofo evita que um texto vire fórmula ao abrir no Excel.
+export function celulaCsv(v) {
+  let s = v == null ? '' : String(v);
+  if (/^[=+\-@\t]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}

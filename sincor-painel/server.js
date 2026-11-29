@@ -8,9 +8,15 @@ import { iniciar, q, tx } from './db.js';
 import { lerAssociados } from './planilha.js';
 import { emailLigado, enfileirarConfirmacao, montarEmail, dadosDoEmail, iniciarEmails } from './email.js';
 import * as whats from './whatsapp.js';
+import { diaEm, lembreteDe } from './datas.js';
+import { rotasComunicacao } from './comunicacao.js';
+import { rotasResultados } from './resultados.js';
+import { lotado, darVaga, preencherVagas } from './vagas.js';
+import { rotasDoEvento, programacaoDe, avaliacaoDoConvite } from './evento-extras.js';
+import { rotasVisitas } from './visitas.js';
 import { rotasPosEvento } from './pos-evento.js';
 import { chavesAvisos, guardarAssinatura, avisarUsuario, avisarAdministradores, avisarParticipantes, avisarParticipacao } from './avisos.js';
-import { Erro, soDigitos, cpfValido, cnpjValido, mascararCpf, validarPessoa, texto } from './validar.js';
+import { Erro, soDigitos, cpfValido, cnpjValido, mascararCpf, validarPessoa, texto, celulaCsv } from './validar.js';
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url));
 const PUBLICO = path.join(RAIZ, 'public');
@@ -157,8 +163,15 @@ app.get('/api/publico/evento/:slug', async (req, res) => {
   res.json({
     nome: ev.nome, quando: ev.quando, local: ev.local, descricao: ev.descricao,
     tipo: ev.tipo, inscricoes_abertas: ev.inscricoes_abertas, tema: await temaDe(ev.parceiro_id), email: emailLigado(),
+    programacao: await programacaoDe(ev.id), vagas_restantes: await vagasRestantes(ev),
   });
 });
+
+async function vagasRestantes(ev) {
+  if (!ev.vagas) return null;
+  const [{ n }] = await q(`select count(*)::int as n from participacoes where evento_id = $1 and status = 'ativo'`, [ev.id]);
+  return Math.max(0, ev.vagas - n);
+}
 
 // No evento muita gente sai pelo mesmo Wi-Fi (um IP só), então o limite por IP é folgado.
 app.post('/api/publico/evento/:slug/inscricao', limite(300), async (req, res) => {
@@ -168,7 +181,7 @@ app.post('/api/publico/evento/:slug/inscricao', limite(300), async (req, res) =>
   const d = validarPessoa(req.body);
   if (req.body?.consentimento !== true) throw new Erro(422, 'É preciso aceitar o termo de uso dos dados.');
   const [existente] = await q(
-    `select token, telefone from participacoes where evento_id = $1 and cpf = $2 and status = 'ativo'`,
+    `select token, telefone from participacoes where evento_id = $1 and cpf = $2 and status <> 'cancelado'`,
     [ev.id, d.cpf],
   );
   if (existente) {
@@ -180,16 +193,20 @@ app.post('/api/publico/evento/:slug/inscricao', limite(300), async (req, res) =>
   // Quem se inscreve a partir do QR da entrada já fica com a presença confirmada,
   // desde que aquele aparelho ainda não tenha confirmado a presença de outra pessoa.
   const noLocal = codigoEntradaValido(ev, req.body?.codigo);
-  const naEntrada = noLocal && !aparelhoDe(req, ev);
-  const [novo] = await q(
-    `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, consentimento_em, checkin_em, checkin_via)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9, now(), case when $10 then now() end, case when $10 then 'inscricao' end) returning id`,
-    [ev.id, token, d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, naEntrada],
-  );
+  const { novo, espera, naEntrada } = await tx(async (t) => {
+    const espera = await lotado(t.q, ev.id);
+    const naEntrada = noLocal && !espera && !aparelhoDe(req, ev);
+    const [novo] = await t.q(
+      `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, consentimento_em, checkin_em, checkin_via, status)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9, now(), case when $10 then now() end, case when $10 then 'inscricao' end, $11) returning id`,
+      [ev.id, token, d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, naEntrada, espera ? 'espera' : 'ativo'],
+    );
+    return { novo, espera, naEntrada };
+  });
   if (naEntrada) marcarAparelho(res, ev, novo.id);
   // Quem se inscreve já na porta do evento não precisa de mensagem no WhatsApp.
   await confirmarInscricao(novo.id, { comWhats: !noLocal });
-  res.json({ token, ...(noLocal && !naEntrada ? { recepcao: true } : {}) });
+  res.json({ token, ...(espera ? { espera: true } : {}), ...(noLocal && !naEntrada ? { recepcao: true } : {}) });
 });
 
 // ---------- Presença pelo QR da entrada ----------
@@ -248,7 +265,7 @@ app.post('/api/publico/evento/:slug/presenca', limite(600), async (req, res) => 
   const telefone = soDigitos(req.body?.telefone);
   if (telefone.length < 10 || telefone.length > 11) throw new Erro(422, 'Informe o celular usado na inscrição, com DDD.');
   const [p] = await q(
-    `select id, nome, telefone, checkin_em from participacoes where evento_id = $1 and cpf = $2 and status = 'ativo'`,
+    `select id, nome, telefone, checkin_em, status from participacoes where evento_id = $1 and cpf = $2 and status <> 'cancelado'`,
     [ev.id, cpf],
   );
   if (!p) throw new Erro(404, 'Não encontrei inscrição com este CPF.');
@@ -258,6 +275,7 @@ app.post('/api/publico/evento/:slug/presenca', limite(600), async (req, res) => 
     contarErroCelular(chave);
     throw new Erro(403, 'O celular não confere com o da inscrição. Confira o número ou procure a recepção.');
   }
+  if (p.status === 'espera') throw new Erro(403, 'Você está na lista de espera. Procure a recepção.');
   const outro = aparelhoDe(req, ev);
   if (outro && outro !== p.id) {
     throw new Erro(403, 'Este aparelho já confirmou a presença de outra pessoa. Procure a recepção.');
@@ -298,6 +316,9 @@ app.get('/api/publico/convite/:token', async (req, res) => {
     cpf: mascararCpf(p.cpf),
     categoria: p.categoria,
     status: p.status,
+    posicao: p.status === 'espera' ? (await q(`select count(*)::int as n from participacoes where evento_id = $1 and status = 'espera' and id <= $2`, [p.evento_id, p.id]))[0].n : null,
+    programacao: await programacaoDe(p.evento_id),
+    avaliacao: await avaliacaoDoConvite(p),
     presente: Boolean(p.checkin_em),
     precisa_foto: precisaFoto,
     foto: p.foto,
@@ -309,7 +330,7 @@ app.get('/api/publico/convite/:token', async (req, res) => {
 
 app.post('/api/publico/convite/:token/foto', limite(30), async (req, res) => {
   const p = await conviteDe(req.params.token);
-  if (p.status !== 'ativo') throw new Erro(403, 'Este ingresso foi cancelado.');
+  if (p.status !== 'ativo') throw new Erro(403, p.status === 'espera' ? 'Você ainda está na lista de espera.' : 'Este ingresso foi cancelado.');
   if (p.foto) throw new Erro(409, 'A foto já foi enviada. Para trocar, fale com o Sincor-GO.');
   const foto = String(req.body?.foto ?? '');
   if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(foto) || foto.length > 400_000) {
@@ -340,12 +361,42 @@ function dadosEvento(b = {}) {
     descricao: String(b.descricao ?? '').trim().slice(0, 1000) || null,
     cota: Math.min(50, Math.max(1, Math.trunc(Number(b.cota_associado)) || 2)),
     parceiro: Math.trunc(Number(b.parceiro_id)) || null,
+    lembrete: texto(b.lembrete_em, 20) || null,
+    horas: lerHoras(b.carga_horaria),
+    vagas: Math.min(100_000, Math.max(0, Math.trunc(Number(b.vagas)) || 0)) || null,
   };
+}
+
+// Horas de palestra, aceitando vírgula ("1,5"). Vazio fica sem informar.
+function lerHoras(v) {
+  if (v === undefined || v === null || String(v).trim() === '') return null;
+  const n = Number(String(v).trim().replace(',', '.'));
+  if (!(n >= 0 && n <= 200)) throw new Erro(422, 'Informe as horas de palestra em número, como 2 ou 1,5.');
+  return n ? Math.round(n * 10) / 10 : null;
+}
+
+// Dia e hora do lembrete: antes do evento e dentro do horário em que o painel envia.
+function conferirLembrete(d, mudou) {
+  if (!d.lembrete) return;
+  const data = new Date(`${d.lembrete}:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(d.lembrete) || Number.isNaN(data.getTime()) || data.toISOString().slice(0, 16) !== d.lembrete) {
+    throw new Erro(422, 'Informe o dia e a hora do lembrete.');
+  }
+  const dia = /^\d{4}-\d{2}-\d{2}/.exec(d.quando || '')?.[0];
+  if (!dia) throw new Erro(422, 'Informe a data do evento antes de marcar o lembrete.');
+  if (d.quando.length >= 16 ? d.lembrete >= d.quando.slice(0, 16) : d.lembrete.slice(0, 10) > dia) {
+    throw new Erro(422, 'O lembrete precisa sair antes de o evento começar.');
+  }
+  const [de, ate] = whats.janela();
+  const hora = Number(d.lembrete.slice(11, 13));
+  if (hora < de || hora >= ate) throw new Erro(422, `Escolha um horário do lembrete entre ${de}h e ${ate}h.`);
+  if (mudou && d.lembrete.slice(0, 10) < diaEm(new Date())) throw new Erro(422, 'O dia escolhido para o lembrete já passou.');
 }
 
 const RESUMO_EVENTO = `
   select e.*,
     (select count(*)::int from participacoes p where p.evento_id = e.id and p.status = 'ativo') as inscritos,
+    (select count(*)::int from participacoes p where p.evento_id = e.id and p.status = 'espera') as em_espera,
     (select count(*)::int from participacoes p where p.evento_id = e.id and p.status = 'ativo' and p.checkin_em is not null) as presentes,
     (select count(*)::int from participacoes p where p.evento_id = e.id and p.status = 'ativo' and p.checkin_em is not null and ${ASSOC}) as associados_presentes
   from eventos e`;
@@ -359,6 +410,7 @@ async function eventoPorId(id) {
   if (!ev) throw new Erro(404, 'Evento não encontrado.');
   delete ev.segredo;
   ev.tema = await temaDe(ev.parceiro_id);
+  ev.lembrete = lembreteDe(ev);
   return ev;
 }
 
@@ -367,12 +419,13 @@ app.get('/api/eventos', equipe, async (req, res) => {
 });
 app.post('/api/eventos', admin, async (req, res) => {
   const d = dadosEvento(req.body);
+  conferirLembrete(d, true);
   await conferirParceiro(d);
   let slug = slugDe(d.nome);
   for (let i = 2; (await q('select 1 as ok from eventos where slug = $1', [slug])).length; i++) slug = `${slugDe(d.nome)}-${i}`;
   const [ev] = await q(
-    'insert into eventos (slug, nome, tipo, quando, local, descricao, cota_associado, segredo, parceiro_id) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id',
-    [slug, d.nome, d.tipo, d.quando, d.local, d.descricao, d.cota, novoToken(), d.parceiro],
+    'insert into eventos (slug, nome, tipo, quando, local, descricao, cota_associado, segredo, parceiro_id, lembrete_em, carga_horaria, vagas) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id',
+    [slug, d.nome, d.tipo, d.quando, d.local, d.descricao, d.cota, novoToken(), d.parceiro, d.lembrete, d.horas, d.vagas],
   );
   res.json(await eventoPorId(ev.id));
 });
@@ -381,10 +434,27 @@ app.patch('/api/eventos/:id', admin, async (req, res) => {
   const atual = await eventoPorId(req.params.id);
   const d = dadosEvento({ ...atual, ...req.body, tipo: atual.tipo });
   const abertas = typeof req.body?.inscricoes_abertas === 'boolean' ? req.body.inscricoes_abertas : atual.inscricoes_abertas;
+  // Mudou a data do evento sem marcar outro lembrete: o lembrete volta para a véspera.
+  const novaData = d.quando !== atual.quando;
+  if (novaData && req.body?.lembrete_em === undefined) d.lembrete = null;
+  const novoLembrete = d.lembrete !== atual.lembrete_em;
+  if (novoLembrete || novaData) conferirLembrete(d, novoLembrete);
   await conferirParceiro(d);
-  await q('update eventos set nome=$1, quando=$2, local=$3, descricao=$4, inscricoes_abertas=$5, cota_associado=$6, parceiro_id=$7 where id=$8', [
-    d.nome, d.quando, d.local, d.descricao, abertas, d.cota, d.parceiro, atual.id,
+  await q('update eventos set nome=$1, quando=$2, local=$3, descricao=$4, inscricoes_abertas=$5, cota_associado=$6, parceiro_id=$7, lembrete_em=$8, carga_horaria=$9, vagas=$10 where id=$11', [
+    d.nome, d.quando, d.local, d.descricao, abertas, d.cota, d.parceiro, d.lembrete, d.horas, d.vagas, atual.id,
   ]);
+  // Abriu mais vagas: chama quem está esperando.
+  if (d.vagas !== atual.vagas) await preencherVagas(atual.id, req.usuario.nome);
+  // Lembrete que ainda não saiu volta a ser calculado com a nova data. O antigo fica no registro.
+  if (novoLembrete || novaData) {
+    for (const fila of ['emails', 'whats']) {
+      await q(`update ${fila} set status = 'descartado', chave = chave || ':antes:' || id,
+          erro = case when status = 'pendente' then $2 else erro end
+        where tipo = 'lembrete' and status in ('pendente', 'descartado') and chave not like '%:antes:%'
+          and participacao_id in (select id from participacoes where evento_id = $1)`,
+      [atual.id, `Data alterada por ${req.usuario.nome} antes do envio`]);
+    }
+  }
   res.json(await eventoPorId(atual.id));
 });
 
@@ -414,6 +484,9 @@ function fichaPortaria(p) {
   if (p.status === 'cancelado') {
     situacao = 'bloqueado';
     alertas.push('Ingresso CANCELADO. Não liberar a entrada.');
+  } else if (p.status === 'espera') {
+    situacao = 'bloqueado';
+    alertas.push('Está na LISTA DE ESPERA, sem vaga confirmada.');
   } else if (p.checkin_em) {
     situacao = 'usado';
     const hora = new Date(p.checkin_em).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
@@ -508,6 +581,7 @@ app.get('/api/eventos/:id/cota', admin, async (req, res) => {
 app.post('/api/eventos/:id/ingressos', admin, async (req, res) => {
   const ev = await eventoPorId(req.params.id);
   if (ev.tipo !== 'ingresso') throw new Erro(422, 'Este evento é de inscrição aberta, não de ingresso.');
+  if (await lotado(q, ev.id)) throw new Erro(422, `As ${ev.vagas} vagas já foram emitidas. Aumente as vagas em Editar evento para emitir mais.`);
   const d = validarPessoa(req.body?.titular);
   const categoria = req.body?.categoria;
   if (!['associado', 'nao_associado'].includes(categoria)) throw new Erro(422, 'Escolha a categoria do ingresso.');
@@ -557,7 +631,7 @@ app.post('/api/participantes/:id/checkin', equipe, async (req, res) => {
     [Number(req.params.id) || 0, req.usuario.id],
   );
   const p = await participante(req.params.id);
-  if (!ok) throw new Erro(409, p.status === 'cancelado' ? 'Ingresso cancelado.' : 'A presença já tinha sido confirmada.');
+  if (!ok) throw new Erro(409, p.status === 'cancelado' ? 'Ingresso cancelado.' : p.status === 'espera' ? 'Está na lista de espera: dê a vaga antes.' : 'A presença já tinha sido confirmada.');
   res.json(fichaPortaria(p));
 });
 app.post('/api/participantes/:id/desfazer-checkin', admin, async (req, res) => {
@@ -570,6 +644,14 @@ app.post('/api/participantes/:id/desfazer-checkin', admin, async (req, res) => {
 app.post('/api/participantes/:id/cancelar', admin, async (req, res) => {
   const p = await participante(req.params.id);
   await q(`update participacoes set status = 'cancelado' where id = $1`, [p.id]);
+  // Vaga liberada vai para o primeiro da espera.
+  if (p.status === 'ativo') await preencherVagas(p.evento_id, req.usuario.nome);
+  res.json(fichaPortaria(await participante(p.id)));
+});
+// A equipe chama alguém da espera, mesmo com o evento lotado (decisão de quem está na portaria).
+app.post('/api/participantes/:id/dar-vaga', equipe, async (req, res) => {
+  const p = await participante(req.params.id);
+  if (!(await darVaga(p.id, req.usuario.nome))) throw new Erro(409, 'Esta pessoa não está na lista de espera.');
   res.json(fichaPortaria(await participante(p.id)));
 });
 app.post('/api/participantes/:id/resetar-foto', admin, async (req, res) => {
@@ -621,11 +703,6 @@ app.get('/api/eventos/:id/exportar.csv', admin, async (req, res) => {
     `select ${COLUNAS_LISTA}, ${CAMPOS} from participacoes p where p.evento_id = $1 order by p.nome`,
     [ev.id],
   );
-  const celula = (v) => {
-    let s = v == null ? '' : String(v);
-    if (/^[=+\-@\t]/.test(s)) s = `'${s}`; // evita fórmula maliciosa ao abrir no Excel
-    return `"${s.replace(/"/g, '""')}"`;
-  };
   const hora = (d) => (d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '');
   const cab = ['Nome', 'CPF', 'Empresa', 'CNPJ', 'Celular', 'E-mail', 'SUSEP', 'Associado', 'Categoria', 'Associação usada', 'Documento da associação', 'Acompanhante', 'Comprador', 'Status', 'Presença', 'Presença por'];
   const corpo = linhas.map((p) =>
@@ -633,10 +710,10 @@ app.get('/api/eventos/:id/exportar.csv', admin, async (req, res) => {
       p.categoria === 'associado' ? 'Associado' : p.categoria === 'nao_associado' ? 'Não associado' : '',
       p.associacao_nome, p.associacao_doc, p.categoria === 'associado' ? (p.acompanhante ? 'Sim' : 'Não') : '',
       p.comprador_nome, p.status, hora(p.checkin_em),
-      { portaria: 'Recepção', entrada: 'QR da entrada', inscricao: 'Inscrição no local' }[p.checkin_via] || ''].map(celula).join(';'),
+      { portaria: 'Recepção', entrada: 'QR da entrada', inscricao: 'Inscrição no local' }[p.checkin_via] || ''].map(celulaCsv).join(';'),
   );
   res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${ev.slug}.csv"` });
-  res.send('﻿' + [cab.map(celula).join(';'), ...corpo].join('\r\n'));
+  res.send('﻿' + [cab.map(celulaCsv).join(';'), ...corpo].join('\r\n'));
 });
 
 app.get('/api/qr', equipe, async (req, res) => {
@@ -1138,7 +1215,7 @@ app.post('/api/avisos/assinar', equipe, async (req, res) => {
 });
 app.post('/api/publico/convite/:token/avisos', limite(120), async (req, res) => {
   const p = await conviteDe(req.params.token);
-  if (p.status !== 'ativo') throw new Erro(403, 'Este ingresso foi cancelado.');
+  if (p.status !== 'ativo') throw new Erro(403, p.status === 'espera' ? 'Você ainda está na lista de espera.' : 'Este ingresso foi cancelado.');
   await guardarAssinatura(req.body?.assinatura, { participacao: p.id });
   res.json({ ok: true });
 });
@@ -1164,7 +1241,10 @@ app.post('/api/eventos/:id/aviso', admin, async (req, res) => {
   const titulo = texto(req.body?.titulo, 60);
   const mensagem = texto(req.body?.mensagem, 180);
   if (titulo.length < 3 || mensagem.length < 3) throw new Erro(422, 'Escreva o título e a mensagem do aviso.');
-  res.json(await avisarParticipantes(ev.id, { titulo, mensagem }));
+  const r = await avisarParticipantes(ev.id, { titulo, mensagem });
+  await q('insert into avisos_enviados (evento_id, titulo, mensagem, enviados, falhas, pedido_por) values ($1,$2,$3,$4,$5,$6)',
+    [ev.id, titulo, mensagem, r.enviados, r.falhas, req.usuario.nome]);
+  res.json(r);
 });
 
 // ---------- E-mails (Resend) ----------
@@ -1190,7 +1270,7 @@ app.post('/api/participantes/:id/email', admin, async (req, res) => {
   if (p.status !== 'ativo') throw new Erro(409, 'Inscrição cancelada não recebe e-mail.');
   if (!p.email) throw new Erro(422, 'Esta pessoa não tem e-mail cadastrado.');
   if (!emailLigado()) throw new Erro(409, 'O envio de e-mail ainda não está configurado neste painel.');
-  await enfileirarConfirmacao(p.id, { reenvio: true });
+  await enfileirarConfirmacao(p.id, { reenvio: true, por: req.usuario.nome });
   res.json({ ok: true });
 });
 // Mostra como o e-mail vai ficar, sem enviar nada.
@@ -1203,6 +1283,16 @@ app.get('/api/participantes/:id/email-previa', admin, async (req, res) => {
 
 // ---------- Depois do evento ----------
 rotasPosEvento(app, { admin, eventoPorId, limite });
+
+// ---------- Comunicação: régua, modelos e registro ----------
+rotasComunicacao(app, { admin, eventoPorId, urlBase });
+
+// ---------- Início, resultados e banco de pessoas ----------
+rotasResultados(app, { admin, associado: ASSOC });
+
+// ---------- Programação, avaliação, custos e visitas ----------
+rotasDoEvento(app, { admin, equipe, eventoPorId, conviteDe, limite });
+rotasVisitas(app, { admin, equipe });
 
 // ---------- WhatsApp ----------
 // Mensagem pronta para a equipe copiar ou abrir no WhatsApp (funciona mesmo sem o envio automático).

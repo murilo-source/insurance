@@ -1,11 +1,12 @@
 // E-mails aos inscritos, enviados pelo Resend (https://resend.com): confirmação logo depois da
-// inscrição (ou da emissão do ingresso), lembrete na véspera e agradecimento depois do evento.
+// inscrição (ou da emissão do ingresso), lembrete no dia marcado no evento e agradecimento depois dele.
 // Os e-mails entram numa fila no banco; se o envio falhar, o painel tenta de novo.
 // Ligado só quando RESEND_API_KEY, EMAIL_REMETENTE e URL_PUBLICA estão definidos.
 import crypto from 'node:crypto';
 import { q } from './db.js';
 import { certificadoDe } from './certificado.js';
-import { FUSO, diaEm, horaEm, somarDia } from './datas.js';
+import { diaEm, jaComecou } from './datas.js';
+import { lembretesDevidos } from './lembretes.js';
 import { montarEmail as desenhar, lerAgradecimento, exemploDe } from './email-modelos.js';
 
 const MAX_TENTATIVAS = 6;
@@ -25,7 +26,7 @@ export const montarEmail = (tipo, d, agora = new Date(), base = site()) => desen
 // Dados do evento com o parceiro que dá o apoio (para o logo no e-mail).
 export async function eventoParaEmail(eventoId) {
   const [e] = await q(
-    `select e.id, e.nome, e.quando, e.local, e.tipo, e.agradecimento, e.parceiro_id, x.nome as parceiro_nome, (x.logo is not null) as parceiro_logo
+    `select e.id, e.nome, e.quando, e.local, e.tipo, e.agradecimento, e.lembrete_em, e.parceiro_id, x.nome as parceiro_nome, (x.logo is not null) as parceiro_logo
      from eventos e left join parceiros x on x.id = e.parceiro_id where e.id = $1`,
     [eventoId],
   );
@@ -36,7 +37,7 @@ export async function eventoParaEmail(eventoId) {
 
 export async function dadosDoEmail(participacaoId) {
   const [d] = await q(
-    `select p.id, p.nome, p.email, p.token, p.status, (p.foto is not null) as tem_foto,
+    `select p.id, p.nome, p.email, p.token, p.status, p.promovido_em, (p.foto is not null) as tem_foto,
        p.checkin_em, e.id as ev_id, e.nome as ev_nome, e.quando as ev_quando, e.local as ev_local, e.tipo as ev_tipo,
        e.agradecimento as ev_agradecimento, e.parceiro_id, x.nome as parceiro_nome, (x.logo is not null) as parceiro_logo
      from participacoes p join eventos e on e.id = p.evento_id left join parceiros x on x.id = e.parceiro_id where p.id = $1`,
@@ -50,7 +51,7 @@ export async function dadosDoEmail(participacaoId) {
 const marca = (token) => crypto.createHash('sha256').update(token).digest('hex').slice(0, 16);
 
 // Põe a confirmação na fila. "reenvio" (feito pela equipe) ignora o limite por endereço.
-export async function enfileirarConfirmacao(participacaoId, { reenvio = false } = {}) {
+export async function enfileirarConfirmacao(participacaoId, { reenvio = false, por = null } = {}) {
   const d = await dadosDoEmail(participacaoId);
   if (!d?.email) return false;
   if (!reenvio) {
@@ -62,29 +63,21 @@ export async function enfileirarConfirmacao(participacaoId, { reenvio = false } 
   }
   const chave = `confirmacao:${d.id}:${marca(d.token)}${reenvio ? `:${Date.now()}` : ''}`;
   const novo = await q(
-    `insert into emails (participacao_id, tipo, para, chave) values ($1, 'confirmacao', $2, $3) on conflict (chave) do nothing returning id`,
-    [d.id, d.email, chave],
+    `insert into emails (participacao_id, tipo, para, chave, pedido_por) values ($1, 'confirmacao', $2, $3, $4) on conflict (chave) do nothing returning id`,
+    [d.id, d.email, chave, por],
   );
   if (novo.length) agendarEnvio();
   return Boolean(novo.length);
 }
 
-// Na véspera (a partir da hora marcada), põe o lembrete de quem se inscreveu antes daquele dia.
+// No dia e hora marcados no evento, põe na fila o lembrete de quem se inscreveu até ali.
 export async function enfileirarLembretes(agora = new Date()) {
-  if (horaEm(agora) < Number(process.env.EMAIL_HORA_LEMBRETE ?? 9)) return 0;
-  const hoje = diaEm(agora);
-  const amanha = somarDia(hoje, 1);
-  const pessoas = await q(
-    `select p.id, p.email, p.token from participacoes p join eventos e on e.id = p.evento_id
-     where left(coalesce(e.quando, ''), 10) = $1 and p.status = 'ativo' and p.email is not null
-       and (p.criado_em at time zone '${FUSO}')::date < $2::date`,
-    [amanha, hoje],
-  );
   let novos = 0;
-  for (const p of pessoas) {
+  for (const p of await lembretesDevidos(agora)) {
+    if (!p.email) continue;
     const r = await q(
       `insert into emails (participacao_id, tipo, para, chave) values ($1, 'lembrete', $2, $3) on conflict (chave) do nothing returning id`,
-      [p.id, p.email, `lembrete:${p.id}:${marca(p.token)}:${amanha}`],
+      [p.id, p.email, `lembrete:${p.id}:${marca(p.token)}:${p.dia}`],
     );
     novos += r.length;
   }
@@ -92,13 +85,13 @@ export async function enfileirarLembretes(agora = new Date()) {
 }
 
 // Agradecimento a quem confirmou presença; cada pessoa recebe uma vez.
-export async function enfileirarAgradecimentos(eventoId) {
+export async function enfileirarAgradecimentos(eventoId, por = null) {
   const novos = await q(
-    `insert into emails (participacao_id, tipo, para, chave)
-     select id, 'agradecimento', email, 'agradecimento:' || id || ':' || left(token, 12) from participacoes
+    `insert into emails (participacao_id, tipo, para, chave, pedido_por)
+     select id, 'agradecimento', email, 'agradecimento:' || id || ':' || left(token, 12), $2::text from participacoes
      where evento_id = $1 and status = 'ativo' and checkin_em is not null and email is not null
      on conflict (chave) do nothing returning id`,
-    [eventoId],
+    [eventoId, por],
   );
   // O que tinha dado erro volta para a fila.
   const refeitos = await q(
@@ -180,9 +173,15 @@ export async function processarFila({ pausaMs = 600, agora = new Date() } = {}) 
       const d = await dadosDoEmail(item.participacao_id);
       const passou = d && String(d.ev_quando || '').slice(0, 10) && String(d.ev_quando).slice(0, 10) < diaEm(agora);
       const agradecimento = item.tipo === 'agradecimento';
-      const sobrou = agradecimento ? !d?.checkin_em : passou || (item.tipo === 'confirmacao' && item.velho);
-      if (!d?.email || d.status !== 'ativo' || sobrou) {
-        await mudar(item.id, 'descartado');
+      const sobrou = agradecimento ? !d?.checkin_em
+        : passou || (item.tipo === 'confirmacao' && item.velho) || (item.tipo === 'lembrete' && jaComecou(d?.ev_quando, agora));
+      const fora = d?.status === 'cancelado' || (d?.status === 'espera' && item.tipo !== 'confirmacao');
+      if (!d?.email || fora || sobrou) {
+        const motivo = !d?.email ? 'Sem e-mail cadastrado'
+          : fora ? 'Inscrição cancelada ou repassada'
+          : agradecimento ? 'Presença não confirmada'
+          : item.tipo === 'confirmacao' && item.velho && !passou ? 'Passou de 48 horas na fila' : 'O evento já tinha começado';
+        await mudar(item.id, 'descartado', motivo);
         continue;
       }
       const m = montarEmail(item.tipo, d, agora);
@@ -193,6 +192,7 @@ export async function processarFila({ pausaMs = 600, agora = new Date() } = {}) 
           const anexos = await anexosDe(d);
           if (anexos.length) corpo.attachments = anexos;
         }
+        await q('update emails set assunto = $2, para = $3 where id = $1', [item.id, m.assunto, d.email]);
         await enviar(corpo, item.chave);
         await mudar(item.id, 'enviado');
         enviados++;
@@ -227,7 +227,7 @@ const automatico = () => process.env.EMAIL_AUTOMATICO !== '0';
 function agendarEnvio() {
   if (automatico()) setImmediate(() => processarFila().catch((e) => console.error('fila de e-mail:', e.message)));
 }
-// A cada minuto: cria os lembretes da véspera e envia o que está na fila.
+// A cada minuto: cria os lembretes que chegaram na hora e envia o que está na fila.
 export function iniciarEmails() {
   if (!automatico()) return;
   const volta = async () => {

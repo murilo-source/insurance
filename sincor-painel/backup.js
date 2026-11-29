@@ -13,7 +13,8 @@ import { iniciar, q, tx } from './db.js';
 // Na ordem em que podem ser recriadas (quem é referenciado vem antes). Sessões ficam de fora.
 const TABELAS = ['config', 'usuarios', 'associados', 'parceiros', 'eventos', 'participacoes', 'transferencias', 'sorteios',
   'votacoes', 'vot_categorias', 'vot_candidatos', 'vot_eleitores', 'vot_cedulas', 'vot_votos', 'vot_contestacoes',
-  'push_assinaturas', 'emails', 'materiais', 'whats'];
+  'push_assinaturas', 'emails', 'materiais', 'whats', 'avisos_enviados',
+  'palestras', 'avaliacoes', 'lancamentos', 'visitas'];
 const SEM_NUMERO = ['config', 'vot_cedulas', 'vot_votos']; // tabelas sem coluna "id" automática
 
 export async function exportar() {
@@ -27,7 +28,7 @@ export async function exportar() {
 }
 
 export async function importar(copia) {
-  for (const t of ['usuarios', 'eventos', 'associados', 'votacoes']) {
+  for (const t of ['usuarios', 'eventos', 'associados', 'votacoes', 'visitas']) {
     const [r] = await q(`select count(*)::int as n from ${t}`);
     if (r.n) throw new Error('O banco de destino não está vazio. Restaure apenas em um banco novo.');
   }

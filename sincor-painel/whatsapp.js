@@ -1,6 +1,6 @@
 // WhatsApp do sindicato, pela Evolution API v2:
 //   a equipe conecta o número lendo um QR Code, e o painel envia a confirmação da inscrição
-//   e o lembrete no dia do evento, uma mensagem por vez, com intervalo.
+//   e o lembrete no dia marcado no evento, uma mensagem por vez, com intervalo.
 // Ligado quando EVOLUTION_URL e EVOLUTION_API_KEY estão definidos. A chave nunca vai para o navegador.
 //
 // Atenção: a conexão por QR Code não é a API oficial do WhatsApp. O intervalo e o limite por dia
@@ -8,7 +8,8 @@
 import crypto from 'node:crypto';
 import { q } from './db.js';
 import { Erro, soDigitos } from './validar.js';
-import { FUSO, diaEm, horaEm, horarioEm, quandoPorExtenso, proximidadeDe } from './datas.js';
+import { FUSO, diaEm, horaEm, quandoPorExtenso, proximidadeDe, jaComecou } from './datas.js';
+import { lembretesDevidos } from './lembretes.js';
 
 const MAX_TENTATIVAS = 3;
 const env = (nome, padrao) => process.env[nome] || padrao;
@@ -19,7 +20,6 @@ const site = () => String(process.env.URL_PUBLICA || '').replace(/\/$/, '');
 // Nunca menos de 60 segundos entre mensagens.
 export const intervaloSeg = () => Math.max(60, Number(env('WHATS_INTERVALO_SEG', 60)) || 60);
 export const limiteDia = () => Math.max(1, Number(env('WHATS_LIMITE_DIA', 300)) || 300);
-const horaLembrete = () => Number(env('WHATS_HORA_LEMBRETE', 8));
 // Janela em que o painel pode enviar (hora de início e de fim).
 export function janela() {
   const [de, ate] = env('WHATS_HORARIO', '8-21').split('-').map(Number);
@@ -32,10 +32,13 @@ export function textoMensagem(tipo, d, base, agora = new Date()) {
   const primeiro = String(d.nome).split(' ')[0];
   const ingresso = d.ev_tipo === 'ingresso';
   const link = `${base}/i/${d.token}`;
+  const espera = d.status === 'espera';
   const abertura = tipo === 'lembrete'
     ? `Olá, ${primeiro}! Passando para lembrar: o evento é ${proximidadeDe(d.ev_quando, agora)}.`
-    : ingresso ? `Olá, ${primeiro}! Seu ingresso foi emitido.` : `Olá, ${primeiro}! Sua inscrição está confirmada.`;
-  const instrucao = ingresso && !d.tem_foto
+    : espera ? `Olá, ${primeiro}! As vagas acabaram e você está na lista de espera. Se abrir uma, avisamos por aqui.`
+      : d.promovido_em ? `Olá, ${primeiro}! Abriu uma vaga e a sua inscrição está confirmada.`
+        : ingresso ? `Olá, ${primeiro}! Seu ingresso foi emitido.` : `Olá, ${primeiro}! Sua inscrição está confirmada.`;
+  const instrucao = espera ? 'Acompanhe a sua inscrição pelo link:' : ingresso && !d.tem_foto
     ? 'Abra o link e envie a sua selfie para liberar o QR Code de entrada:'
     : ingresso ? 'Seu ingresso com o QR Code de entrada (pessoal e de uso único):' : 'Seu convite com o QR Code para confirmar a presença:';
   return [
@@ -175,7 +178,7 @@ export async function resumo() {
   const [ultimo] = await q(`select erro from whats where erro is not null and status in ('erro','pendente') order by id desc limit 1`);
   const base = {
     configurado: whatsConfigurado(), instancia: instancia(), url_publica: Boolean(site()), ativo: cfg.ativo,
-    intervalo: intervaloSeg(), limite_dia: limiteDia(), janela: janela(), hora_lembrete: horaLembrete(),
+    intervalo: intervaloSeg(), limite_dia: limiteDia(), janela: janela(),
     ...c, ultimo_erro: ultimo?.erro ?? null,
   };
   if (!base.configurado) return { ...base, estado: 'nao_configurado', numero: null };
@@ -186,33 +189,26 @@ export async function resumo() {
 // ---------- Fila ----------
 const marca = (token) => crypto.createHash('sha256').update(token).digest('hex').slice(0, 16);
 
-export async function enfileirarWhats(participacaoId, tipo = 'confirmacao') {
+export async function enfileirarWhats(participacaoId, tipo = 'confirmacao', ocasiao = '') {
   if (!whatsConfigurado()) return false;
-  const [p] = await q(`select id, token, telefone from participacoes where id = $1 and status = 'ativo'`, [participacaoId]);
+  const [p] = await q(`select id, token, telefone from participacoes where id = $1 and status <> 'cancelado'`, [participacaoId]);
   if (!p?.telefone) return false;
   const novo = await q(
     `insert into whats (participacao_id, tipo, chave) values ($1, $2, $3) on conflict (chave) do nothing returning id`,
-    [p.id, tipo, `${tipo}:${p.id}:${marca(p.token)}`],
+    [p.id, tipo, `${tipo}:${p.id}:${marca(p.token)}${ocasiao ? `:${ocasiao}` : ''}`],
   );
   return Boolean(novo.length);
 }
 
-// No dia do evento, a partir da hora marcada: lembrete de quem se inscreveu antes de hoje e ainda não chegou.
+// No dia e hora marcados no evento, põe na fila o lembrete de quem se inscreveu até ali e ainda não chegou.
 export async function enfileirarLembretesWhats(agora = new Date()) {
-  if (!whatsConfigurado() || horaEm(agora) < horaLembrete()) return 0;
-  const hoje = diaEm(agora);
-  const pessoas = await q(
-    `select p.id, p.token from participacoes p join eventos e on e.id = p.evento_id
-     where left(coalesce(e.quando, ''), 10) = $1 and p.status = 'ativo' and p.telefone is not null
-       and p.checkin_em is null and (p.criado_em at time zone '${FUSO}')::date < $1::date
-       and (length(e.quando) < 16 or substr(e.quando, 12, 5) > $2)`,
-    [hoje, horarioEm(agora)],
-  );
+  if (!whatsConfigurado()) return 0;
   let novos = 0;
-  for (const p of pessoas) {
+  for (const p of await lembretesDevidos(agora)) {
+    if (!p.telefone || p.checkin_em) continue;
     const r = await q(
       `insert into whats (participacao_id, tipo, chave) values ($1, 'lembrete', $2) on conflict (chave) do nothing returning id`,
-      [p.id, `lembrete:${p.id}:${marca(p.token)}:${hoje}`],
+      [p.id, `lembrete:${p.id}:${marca(p.token)}:${p.dia}`],
     );
     novos += r.length;
   }
@@ -255,18 +251,22 @@ export async function passoDaFila({ agora = new Date(), sorteio = () => crypto.r
       );
       if (!item) return 'fila_vazia';
       [d] = await q(
-        `select p.nome, p.telefone, p.token, p.status, p.checkin_em, (p.foto is not null) as tem_foto,
+        `select p.nome, p.telefone, p.token, p.status, p.checkin_em, p.promovido_em, (p.foto is not null) as tem_foto,
            e.nome as ev_nome, e.quando as ev_quando, e.local as ev_local, e.tipo as ev_tipo
          from participacoes p join eventos e on e.id = p.evento_id where p.id = $1`,
         [item.participacao_id],
       );
       const dia = String(d?.ev_quando || '').slice(0, 10);
-      const comecou = item.tipo === 'lembrete'
-        && (dia !== diaEm(agora) || (d.ev_quando.length >= 16 && d.ev_quando.slice(11, 16) <= horarioEm(agora)) || d.checkin_em);
-      const inutil = !d?.telefone || d.status !== 'ativo' || (dia && dia < diaEm(agora)) || comecou
+      const comecou = item.tipo === 'lembrete' && (jaComecou(d?.ev_quando, agora) || d?.checkin_em);
+      const fora = d?.status === 'cancelado' || (d?.status === 'espera' && item.tipo !== 'confirmacao');
+      const inutil = !d?.telefone || fora || (dia && dia < diaEm(agora)) || comecou
         || (item.tipo === 'confirmacao' && item.velho);
       if (!inutil) break;
-      await mudar(item.id, 'descartado');
+      const motivo = !d?.telefone ? 'Sem celular cadastrado'
+        : fora ? 'Inscrição cancelada ou repassada'
+        : item.tipo === 'lembrete' && d.checkin_em ? 'Já tinha confirmado presença'
+        : item.tipo === 'confirmacao' && item.velho ? 'Passou de 48 horas na fila' : 'O evento já tinha começado';
+      await mudar(item.id, 'descartado', motivo);
     }
 
     const { estado, detalhe } = await estadoConexao();
@@ -276,9 +276,12 @@ export async function passoDaFila({ agora = new Date(), sorteio = () => crypto.r
     }
     // O próximo horário é gravado antes do envio: nem um reinício do servidor solta duas seguidas.
     await gravar({ proximo: agora.getTime() + (intervaloSeg() + sorteio()) * 1000 });
+    const numero = numeroBr(d.telefone);
+    const mensagem = textoMensagem(item.tipo, d, site(), agora);
+    await q('update whats set para = $2, texto = $3 where id = $1', [item.id, numero, mensagem]);
     await mudar(item.id, 'enviando');
     try {
-      await enviarTexto(numeroBr(d.telefone), textoMensagem(item.tipo, d, site(), agora));
+      await enviarTexto(numero, mensagem);
       await mudar(item.id, 'enviado');
       return 'enviado';
     } catch (e) {

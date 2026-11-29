@@ -29,6 +29,8 @@
     <div class="folha" id="folha" hidden><form id="form" class="miolo">
       <h2>Garanta seu lugar</h2>
       <p id="descricao" class="apoio">Leva menos de um minuto. Você recebe o convite com QR Code na hora.</p>
+      <div id="lotacao" class="nota atencao" hidden></div>
+      <div id="programacao"></div>
       <label class="campo">Nome completo
         <input type="text" name="nome" autocomplete="name" placeholder="Como está no documento" required>
       </label>
@@ -51,13 +53,13 @@
         <input type="checkbox" name="consentimento" required>
         <span>Autorizo o Sincor-GO a usar estes dados para organizar o evento, enviar a confirmação e o lembrete por e-mail e WhatsApp, confirmar minha presença e realizar os sorteios, com exibição do meu nome no telão caso eu seja sorteado.</span>
       </label>
-      <button class="cta" type="submit"><span>Confirmar inscrição</span><span id="ilha"></span></button>
+      <button class="cta" type="submit"><span id="rotulo-envio">Confirmar inscrição</span><span id="ilha"></span></button>
     </form></div>
   </main>
   <footer class="rodape">Evento oficial Sincor-GO</footer>
 </div>
 <script type="module">
-import { api, $, mascaras, dadosForm, cabecalhoEvento, ilha, icone } from '/comum.js';
+import { api, $, mascaras, dadosForm, cabecalhoEvento, ilha, icone, listaDaProgramacao } from '/comum.js';
 const codigo = new URLSearchParams(location.search).get('k'); // veio do QR da entrada
 const slug = decodeURIComponent(location.pathname.split('/')[2] || '');
 const aviso = $('#aviso');
@@ -74,6 +76,15 @@ try {
   if (ev.tipo !== 'aberto') mostrar('Este evento é somente com ingresso. Fale com o Sincor-GO.');
   else if (!ev.inscricoes_abertas) mostrar('As inscrições deste evento estão encerradas.');
   else $('#folha').hidden = false;
+  $('#programacao').innerHTML = listaDaProgramacao(ev.programacao);
+  if (ev.vagas_restantes === 0) {
+    $('#lotacao').textContent = 'As vagas acabaram. A sua inscrição entra na lista de espera e avisamos se abrir uma.';
+    $('#lotacao').hidden = false;
+    $('#rotulo-envio').textContent = 'Entrar na lista de espera';
+  } else if (ev.vagas_restantes !== null && ev.vagas_restantes <= 10) {
+    $('#lotacao').textContent = ev.vagas_restantes === 1 ? 'Resta 1 vaga.' : `Restam ${ev.vagas_restantes} vagas.`;
+    $('#lotacao').hidden = false;
+  }
 } catch (e) {
   $('#nome').textContent = 'Evento não encontrado';
   mostrar(e.message);

@@ -125,20 +125,27 @@ function convite(tipo, d, site, agora) {
   const lembrete = tipo === 'lembrete';
   const link = `${site}/i/${d.token}`;
   const proximidade = proximidadeDe(d.ev_quando, agora);
+  const espera = d.status === 'espera';
+  const vaga = !lembrete && !espera && Boolean(d.promovido_em);
   const assunto = lembrete
     ? `É ${proximidade}: ${d.ev_nome}`
-    : ingresso ? `Seu ingresso: ${d.ev_nome}` : `Inscrição confirmada: ${d.ev_nome}`;
-  const chapeu = lembrete ? 'Lembrete do evento' : ingresso ? 'Ingresso nominal' : 'Inscrição confirmada';
-  const titulo = lembrete ? `${primeiro}, é ${proximidade}!` : ingresso ? `${primeiro}, seu ingresso foi emitido` : `${primeiro}, seu lugar está garantido`;
+    : espera ? `Lista de espera: ${d.ev_nome}`
+      : vaga ? `Abriu uma vaga: ${d.ev_nome}` : ingresso ? `Seu ingresso: ${d.ev_nome}` : `Inscrição confirmada: ${d.ev_nome}`;
+  const chapeu = lembrete ? 'Lembrete do evento' : espera ? 'Lista de espera' : ingresso ? 'Ingresso nominal' : 'Inscrição confirmada';
+  const titulo = lembrete ? `${primeiro}, é ${proximidade}!`
+    : espera ? `${primeiro}, você está na lista de espera`
+      : vaga ? `${primeiro}, abriu uma vaga para você` : ingresso ? `${primeiro}, seu ingresso foi emitido` : `${primeiro}, seu lugar está garantido`;
   const abertura = lembrete
     ? 'Estamos esperando você. Confira os dados e deixe o seu convite à mão.'
-    : ingresso ? 'Guarde este e-mail: é por ele que você chega ao seu ingresso.' : 'Que bom ter você com a gente. Veja os dados do evento.';
-  const roteiro = faltaFoto
+    : espera ? 'As vagas deste evento acabaram. Se abrir uma, avisamos por este e-mail.'
+      : vaga ? 'A sua inscrição está confirmada. Veja os dados do evento.'
+        : ingresso ? 'Guarde este e-mail: é por ele que você chega ao seu ingresso.' : 'Que bom ter você com a gente. Veja os dados do evento.';
+  const roteiro = espera ? ['Não precisa fazer nada agora.', 'Se abrir uma vaga, você recebe a confirmação.', 'Sem a confirmação, a entrada não está garantida.'] : faltaFoto
     ? ['Abra o seu convite pelo botão abaixo.', 'Envie uma selfie: ela libera o QR Code do seu ingresso.', 'Na entrada, apresente o QR Code. O ingresso é pessoal e de uso único.']
     : ingresso
       ? ['Abra o seu convite pelo botão abaixo.', 'Na entrada, apresente o QR Code.', 'O ingresso é pessoal, intransferível e vale uma única vez.']
       : ['Abra o seu convite pelo botão abaixo.', 'Na recepção, mostre o QR Code para confirmar a presença.', 'Com a presença confirmada, você concorre aos sorteios.'];
-  const botaoTexto = faltaFoto ? 'Enviar minha foto' : 'Abrir meu convite';
+  const botaoTexto = espera ? 'Ver minha inscrição' : faltaFoto ? 'Enviar minha foto' : 'Abrir meu convite';
   const miolo = `${paragrafo(esc(abertura))}${cartaoEvento(d)}${passos(roteiro)}${botao(link, botaoTexto)}
 <p style="margin:14px 0 0;font-size:12px;line-height:1.5;color:#98a2b3;text-align:center">Se o botão não abrir, copie este endereço:<br><a href="${esc(link)}" style="color:#1a5296;word-break:break-all">${esc(link)}</a></p>`;
   const html = moldura({
@@ -164,13 +171,15 @@ function agradecimento(d, site) {
   const miolo = `${mensagem.split(/\n{2,}/).map((p) => paragrafo(esc(p).replace(/\n/g, '<br>'))).join('')}
 ${cartaoEvento(d)}
 ${links.length ? `${rotulo('Material da apresentação', '#a07a2a')}<div style="height:12px;font-size:0">&nbsp;</div>${links.map((m) => arquivo(m, m.url)).join('')}` : ''}
-${certificado ? blocoCertificado(certificado) : ''}`;
+${certificado ? blocoCertificado(certificado) : ''}
+<div style="height:18px;font-size:0">&nbsp;</div>
+${paragrafo('Conte para a gente o que achou. Leva menos de um minuto.', 'text-align:center')}${botao(`${site}/i/${d.token}#avaliar`, 'Avaliar o evento', { fundo: '#002e5d', cor: '#ffffff' })}`;
   const html = moldura({
     site, d, chapeu: 'Depois do evento', titulo, miolo,
     previa: links.length ? `O material de ${d.ev_nome} está aqui.` : mensagem.slice(0, 90),
     motivo: 'Você recebeu este e-mail porque confirmou presença neste evento do Sincor-GO. Os links são pessoais: não repasse.',
   });
-  const texto = [titulo, '', mensagem, '', ...links.map((m) => `${m.nome}: ${m.url}`), certificado ? `Certificado: ${certificado}` : null, '', 'Sincor-GO']
+  const texto = [titulo, '', mensagem, '', ...links.map((m) => `${m.nome}: ${m.url}`), certificado ? `Certificado: ${certificado}` : null, `Avaliar o evento: ${site}/i/${d.token}#avaliar`, '', 'Sincor-GO']
     .filter((l) => l !== null).join('\n');
   return { assunto, html, texto };
 }
@@ -179,5 +188,5 @@ ${certificado ? blocoCertificado(certificado) : ''}`;
 export const exemploDe = (ev, materiais = []) => ({
   nome: 'Maria Exemplo da Silva', token: 'exemplo', tem_foto: false, checkin_em: new Date(),
   ev_id: ev.id, ev_nome: ev.nome, ev_quando: ev.quando || `${diaEm(new Date())}T19:00`, ev_local: ev.local, ev_tipo: ev.tipo,
-  ev_agradecimento: ev.agradecimento, parceiro_id: ev.parceiro_id, parceiro_nome: ev.parceiro_nome, parceiro_logo: ev.parceiro_logo, materiais,
+  ev_agradecimento: ev.agradecimento, ev_lembrete_em: ev.lembrete_em, parceiro_id: ev.parceiro_id, parceiro_nome: ev.parceiro_nome, parceiro_logo: ev.parceiro_logo, materiais,
 });

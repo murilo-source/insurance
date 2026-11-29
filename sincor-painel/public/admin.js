@@ -1,4 +1,8 @@
 import { api, esc, $, fmtCpf, fmtDoc, fmtTel, fmtQuando, fmtHora, mascaras, dadosForm, contraste, registrarApp, temAvisos, iphoneSemAvisos, assinaturaAtual, ativarAvisos } from '/comum.js';
+import { telaComunicacao, cabecalhoComunicacao, previaDeEmail } from '/comunicacao.js';
+import { telaInicio, telaResultados, telaPessoas } from '/resultados.js';
+import { abaProgramacao, abaAvaliacoes, abaFinanceiro } from '/evento-extras.js';
+import { telaVisitas } from '/visitas.js';
 registrarApp();
 
 const tela = $('#tela');
@@ -203,6 +207,13 @@ async function telaEventos() {
           <label>Data e hora <input type="datetime-local" name="quando"></label>
           <label>Local <input type="text" name="local"></label>
         </div>
+        <label>Enviar o lembrete de presença em <input type="datetime-local" name="lembrete_em"></label>
+        <p class="pequeno suave" style="margin:-6px 0 14px">Vai por e-mail e WhatsApp. Já vem na véspera às 9h; mude para o dia que preferir. A confirmação da inscrição sai na hora.</p>
+        <div class="grade">
+          <label>Horas de palestra <input type="text" name="carga_horaria" inputmode="decimal" placeholder="Ex.: 2"></label>
+          <label>Vagas <input type="text" name="vagas" inputmode="numeric" placeholder="Sem limite"></label>
+        </div>
+        <p class="pequeno suave" style="margin:-6px 0 14px">As horas entram nos resultados e no certificado. Com limite de vagas, quem chega depois vai para a lista de espera.</p>
         <label>Descrição <span class="opcional">(aparece na página de inscrição)</span><textarea name="descricao" rows="2"></textarea></label>
         <label>Parceiro do evento <span class="opcional">(define logo e cores da inscrição, do convite e do telão)</span>
           <select name="parceiro_id">${opcoesParceiro(parceiros)}</select>
@@ -214,7 +225,15 @@ async function telaEventos() {
         <div class="linha"><button class="botao" type="submit">Criar evento</button>
         <button class="botao claro" type="button" onclick="this.closest('dialog').close()">Cancelar</button></div>
       </form>`);
-    $('#f-evento').tipo.addEventListener('change', (e) => { $('#campo-cota').hidden = e.target.value !== 'ingresso'; });
+    const f = $('#f-evento');
+    f.tipo.addEventListener('change', (e) => { $('#campo-cota').hidden = e.target.value !== 'ingresso'; });
+    // O lembrete acompanha a data do evento (véspera às 9h) até a pessoa escolher outro dia.
+    let escolheu = false;
+    f.lembrete_em.addEventListener('input', () => { escolheu = Boolean(f.lembrete_em.value); });
+    f.quando.addEventListener('input', () => {
+      if (!escolheu) f.lembrete_em.value = vesperaDe(f.quando.value);
+      f.lembrete_em.max = f.quando.value;
+    });
     aoEnviar($('#f-evento'), async (d) => {
       const ev = await api('/api/eventos', { body: d });
       janela.close();
@@ -236,12 +255,14 @@ async function telaEvento(id) {
       </div>
       <div class="linha">
         <a class="botao" href="/admin/portaria/${ev.id}" target="_blank" rel="noopener">Abrir portaria</a>
+        ${ehAdmin() ? '<button type="button" class="botao claro" id="editar-evento">Editar evento</button>' : ''}
         ${ev.tipo === 'aberto' ? `<a class="botao claro" href="/admin/entrada/${ev.id}" target="_blank" rel="noopener">QR de presença na entrada</a>` : ''}
         ${ehAdmin() ? `<a class="botao claro" href="/admin/sorteio/${ev.id}" target="_blank" rel="noopener">Abrir sorteio no telão</a>` : ''}
       </div>
     </div>
     <div class="numeros" style="margin:16px 0">
-      <div class="numero"><b>${ev.inscritos}</b><span>${ev.tipo === 'ingresso' ? 'ingressos ativos' : 'inscritos'}</span></div>
+      <div class="numero"><b>${ev.inscritos}</b><span>${ev.tipo === 'ingresso' ? 'ingressos ativos' : 'inscritos'}</span>${ev.vagas ? `<small>de ${ev.vagas} vagas</small>` : ''}</div>
+      ${ev.em_espera ? `<div class="numero"><b>${ev.em_espera}</b><span>na lista de espera</span></div>` : ''}
       <div class="numero"><b>${ev.presentes}</b><span>presentes</span></div>
       <div class="numero"><b>${ev.associados_presentes}</b><span>associados presentes</span></div>
     </div>
@@ -272,11 +293,13 @@ async function telaEvento(id) {
           <button class="botao claro" id="salvar-cota">Salvar cota</button>` : ''}
         <a class="pequeno" href="#/parceiros">Cadastrar parceiros</a>
       </div>` : ''}
+    ${ehAdmin() ? cartaoLembrete(ev) : ''}
     ${ehAdmin() ? '<div id="comunicacao"></div>' : ''}
     <div class="abas">
       <button data-aba="lista" class="ativo">${ev.tipo === 'ingresso' ? 'Ingressos' : 'Inscritos'}</button>
       ${ev.tipo === 'ingresso' && ehAdmin() ? '<button data-aba="venda">Emitir ingresso</button>' : ''}
-      ${ehAdmin() ? '<button data-aba="pos">Depois do evento</button>' : ''}
+      <button data-aba="programa">Programação</button>
+      ${ehAdmin() ? '<button data-aba="pos">Depois do evento</button><button data-aba="avaliacoes">Avaliações</button><button data-aba="financeiro">Custos e patrocínio</button>' : ''}
     </div>
     <div id="aba"></div>`;
 
@@ -297,7 +320,22 @@ async function telaEvento(id) {
     $('#cota').value = r.cota_associado;
     e.target.textContent = 'Cota salva';
   });
-  const abas = { lista: () => abaLista(ev), venda: () => abaVenda(ev), pos: () => abaPosEvento(ev) };
+  $('#editar-evento')?.addEventListener('click', () => formEditar(ev));
+  const formLembrete = $('#f-lembrete');
+  if (formLembrete) {
+    aoEnviar(formLembrete, async (d) => {
+      await api(`/api/eventos/${ev.id}`, { method: 'PATCH', body: { lembrete_em: d.lembrete_em || null } });
+      await telaEvento(id);
+      const salvo = $('#lembrete-salvo');
+      if (salvo) salvo.hidden = false;
+    });
+  }
+  const abas = {
+    lista: () => abaLista(ev), venda: () => abaVenda(ev), pos: () => abaPosEvento(ev),
+    // A portaria vê a programação; só o administrador altera.
+    programa: () => (ehAdmin() ? abaProgramacao($('#aba'), ev) : programacaoSimples(ev)),
+    avaliacoes: () => abaAvaliacoes($('#aba'), ev), financeiro: () => abaFinanceiro($('#aba'), ev),
+  };
   for (const b of tela.querySelectorAll('.abas button')) {
     b.addEventListener('click', () => {
       tela.querySelectorAll('.abas button').forEach((x) => x.classList.toggle('ativo', x === b));
@@ -306,6 +344,66 @@ async function telaEvento(id) {
   }
   if (ehAdmin()) cartaoComunicacao(ev);
   abaLista(ev);
+}
+
+async function programacaoSimples(ev) {
+  const d = await api(`/api/eventos/${ev.id}/programacao`);
+  $('#aba').innerHTML = `<div class="cartao">${d.itens.length
+    ? `<ul class="lista-simples">${d.itens.map((i) => `<li><span><b>${esc(i.titulo)}</b><br><span class="pequeno suave">${esc([i.palestrante, i.apresentacao].filter(Boolean).join(' · '))}</span></span><span>${esc([i.inicio, i.fim].filter(Boolean).join(' – '))}</span></li>`).join('')}</ul>`
+    : '<p class="suave" style="margin:0">Programação ainda não cadastrada.</p>'}</div>`;
+}
+
+// Muda os dados principais do evento.
+function formEditar(ev) {
+  abrirJanela(`
+    <form id="f-editar">
+      <h2>Editar evento</h2>
+      <label>Nome do evento <input type="text" name="nome" value="${esc(ev.nome)}" required></label>
+      <div class="grade">
+        <label>Data e hora <input type="datetime-local" name="quando" value="${esc(ev.quando || '')}"></label>
+        <label>Local <input type="text" name="local" value="${esc(ev.local || '')}"></label>
+      </div>
+      <div class="grade">
+        <label>Horas de palestra <input type="text" name="carga_horaria" inputmode="decimal" value="${esc(String(ev.carga_horaria ? Number(ev.carga_horaria) : '').replace('.', ','))}"></label>
+        <label>Vagas <input type="text" name="vagas" inputmode="numeric" placeholder="Sem limite" value="${esc(ev.vagas || '')}"></label>
+      </div>
+      <label>Descrição <textarea name="descricao" rows="2">${esc(ev.descricao || '')}</textarea></label>
+      <p class="pequeno suave">Se a data mudar, o lembrete volta para a véspera às 9h. Quem já recebeu o convite não é avisado sozinho.</p>
+      <div class="aviso erro aviso-form" hidden></div>
+      <div class="linha"><button class="botao" type="submit">Salvar</button>
+        <button class="botao claro" type="button" onclick="this.closest('dialog').close()">Cancelar</button></div>
+    </form>`);
+  aoEnviar($('#f-editar'), async (d) => {
+    await api(`/api/eventos/${ev.id}`, { method: 'PATCH', body: d });
+    janela.close();
+    telaEvento(ev.id);
+  });
+}
+
+// Véspera do evento às 9h, no formato do campo de data e hora.
+function vesperaDe(quando) {
+  const dia = /^\d{4}-\d{2}-\d{2}/.exec(quando || '')?.[0];
+  if (!dia) return '';
+  return `${new Date(Date.parse(`${dia}T12:00:00Z`) - 864e5).toISOString().slice(0, 10)}T09:00`;
+}
+
+// Dia e hora em que sai o lembrete de presença deste evento.
+function cartaoLembrete(ev) {
+  if (!ev.lembrete) return '';
+  return `
+    <form class="cartao" id="f-lembrete">
+      <h3 style="margin-bottom:6px">Lembrete de presença</h3>
+      <div class="linha" style="align-items:flex-end">
+        <label style="flex:1;min-width:220px;margin:0">Enviar em
+          <input type="datetime-local" name="lembrete_em" value="${esc(ev.lembrete)}" max="${esc(ev.quando)}" required>
+        </label>
+        <button class="botao claro" type="submit">Salvar</button>
+        <span class="selo verde" id="lembrete-salvo" hidden>Salvo</span>
+      </div>
+      <p class="pequeno suave" style="margin:8px 0 0">${ev.lembrete_em ? 'Data escolhida pela organização.' : 'Sem escolha: sai na véspera às 9h.'}
+        Vai por e-mail e WhatsApp a quem se inscreveu até esse horário.</p>
+      <div class="aviso erro aviso-form" hidden></div>
+    </form>`;
 }
 
 // Situação dos e-mails do evento e envio de aviso para o celular dos participantes.
@@ -317,55 +415,33 @@ async function cartaoComunicacao(ev) {
     <div class="cartao">
       <div class="linha entre">
         <div style="flex:1;min-width:220px">
-          <h3 style="margin-bottom:6px">E-mails aos inscritos</h3>
+          <h3 style="margin-bottom:6px">Comunicação com os inscritos</h3>
           <div class="linha" style="gap:6px">
             ${e.ligado ? `<span class="selo verde">${e.enviados} enviados</span>${e.pendentes ? `<span class="selo ouro">${e.pendentes} na fila</span>` : ''}${e.erros ? `<span class="selo vermelho">${e.erros} com erro</span>` : ''}`
               : '<span class="selo vermelho">Envio não configurado</span>'}
             ${e.sem_email ? `<span class="selo">${e.sem_email} sem e-mail</span>` : ''}
           </div>
-          <div class="pequeno suave" style="margin-top:6px">${e.ligado ? 'Confirmação na inscrição e lembrete na véspera.' : 'Falta informar a chave do Resend, o remetente e o endereço do painel no servidor.'}
+          <div class="pequeno suave" style="margin-top:6px">${e.ligado ? 'Confirmação na inscrição e lembrete no dia marcado acima.' : 'Falta informar a chave do Resend, o remetente e o endereço do painel no servidor.'}
             ${e.ultimo_erro ? `<br>Último erro: ${esc(e.ultimo_erro)}` : ''}</div>
         </div>
         <div class="linha">
-          <button class="botao claro mini" id="ver-modelos">Ver os e-mails</button>
+          <a class="botao mini" href="#/comunicacao/${ev.id}">Régua, textos e registro</a>
           <button class="botao claro mini" id="enviar-aviso">Enviar aviso no celular</button>
         </div>
       </div>
     </div>`;
   $('#enviar-aviso').addEventListener('click', () => formAviso(ev));
-  $('#ver-modelos').addEventListener('click', () => verEmails(ev, 'confirmacao', e.ligado));
 }
 
 // Mostra como cada e-mail vai chegar, com dados de exemplo.
-const MODELOS = [['confirmacao', 'Confirmação'], ['lembrete', 'Lembrete'], ['agradecimento', 'Agradecimento']];
 function verEmails(ev, inicial, ligado) {
   abrirJanela(`
-    <div class="linha entre"><h2 style="margin:0">Como o e-mail chega</h2><button class="botao claro mini" id="fechar-modelos">Fechar</button></div>
-    <div class="abas" style="margin:12px 0">${MODELOS.map(([t, r]) => `<button type="button" data-modelo="${t}">${r}</button>`).join('')}</div>
-    <iframe id="modelo" class="modelo-email" title="Prévia do e-mail" sandbox="allow-same-origin"></iframe>
-    <div class="linha" style="margin-top:12px">${ligado ? '<button class="botao claro mini" id="teste-email">Enviar teste para o meu e-mail</button>' : '<span class="pequeno suave">Prévia com dados de exemplo. O envio ainda não está configurado.</span>'}<span id="res-teste-email" class="pequeno"></span></div>`);
+    <div class="linha entre" style="margin-bottom:12px"><h2 style="margin:0">Como o e-mail chega</h2><button class="botao claro mini" id="fechar-modelos">Fechar</button></div>
+    <div id="previa-janela"></div>`);
   janela.classList.add('larga');
   janela.addEventListener('close', () => janela.classList.remove('larga'), { once: true });
-  let atual = inicial;
-  const mostrar = async (tipo) => {
-    atual = tipo;
-    dentro.querySelectorAll('[data-modelo]').forEach((b) => b.classList.toggle('ativo', b.dataset.modelo === tipo));
-    $('#res-teste-email').textContent = '';
-    const r = await fetch(`/api/eventos/${ev.id}/email-previa?tipo=${tipo}`);
-    if (atual === tipo && $('#modelo')) $('#modelo').srcdoc = r.ok ? await r.text() : '<p>Não consegui montar a prévia.</p>';
-  };
-  dentro.querySelectorAll('[data-modelo]').forEach((b) => b.addEventListener('click', () => mostrar(b.dataset.modelo)));
   $('#fechar-modelos').addEventListener('click', () => janela.close());
-  $('#teste-email')?.addEventListener('click', async (e) => {
-    const botao = e.currentTarget;
-    botao.disabled = true;
-    try {
-      const r = await api(`/api/eventos/${ev.id}/email-teste`, { body: { tipo: atual } });
-      $('#res-teste-email').textContent = `Enviado para ${r.para}.`;
-    } catch (x) { $('#res-teste-email').textContent = x.message; }
-    botao.disabled = false;
-  });
-  mostrar(inicial);
+  previaDeEmail($('#previa-janela'), ev, inicial, ligado);
 }
 
 // Depois do evento: documentos da apresentação, certificado e agradecimento a quem esteve presente.
@@ -521,8 +597,8 @@ async function abaLista(ev) {
           <td>${esc(p.empresa || '')}</td>
           <td>${seloAssociado(p)}</td>
           ${ev.tipo === 'ingresso' ? `<td>${esc(p.associacao_nome || '')}</td><td>${p.tem_foto ? '<span class="selo verde">Enviada</span>' : '<span class="selo vermelho">Pendente</span>'}</td>` : ''}
-          <td>${p.status === 'cancelado' ? 'Cancelado' : p.checkin_em ? `<span class="selo verde">${esc(fmtHora(p.checkin_em))}</span>${VIA[p.checkin_via] ? ` <span class="suave pequeno">${VIA[p.checkin_via]}</span>` : ''}` : '<span class="suave">—</span>'}</td>
-          <td>${p.status === 'cancelado' ? '' : `<button class="botao claro mini" data-copiar-msg="${p.id}">Copiar mensagem</button>`}</td>
+          <td>${p.status === 'cancelado' ? 'Cancelado' : p.status === 'espera' ? '<span class="selo ouro">Lista de espera</span>' : p.checkin_em ? `<span class="selo verde">${esc(fmtHora(p.checkin_em))}</span>${VIA[p.checkin_via] ? ` <span class="suave pequeno">${VIA[p.checkin_via]}</span>` : ''}` : '<span class="suave">—</span>'}</td>
+          <td>${p.status !== 'ativo' ? '' : `<button class="botao claro mini" data-copiar-msg="${p.id}">Copiar mensagem</button>`}</td>
         </tr>`).join('')
       : '<tr><td colspan="8" class="suave">Ninguém por aqui ainda.</td></tr>';
   };
@@ -658,7 +734,7 @@ async function fichaParticipante(id, ev, aoMudar) {
       <div style="min-width:0">
         <h2 style="margin-bottom:6px">${esc(p.nome)}</h2>
         <div class="linha" style="gap:6px;margin-bottom:10px">${seloAssociado(p)}
-          ${p.status === 'cancelado' ? '<span class="selo vermelho">Cancelado</span>' : p.checkin_em ? `<span class="selo verde">Presente desde ${esc(fmtHora(p.checkin_em))}</span>` : '<span class="selo">Ainda não entrou</span>'}
+          ${p.status === 'cancelado' ? '<span class="selo vermelho">Cancelado</span>' : p.status === 'espera' ? '<span class="selo ouro">Lista de espera</span>' : p.checkin_em ? `<span class="selo verde">Presente desde ${esc(fmtHora(p.checkin_em))}</span>` : '<span class="selo">Ainda não entrou</span>'}
         </div>
         <dl class="dados">
           <dt>CPF</dt><dd>${esc(fmtCpf(p.cpf))}</dd>
@@ -691,7 +767,8 @@ async function fichaParticipante(id, ev, aoMudar) {
       ${ehAdmin() && p.checkin_em ? acao('Desfazer presença', 'desfazer-checkin') : ''}
       ${ehAdmin() && ingresso && p.status === 'ativo' && !p.checkin_em ? acao('Repassar para outra pessoa', 'transferir') : ''}
       ${ehAdmin() && ingresso && p.foto ? acao('Pedir nova selfie', 'resetar-foto') : ''}
-      ${ehAdmin() && p.status === 'ativo' ? acao('Cancelar', 'cancelar', 'perigo') : ''}
+      ${p.status === 'espera' ? acao('Dar a vaga', 'dar-vaga', '') : ''}
+      ${ehAdmin() && p.status !== 'cancelado' ? acao('Cancelar', 'cancelar', 'perigo') : ''}
       <button class="botao claro mini" style="margin-left:auto" onclick="this.closest('dialog').close()">Fechar</button>
     </div>`);
 
@@ -1199,8 +1276,9 @@ async function telaWhatsApp() {
   const w = await api('/api/whatsapp');
   const [cor, rotulo] = ESTADOS_WHATS[w.estado] || ESTADOS_WHATS.close;
   tela.innerHTML = `
-    <h1>WhatsApp do sindicato</h1>
-    <p class="suave">O painel envia a confirmação na inscrição e o lembrete no dia do evento, uma mensagem a cada ${w.intervalo} segundos, das ${w.janela[0]}h às ${w.janela[1]}h.</p>
+    ${cabecalhoComunicacao('whatsapp')}
+    <h2>WhatsApp do sindicato</h2>
+    <p class="suave">O painel envia a confirmação na inscrição e o lembrete no dia marcado em cada evento, uma mensagem a cada ${w.intervalo} segundos, das ${w.janela[0]}h às ${w.janela[1]}h.</p>
     <div class="cartao">
       <div class="linha entre">
         <div><h3 style="margin-bottom:6px">Conexão</h3><span class="selo ${cor}" id="estado-whats">${rotulo}</span>
@@ -1220,7 +1298,7 @@ async function telaWhatsApp() {
       <div class="linha entre">
         <div style="flex:1;min-width:220px"><h3 style="margin-bottom:6px">Envio automático</h3>
           <span class="selo ${w.ativo ? 'verde' : 'ouro'}">${w.ativo ? 'Ligado' : 'Pausado'}</span>
-          <div class="pequeno suave" style="margin-top:6px">Lembrete a partir das ${w.hora_lembrete}h do dia do evento. Limite de ${w.limite_dia} mensagens por dia.</div></div>
+          <div class="pequeno suave" style="margin-top:6px">O dia do lembrete é escolhido em cada evento. Limite de ${w.limite_dia} mensagens por dia.</div></div>
         <button class="botao ${w.ativo ? 'claro' : ''}" id="alternar-envio">${w.ativo ? 'Pausar' : 'Ligar envio automático'}</button>
       </div>
       ${!w.url_publica ? '<div class="aviso atencao">Falta o endereço público do painel (URL_PUBLICA): sem ele o link do convite não funciona.</div>' : ''}
@@ -1329,15 +1407,42 @@ const GLIFO = {
   votacoes: glifo('<path d="M5 13.500V19a1.500 1.500 0 0 0 1.500 1.500h11A1.500 1.500 0 0 0 19 19v-5.500"/><path d="M3.500 13.500h17"/><path d="M9 9.500l2.200 2.200L15.500 7"/><rect x="7" y="3.500" width="10" height="10" rx="1.500"/>'),
   associados: glifo('<circle cx="9" cy="9" r="3.500"/><path d="M2.500 19.500c.8-3.200 3.300-4.800 6.500-4.800s5.700 1.600 6.500 4.800"/><path d="M16 5.800a3.300 3.300 0 0 1 0 6.400M18.500 15.200c1.600.700 2.600 2.100 3 4.300"/>'),
   parceiros: glifo('<path d="M12 3.500l7 2.800v5.200c0 4.300-2.900 7.600-7 9-4.100-1.400-7-4.700-7-9V6.300z"/><path d="M9 12l2.200 2.200L15 10.300"/>'),
+  inicio: glifo('<path d="M4 11l8-6.500 8 6.500"/><path d="M6 9.800V19a1 1 0 0 0 1 1h3.500v-5h3v5H17a1 1 0 0 0 1-1V9.800"/>'),
+  resultados: glifo('<path d="M4 20h16"/><path d="M7 20v-6M12 20V6M17 20v-9"/>'),
+  visitas: glifo('<path d="M14 4.500h4A1.500 1.500 0 0 1 19.500 6v12a1.500 1.500 0 0 1-1.500 1.500h-4"/><path d="M4 12h10M10.500 8.500L14 12l-3.500 3.500"/>'),
+  mais: glifo('<circle cx="5.500" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="18.500" cy="12" r="1.500"/>'),
+  comunicacao: glifo('<path d="M4.500 5.500h15A1.500 1.500 0 0 1 21 7v8.500a1.500 1.500 0 0 1-1.500 1.500H10l-4.500 3.500V17h-1A1.500 1.500 0 0 1 3 15.500V7a1.500 1.500 0 0 1 1.500-1.500z"/><path d="M7.500 9.500h9M7.500 13h5.500"/>'),
   whatsapp: glifo('<path d="M4 20l1.300-4.200A8 8 0 1 1 8.500 19z"/><path d="M9.200 8.800c-.200 2.900 3 6.200 5.900 6l.900-1.500-2-1-.900.900c-1.100-.400-2.100-1.400-2.600-2.500l.900-.9-.900-2z"/>'),
   equipe: glifo('<circle cx="12" cy="8.500" r="3.500"/><path d="M5 20c.9-3.600 3.600-5.300 7-5.300s6.100 1.700 7 5.300"/>'),
 };
+// Menu do administrador. No celular, os itens "extra" ficam dentro de "Mais".
+const MENU = [
+  ['inicio', 'Início'], ['eventos', 'Eventos'], ['comunicacao', 'Comunicação'], ['resultados', 'Resultados'],
+  ['visitas', 'Visitas', 'extra'], ['votacoes', 'Votações', 'extra'], ['associados', 'Associados', 'extra'], ['parceiros', 'Parceiros', 'extra'], ['equipe', 'Equipe', 'extra'],
+];
+// Telas que acendem o item de outra no menu.
+const PAI = { evento: 'eventos', votacao: 'votacoes', whatsapp: 'comunicacao', pessoas: 'resultados' };
+
+function telaMais() {
+  tela.innerHTML = `<h1>Mais</h1>${MENU.filter(([, , extra]) => extra)
+    .map(([s, r]) => `<a class="cartao atalho" href="#/${s}">${GLIFO[s]}<b>${r}</b></a>`).join('')}`;
+}
+
 async function rota() {
   if (janela.open) janela.close();
-  const [, secao, id] = location.hash.split('/');
-  const telas = { eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id), associados: telaAssociados, parceiros: telaParceiros, whatsapp: telaWhatsApp, equipe: telaEquipe };
-  const atual = telas[secao] && (ehAdmin() || ['eventos', 'evento'].includes(secao)) ? secao : 'eventos';
-  document.querySelectorAll('#menu a').forEach((a) => a.classList.toggle('ativo', a.dataset.secao === ({ evento: 'eventos', votacao: 'votacoes' }[atual] || atual)));
+  const [, secao, id, ...resto] = location.hash.split('/');
+  const telas = {
+    inicio: () => telaInicio(tela, eu).then(() => cartaoAvisos().catch(() => {})),
+    eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id),
+    associados: telaAssociados, parceiros: telaParceiros, comunicacao: () => telaComunicacao(tela, id, ...resto), whatsapp: telaWhatsApp,
+    resultados: () => telaResultados(tela, id), pessoas: () => telaPessoas(tela), equipe: telaEquipe, mais: telaMais,
+    visitas: () => telaVisitas(tela, ehAdmin()),
+  };
+  const padrao = ehAdmin() ? 'inicio' : 'eventos';
+  const atual = telas[secao] && (ehAdmin() || ['eventos', 'evento', 'visitas'].includes(secao)) ? secao : padrao;
+  const aceso = PAI[atual] || atual;
+  const dentroDeMais = atual === 'mais' || MENU.some(([s, , extra]) => extra && s === aceso);
+  document.querySelectorAll('#menu a').forEach((a) => a.classList.toggle('ativo', a.dataset.secao === aceso || (a.dataset.secao === 'mais' && dentroDeMais)));
   try {
     await telas[atual]();
   } catch (e) {
@@ -1355,8 +1460,8 @@ async function iniciar() {
   $('#topo').hidden = false;
   document.body.classList.remove('entrada');
   $('#quem').textContent = eu.nome;
-  $('#menu').innerHTML = [['eventos', 'Eventos'], ...(ehAdmin() ? [['votacoes', 'Votações'], ['associados', 'Associados'], ['parceiros', 'Parceiros'], ['whatsapp', 'WhatsApp'], ['equipe', 'Equipe']] : [])]
-    .map(([s, r]) => `<a href="#/${s}" data-secao="${s}">${GLIFO[s]}<span>${r}</span></a>`).join('');
+  const itens = ehAdmin() ? [...MENU, ['mais', 'Mais', 'so-celular']] : [['eventos', 'Eventos'], ['visitas', 'Visitas']];
+  $('#menu').innerHTML = itens.map(([s, r, classe]) => `<a href="#/${s}" data-secao="${s}" class="${classe || ''}">${GLIFO[s]}<span>${r}</span></a>`).join('');
   rota();
 }
 $('#sair').addEventListener('click', async () => {

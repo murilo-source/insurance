@@ -50,6 +50,13 @@ export function mascaras(raiz = document) {
 
 export const dadosForm = (form) => Object.fromEntries(new FormData(form).entries());
 
+// Programação do evento nas páginas públicas.
+export const listaDaProgramacao = (itens = []) => (itens.length
+  ? `<section class="programa"><h3>Programação</h3><ol>${itens.map((i) => `<li>
+      <span class="horario">${esc([i.inicio, i.fim].filter(Boolean).join(' – '))}</span>
+      <div><b>${esc(i.titulo)}</b>${i.palestrante || i.apresentacao ? `<span>${esc([i.palestrante, i.apresentacao].filter(Boolean).join(' · '))}</span>` : ''}</div></li>`).join('')}</ol></section>`
+  : '');
+
 // ---------- Tema do parceiro (seguradora) ----------
 function luminancia(hex) {
   const n = parseInt(hex.slice(1), 16);
