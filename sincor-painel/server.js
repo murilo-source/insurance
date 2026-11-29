@@ -14,6 +14,7 @@ import { rotasResultados } from './resultados.js';
 import { lotado, darVaga, preencherVagas } from './vagas.js';
 import { rotasDoEvento, programacaoDe, avaliacaoDoConvite } from './evento-extras.js';
 import { rotasVisitas } from './visitas.js';
+import { rotasExclusao } from './exclusoes.js';
 import { rotasPosEvento } from './pos-evento.js';
 import { chavesAvisos, guardarAssinatura, avisarUsuario, avisarAdministradores, avisarParticipantes, avisarParticipacao } from './avisos.js';
 import { Erro, soDigitos, cpfValido, cnpjValido, mascararCpf, validarPessoa, texto, celulaCsv } from './validar.js';
@@ -1293,6 +1294,7 @@ rotasResultados(app, { admin, associado: ASSOC });
 // ---------- Programação, avaliação, custos e visitas ----------
 rotasDoEvento(app, { admin, equipe, eventoPorId, conviteDe, limite });
 rotasVisitas(app, { admin, equipe });
+rotasExclusao(app, { admin });
 
 // ---------- WhatsApp ----------
 // Mensagem pronta para a equipe copiar ou abrir no WhatsApp (funciona mesmo sem o envio automático).
@@ -1394,6 +1396,15 @@ app.get('/admin', pagina('admin.html'));
 app.get('/admin/portaria/:id', pagina('portaria.html'));
 app.get('/admin/sorteio/:id', pagina('sorteio.html'));
 app.get('/vendor/jsQR.js', (req, res) => res.sendFile(path.join(RAIZ, 'node_modules/jsqr/dist/jsQR.js')));
+// Teste de bancada da leitura facial: a biblioteca e os modelos saem do próprio servidor, sem endereço de fora.
+const HUMAN = path.join(RAIZ, 'node_modules/@vladmandic/human');
+const MODELOS_FACIAIS = new Set(['blazeface', 'facemesh', 'faceres', 'antispoof', 'liveness'].flatMap((m) => [`${m}.json`, `${m}.bin`]));
+app.get('/admin/facial', pagina('facial.html'));
+app.get('/vendor/human/human.esm.js', (req, res) => res.sendFile(path.join(HUMAN, 'dist/human.esm.js'), { maxAge: '1d' }));
+app.get('/vendor/human/models/:arquivo', (req, res) => {
+  if (!MODELOS_FACIAIS.has(req.params.arquivo)) throw new Erro(404, 'Arquivo não encontrado.');
+  res.sendFile(path.join(HUMAN, 'models', req.params.arquivo), { maxAge: '1d' });
+});
 app.use(express.static(PUBLICO, { extensions: [], index: false }));
 
 app.use('/api', (req, res) => res.status(404).json({ erro: 'Não encontrado.' }));

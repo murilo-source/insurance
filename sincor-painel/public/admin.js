@@ -301,7 +301,9 @@ async function telaEvento(id) {
       <button data-aba="programa">Programação</button>
       ${ehAdmin() ? '<button data-aba="pos">Depois do evento</button><button data-aba="avaliacoes">Avaliações</button><button data-aba="financeiro">Custos e patrocínio</button>' : ''}
     </div>
-    <div id="aba"></div>`;
+    <div id="aba"></div>
+    ${ehAdmin() ? zonaDeExclusao('evento') : ''}`;
+  $('#excluir')?.addEventListener('click', () => formExcluir('eventos', ev.id, 'evento', '#/eventos'));
 
   $('#copiar')?.addEventListener('click', async (e) => {
     await navigator.clipboard.writeText(link);
@@ -351,6 +353,44 @@ async function programacaoSimples(ev) {
   $('#aba').innerHTML = `<div class="cartao">${d.itens.length
     ? `<ul class="lista-simples">${d.itens.map((i) => `<li><span><b>${esc(i.titulo)}</b><br><span class="pequeno suave">${esc([i.palestrante, i.apresentacao].filter(Boolean).join(' · '))}</span></span><span>${esc([i.inicio, i.fim].filter(Boolean).join(' – '))}</span></li>`).join('')}</ul>`
     : '<p class="suave" style="margin:0">Programação ainda não cadastrada.</p>'}</div>`;
+}
+
+// Excluir evento ou votação: fica no fim da página, longe dos botões do dia a dia.
+const zonaDeExclusao = (o) => `
+  <div class="zona-excluir"><span class="pequeno suave">Criou só para testar ou não vai usar?</span>
+    <button type="button" class="botao perigo mini" id="excluir">Excluir ${o}</button></div>`;
+
+async function formExcluir(caminho, id, o, voltar) {
+  const d = await api(`/api/${caminho}/${id}/exclusao`);
+  abrirJanela(`
+    <form id="f-excluir">
+      <h2>Excluir ${o}</h2>
+      <div class="aviso erro">Não tem volta. ${d.conteudo.length ? `Vai junto: <b>${esc(d.conteudo.join(', '))}</b>.` : 'Não há registros dentro.'}
+        ${d.situacao === 'aberta' ? ' A votação está <b>aberta</b>.' : ''}${d.lacrada ? ' O resultado está <b>lacrado</b>.' : ''}</div>
+      <p class="pequeno suave">Para confirmar, escreva o nome: <b>${esc(d.nome)}</b></p>
+      <label>Nome <input type="text" name="nome" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+      <div class="aviso erro aviso-form" hidden></div>
+      <div class="linha"><button class="botao perigo" type="submit" disabled>Excluir de vez</button>
+        <button class="botao claro" type="button" onclick="this.closest('dialog').close()">Cancelar</button></div>
+    </form>`);
+  const form = $('#f-excluir');
+  const botao = form.querySelector('button[type=submit]');
+  const igual = (a, b) => a.trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR') === b.trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
+  form.nome.addEventListener('input', () => { botao.disabled = !igual(form.nome.value, d.nome); });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    botao.disabled = true;
+    try {
+      await api(`/api/${caminho}/${id}`, { method: 'DELETE', body: { nome: form.nome.value } });
+      janela.close();
+      location.hash = voltar;
+    } catch (x) {
+      const aviso = form.querySelector('.aviso-form');
+      aviso.textContent = x.message;
+      aviso.hidden = false;
+      botao.disabled = false;
+    }
+  });
 }
 
 // Muda os dados principais do evento.
@@ -994,7 +1034,9 @@ async function telaVotacao(id, abaInicial = 'indicados') {
       <button data-aba="eleitores">Conferir eleitores${v.pendentes ? ` (${v.pendentes})` : ''}</button>
       <button data-aba="resultado">Apuração</button>
     </div>
-    <div id="aba"></div>`;
+    <div id="aba"></div>
+    ${zonaDeExclusao('votação')}`;
+  $('#excluir').addEventListener('click', () => formExcluir('votacoes', v.id, 'votação', '#/votacoes'));
   const erroTopo = (e) => { $('#erro-topo').innerHTML = erroHtml(e); };
   $('#copiar').addEventListener('click', async (e) => { await navigator.clipboard.writeText(link); e.target.textContent = 'Copiado!'; });
   $('#parceiro').addEventListener('change', async (e) => {
@@ -1398,6 +1440,13 @@ async function telaEquipe() {
     await api('/api/equipe', { body: d });
     telaEquipe();
   });
+  const excluidos = await api('/api/exclusoes');
+  if (excluidos.length && location.hash === '#/equipe') {
+    tela.insertAdjacentHTML('beforeend', `
+      <div class="cartao"><h2>Exclusões</h2><ul class="lista-simples">${excluidos.map((x) => `
+        <li><span><b>${esc(x.tipo)}: ${esc(x.nome)}</b><br><span class="pequeno suave">${esc(x.conteudo || '')}</span></span>
+          <span class="pequeno suave">${esc(x.excluido_por)} · ${esc(fmtHora(x.criado_em))}</span></li>`).join('')}</ul></div>`);
+  }
 }
 
 // ---------- Navegação ----------
@@ -1410,6 +1459,7 @@ const GLIFO = {
   inicio: glifo('<path d="M4 11l8-6.500 8 6.500"/><path d="M6 9.800V19a1 1 0 0 0 1 1h3.500v-5h3v5H17a1 1 0 0 0 1-1V9.800"/>'),
   resultados: glifo('<path d="M4 20h16"/><path d="M7 20v-6M12 20V6M17 20v-9"/>'),
   visitas: glifo('<path d="M14 4.500h4A1.500 1.500 0 0 1 19.500 6v12a1.500 1.500 0 0 1-1.500 1.500h-4"/><path d="M4 12h10M10.500 8.500L14 12l-3.500 3.500"/>'),
+  facial: glifo('<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10v1M15 10v1M9.500 15.500c1.500 1 3.500 1 5 0"/>'),
   mais: glifo('<circle cx="5.500" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="18.500" cy="12" r="1.500"/>'),
   comunicacao: glifo('<path d="M4.500 5.500h15A1.500 1.500 0 0 1 21 7v8.500a1.500 1.500 0 0 1-1.500 1.500H10l-4.500 3.500V17h-1A1.500 1.500 0 0 1 3 15.500V7a1.500 1.500 0 0 1 1.500-1.500z"/><path d="M7.500 9.500h9M7.500 13h5.500"/>'),
   whatsapp: glifo('<path d="M4 20l1.300-4.200A8 8 0 1 1 8.500 19z"/><path d="M9.200 8.800c-.200 2.900 3 6.200 5.900 6l.900-1.500-2-1-.900.900c-1.100-.400-2.100-1.400-2.600-2.500l.900-.9-.900-2z"/>'),
@@ -1425,7 +1475,8 @@ const PAI = { evento: 'eventos', votacao: 'votacoes', whatsapp: 'comunicacao', p
 
 function telaMais() {
   tela.innerHTML = `<h1>Mais</h1>${MENU.filter(([, , extra]) => extra)
-    .map(([s, r]) => `<a class="cartao atalho" href="#/${s}">${GLIFO[s]}<b>${r}</b></a>`).join('')}`;
+    .map(([s, r]) => `<a class="cartao atalho" href="#/${s}">${GLIFO[s]}<b>${r}</b></a>`).join('')}
+    <a class="cartao atalho" href="/admin/facial">${GLIFO.facial}<b>Teste facial <span class="selo ouro">piloto</span></b></a>`;
 }
 
 async function rota() {

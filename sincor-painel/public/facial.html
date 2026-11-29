@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#002e5d">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="/icones/icone-180.png">
+<title>Teste facial | Sincor-GO</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/estilo.css">
+</head>
+<body>
+<header class="topo">
+  <a class="marca" href="/admin"><img src="/marca/sincor-go.png" alt="Sincor-GO" width="797" height="285"><span>Teste facial</span></a>
+  <a class="sair" href="/admin#/mais" style="margin-left:auto;text-decoration:none">Voltar</a>
+</header>
+<main class="pagina" id="tela">
+  <h1>Teste de bancada</h1>
+  <div class="aviso atencao">
+    Serve para medir se a leitura facial é confiável antes de usar com o público. <b>As fotos e as medidas dos rostos ficam só na memória deste aparelho</b>: nada é enviado nem gravado, e tudo some ao fechar ou recarregar a página. Use apenas voluntários adultos que concordaram.
+  </div>
+  <div id="erro-geral" class="aviso erro" hidden></div>
+
+  <section class="cartao">
+    <h2>1. Câmera</h2>
+    <p class="pequeno suave" id="estado-modelo">Carregando a leitura facial…</p>
+    <div class="visor-facial">
+      <video id="video" playsinline muted></video>
+      <div id="sem-camera">Câmera desligada</div>
+    </div>
+    <div class="linha">
+      <button type="button" class="botao" id="ligar">Ligar câmera</button>
+      <button type="button" class="botao claro" id="virar" hidden>Trocar de câmera</button>
+    </div>
+    <p class="pequeno suave" style="margin-bottom:0">Sem câmera, dá para escolher um arquivo de foto nos passos abaixo.</p>
+  </section>
+
+  <section class="cartao">
+    <h2>2. Voluntários</h2>
+    <p class="pequeno suave">Faça o cadastro como se fosse a selfie do ingresso: rosto de frente, sem boné nem óculos escuros.</p>
+    <label>Nome ou apelido <input type="text" id="nome" maxlength="40" autocomplete="off"></label>
+    <label class="marcar"><input type="checkbox" id="aceite"><span>Esta pessoa concorda em ter o rosto usado neste teste, só neste aparelho.</span></label>
+    <div class="linha">
+      <button type="button" class="botao" data-cadastrar="camera" disabled>Cadastrar pela câmera</button>
+      <label class="botao claro arquivo-facial">Cadastrar por arquivo<input type="file" accept="image/*" data-cadastrar="arquivo" hidden></label>
+    </div>
+    <div class="aviso erro" id="erro-cadastro" hidden></div>
+    <ul class="rostos" id="voluntarios"></ul>
+  </section>
+
+  <section class="cartao">
+    <h2>3. Tentativas</h2>
+    <label>Quem está na frente da câmera agora? <select id="quem"></select></label>
+    <p class="pequeno suave">Inclua gente de fora e tentativas com a foto de um voluntário na tela de outro celular.</p>
+    <div class="linha">
+      <button type="button" class="botao" data-comparar="camera" disabled>Comparar pela câmera</button>
+      <label class="botao claro arquivo-facial">Comparar por arquivo<input type="file" accept="image/*" data-comparar="arquivo" hidden></label>
+    </div>
+    <div class="aviso erro" id="erro-tentativa" hidden></div>
+    <div id="ultima"></div>
+  </section>
+
+  <section class="cartao">
+    <h2>4. Placar</h2>
+    <label>Semelhança mínima para sugerir: <b id="limiar-valor"></b>
+      <input type="range" id="limiar" min="0.3" max="0.95" step="0.01" value="0.6">
+    </label>
+    <p class="pequeno suave" id="dica-limiar"></p>
+    <div id="placar"></div>
+    <div class="linha">
+      <button type="button" class="botao claro" id="baixar" disabled>Baixar resultados</button>
+      <button type="button" class="botao perigo" id="apagar">Apagar tudo</button>
+    </div>
+  </section>
+</main>
+<script type="module" src="/facial.js"></script>
+</body>
+</html>

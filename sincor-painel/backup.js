@@ -14,7 +14,7 @@ import { iniciar, q, tx } from './db.js';
 const TABELAS = ['config', 'usuarios', 'associados', 'parceiros', 'eventos', 'participacoes', 'transferencias', 'sorteios',
   'votacoes', 'vot_categorias', 'vot_candidatos', 'vot_eleitores', 'vot_cedulas', 'vot_votos', 'vot_contestacoes',
   'push_assinaturas', 'emails', 'materiais', 'whats', 'avisos_enviados',
-  'palestras', 'avaliacoes', 'lancamentos', 'visitas'];
+  'palestras', 'avaliacoes', 'lancamentos', 'visitas', 'exclusoes'];
 const SEM_NUMERO = ['config', 'vot_cedulas', 'vot_votos']; // tabelas sem coluna "id" automática
 
 export async function exportar() {

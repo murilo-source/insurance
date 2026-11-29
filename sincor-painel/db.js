@@ -260,6 +260,15 @@ create table if not exists visitas (
   saida timestamptz,
   registrado_por text
 );
+-- Quem excluiu o quê (votação ou evento).
+create table if not exists exclusoes (
+  id integer generated always as identity primary key,
+  tipo text not null,
+  nome text not null,
+  conteudo text,
+  excluido_por text not null,
+  criado_em timestamptz not null default now()
+);
 -- Registro para conferência: o que saiu, para onde e a pedido de quem.
 alter table emails add column if not exists assunto text;
 alter table emails add column if not exists pedido_por text;

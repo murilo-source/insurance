@@ -67,6 +67,12 @@ A versão do `package.json` aparece no canto de todas as telas. Ao publicar uma 
 - **Custos e patrocínio:** aba do evento, só administrador.
 - **Visitas à sede:** menu Visitas (administrador e portaria): chegada, motivo, saída, histórico do mês e planilha (só administrador).
 
+- **Excluir:** no fim da página do evento ou da votação, o administrador usa **Excluir**. A tela mostra o que vai junto e pede o nome escrito. Não tem volta; quem excluiu e quando fica registrado em **Equipe**. Inscrição se **cancela** na ficha da pessoa; parceiro, associado, visita, arquivo e lançamento têm o próprio botão de remover.
+
+## Teste facial (piloto, fase 0)
+
+**Mais › Teste facial** (só administrador, `/admin/facial`): cadastra voluntários e compara rostos para medir acerto, confusões, fotos que passam e tempo, com o veredito de bancada (ao menos 95% de acerto de primeira e ninguém confundido, com no mínimo 10 voluntários e 20 tentativas). As fotos e medidas ficam só na memória do aparelho; a planilha sai sem imagens. Usa a biblioteca `@vladmandic/human` (MIT), servida pelo próprio painel; o navegador guarda os modelos em cache. Fora de `localhost`, a câmera exige https. **A entrada do evento não usa o rosto**: ver o desenho do piloto em `docs/piloto-facial.html`.
+
 ## Regras que o sistema aplica
 
 - **Associado** é quem tem o CPF, ou o CNPJ da empresa, na lista importada em Associados. A conferência é feita na hora, então atualizar a lista vale imediatamente.

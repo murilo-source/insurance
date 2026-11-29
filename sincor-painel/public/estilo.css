@@ -325,14 +325,31 @@ dialog.larga { width: min(680px, calc(100vw - 16px)); }
   .registro dd { margin-bottom: 6px; }
 }
 
+/* Teste facial. */
+.visor-facial { position: relative; background: #10213a; border-radius: var(--raio); overflow: hidden; margin-bottom: 12px; min-height: 200px; display: grid; place-items: center; }
+.visor-facial video { display: block; width: 100%; max-height: 60vh; object-fit: contain; }
+.visor-facial video.espelhado { transform: scaleX(-1); }
+.visor-facial div { position: absolute; color: #cbd5e6; }
+.botao.apagado { opacity: .55; cursor: not-allowed; }
+.arquivo-facial { margin: 0; }
+.rostos { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.rostos li { display: flex; flex-direction: column; gap: 6px; align-items: center; border: 1px solid var(--borda); border-radius: var(--raio); padding: 10px; min-width: 0; text-align: center; overflow-wrap: anywhere; }
+.rostos img { width: 90px; height: 110px; object-fit: cover; border-radius: 8px; }
+.comparacao { display: grid; grid-template-columns: repeat(2, minmax(0, 180px)); gap: 12px; }
+.comparacao figure { margin: 0; min-width: 0; }
+.comparacao img { width: 100%; border-radius: 10px; display: block; }
+.comparacao figcaption { font-size: .8rem; color: var(--suave); margin-top: 4px; overflow-wrap: anywhere; }
+input[type=range] { display: block; width: 100%; margin-top: 6px; accent-color: var(--azul); }
+
+.zona-excluir { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--borda); }
+
 /* Abas do evento. */
 .item-programa { border: 1px solid var(--borda); border-radius: var(--raio); padding: 12px; margin: 0 0 12px; min-width: 0; }
 .grade-hora { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 input[type=time], input[type=month] { display: block; width: 100%; margin-top: 4px; padding: 10px 12px; border: 1px solid #b9c3d0; border-radius: 8px; background: #fff; color: var(--texto); font: inherit; }
 
 /* Início e resultados. */
-/* Com a tela larga o menu mostra tudo; menor que isso, o resto fica em "Mais". */
-@media (min-width: 1340px) { .topo nav a.so-celular { display: none; } }
+/* Com a tela larga o menu mostra tudo; menor que isso, o resto fica em "Mais" (que também guarda o teste facial). */
 @media (min-width: 761px) and (max-width: 1339px) { .topo nav a.extra { display: none; } }
 .destaque { background: var(--azul); color: #fff; border-radius: var(--raio); padding: 22px; margin-bottom: 16px; border-bottom: 4px solid var(--ouro); }
 .destaque h2 { font-size: 1.45rem; margin: 4px 0 6px; }
@@ -378,7 +395,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 }
 
 /* Telas médias: o menu cabe em uma linha. */
-@media (min-width: 761px) and (max-width: 1499px) {
+@media (min-width: 761px) {
   .topo { gap: 10px; }
   .topo #quem { display: none; }
   .topo nav a, .topo .sair { padding: 6px 8px; font-size: .86rem; gap: 5px; }

@@ -406,6 +406,39 @@ test('programação, avaliação, custos e visitas entram nos resultados', async
   }
 });
 
+test('exclusão: só administrador, com o nome escrito, leva tudo junto e fica registrada', async () => {
+  const ev = (await api('/api/eventos', { body: { nome: 'Evento de Ensaio', tipo: 'aberto', quando: '2023-03-01T08:30' } })).json;
+  const { token } = (await inscrever(ev, ana)).json;
+  await q('update participacoes set checkin_em = now() where evento_id = $1', [ev.id]);
+  await api(`/api/publico/convite/${token}/avaliacao`, { body: { recomenda: 8 }, anonimo: true });
+  await api(`/api/eventos/${ev.id}/financeiro`, { body: { tipo: 'custo', descricao: 'Teste', valor: '10' } });
+  await api(`/api/eventos/${ev.id}/programacao`, { method: 'PUT', body: { itens: [{ titulo: 'Abertura' }] } });
+  assert.equal((await api(`/api/eventos/${ev.id}/sorteios`, { body: { titulo: 'Brinde', publico: 'todos' } })).status, 200);
+  const antes = (await api(`/api/eventos/${ev.id}/exclusao`)).json;
+  assert.ok(antes.conteudo.includes('1 inscrição') && antes.conteudo.includes('1 avaliação'), antes.conteudo.join());
+  const apagar = (caminho, nome, extra = {}) => api(caminho, { method: 'DELETE', body: { nome }, ...extra });
+  assert.equal((await apagar(`/api/eventos/${ev.id}`, 'outro nome')).status, 422);
+  assert.equal((await apagar(`/api/eventos/${ev.id}`, ev.nome, { anonimo: true })).status, 401);
+  assert.equal((await apagar(`/api/eventos/${ev.id}`, ' evento de ensaio ')).status, 200);
+  assert.equal((await api(`/api/eventos/${ev.id}`)).status, 404);
+  for (const t of ['participacoes', 'palestras', 'lancamentos', 'sorteios']) {
+    assert.equal((await q(`select count(*)::int as n from ${t} where evento_id = $1`, [ev.id]))[0].n, 0, t);
+  }
+  const v = (await api('/api/votacoes', { body: { nome: 'Votação de Ensaio' } })).json;
+  const cfg = (await api(`/api/votacoes/${v.id}/categorias`, { method: 'PUT', body: { categorias: [{ nome: 'Categoria', candidatos: [{ nome: 'Pessoa A' }, { nome: 'Pessoa B' }] }] } })).json;
+  await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { status: 'aberta' } });
+  const voto = await api(`/api/publico/votacao/${v.slug}/voto`, { anonimo: true, body: {
+    eleitor: { documento: ana.cpf, nome: ana.nome, susep: '202000000', telefone: ana.telefone },
+    votos: { [cfg.categorias[0].id]: cfg.categorias[0].candidatos[0].id }, consentimento: true,
+  } });
+  assert.equal(voto.status, 200, JSON.stringify(voto.json));
+  assert.equal((await apagar(`/api/votacoes/${v.id}`, v.nome)).status, 200);
+  assert.equal((await api(`/api/votacoes/${v.id}`)).status, 404);
+  const registro = (await api('/api/exclusoes')).json;
+  assert.deepEqual(registro.slice(0, 2).map((x) => [x.tipo, x.nome]), [['Votação', 'Votação de Ensaio'], ['Evento', 'Evento de Ensaio']]);
+  assert.ok(registro[0].excluido_por && registro[0].conteudo.includes('1 voto'));
+});
+
 test('avisos no celular: só serviços conhecidos, envio, limpeza e repasse', async () => {
   const recebidos = [];
   let status = null;
@@ -518,11 +551,11 @@ test('pós-evento: material, certificado e agradecimento só para quem esteve pr
 
 test('cópia de segurança: exporta e restaura em banco vazio', async () => {
   const copia = JSON.parse(JSON.stringify(await exportar()));
-  const contar = async () => Object.fromEntries(await Promise.all(['usuarios', 'eventos', 'participacoes', 'parceiros', 'materiais', 'emails', 'visitas', 'avaliacoes', 'lancamentos', 'palestras']
+  const contar = async () => Object.fromEntries(await Promise.all(['usuarios', 'eventos', 'participacoes', 'parceiros', 'materiais', 'emails', 'visitas', 'avaliacoes', 'lancamentos', 'palestras', 'exclusoes']
     .map(async (t) => [t, (await q(`select count(*)::int as n from ${t}`))[0].n])));
   const antes = await contar();
   await assert.rejects(() => importar(copia), /não está vazio/);
-  for (const t of ['visitas', 'avaliacoes', 'lancamentos', 'palestras', 'whats', 'emails', 'materiais', 'push_assinaturas', 'vot_contestacoes', 'votacoes', 'sorteios', 'transferencias', 'participacoes', 'eventos', 'associados', 'sessoes', 'usuarios']) await q(`delete from ${t}`);
+  for (const t of ['exclusoes', 'visitas', 'avaliacoes', 'lancamentos', 'palestras', 'whats', 'emails', 'materiais', 'push_assinaturas', 'vot_contestacoes', 'votacoes', 'sorteios', 'transferencias', 'participacoes', 'eventos', 'associados', 'sessoes', 'usuarios']) await q(`delete from ${t}`);
   await importar(copia);
   assert.deepEqual(await contar(), antes);
   const [m] = await q('select conteudo from materiais limit 1');
