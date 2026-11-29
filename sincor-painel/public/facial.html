@@ -14,12 +14,14 @@
 <link rel="stylesheet" href="/estilo.css">
 </head>
 <body>
-<header class="topo">
-  <a class="marca" href="/admin"><img src="/marca/sincor-go.png" alt="Sincor-GO" width="797" height="285"><span>Teste facial</span></a>
-  <a class="sair" href="/admin#/mais" style="margin-left:auto;text-decoration:none">Voltar</a>
+<header class="topo painel" id="topo">
+  <a class="marca" href="/admin"><img src="/marca/sincor-go.png" alt="Sincor-GO" width="797" height="285"><span>Eventos</span></a>
+  <nav id="menu"></nav>
+  <span id="usuario" class="pequeno quem"></span>
+  <button type="button" class="sair" id="sair">Sair</button>
 </header>
 <main class="pagina" id="tela">
-  <h1>Teste de bancada</h1>
+  <h1>Teste facial</h1>
   <div class="aviso atencao">
     Serve para medir se a leitura facial é confiável antes de usar com o público. <b>As fotos e as medidas dos rostos ficam só na memória deste aparelho</b>: nada é enviado nem gravado, e tudo some ao fechar ou recarregar a página. Use apenas voluntários adultos que concordaram.
   </div>
@@ -28,20 +30,23 @@
   <section class="cartao">
     <h2>1. Câmera</h2>
     <p class="pequeno suave" id="estado-modelo">Carregando a leitura facial…</p>
-    <div class="visor-facial">
+    <div class="visor-facial" id="visor">
       <video id="video" playsinline muted></video>
       <div id="sem-camera">Câmera desligada</div>
+      <span id="oval" hidden></span>
+      <p id="instrucao" role="status" aria-live="assertive" hidden></p>
     </div>
+    <button type="button" class="botao perigo" id="cancelar" hidden>Cancelar a captura</button>
     <div class="linha">
       <button type="button" class="botao" id="ligar">Ligar câmera</button>
       <button type="button" class="botao claro" id="virar" hidden>Trocar de câmera</button>
     </div>
-    <p class="pequeno suave" style="margin-bottom:0">Sem câmera, dá para escolher um arquivo de foto nos passos abaixo.</p>
+    <p class="pequeno suave" style="margin-bottom:0">Segure o aparelho na altura do rosto. A tela avisa quando chegar mais perto, centralizar ou melhorar a luz.</p>
   </section>
 
   <section class="cartao">
     <h2>2. Voluntários</h2>
-    <p class="pequeno suave">Faça o cadastro como se fosse a selfie do ingresso: rosto de frente, sem boné nem óculos escuros.</p>
+    <p class="pequeno suave">Pela câmera são quatro amostras: duas de frente e uma virando um pouco para cada lado. Sem boné nem óculos escuros. Por arquivo é uma só (menos precisa).</p>
     <label>Nome ou apelido <input type="text" id="nome" maxlength="40" autocomplete="off"></label>
     <label class="marcar"><input type="checkbox" id="aceite"><span>Esta pessoa concorda em ter o rosto usado neste teste, só neste aparelho.</span></label>
     <div class="linha">
@@ -56,9 +61,9 @@
     <h2>3. Tentativas</h2>
     <label>Quem está na frente da câmera agora? <select id="quem"></select></label>
     <p class="pequeno suave">Inclua gente de fora e tentativas com a foto de um voluntário na tela de outro celular.</p>
+    <label class="marcar"><input type="checkbox" id="presenca" checked><span><b>Exigir prova de presença:</b> virar o rosto para um lado sorteado e fechar e abrir os olhos. Serve para barrar foto.</span></label>
     <div class="linha">
       <button type="button" class="botao" data-comparar="camera" disabled>Comparar pela câmera</button>
-      <label class="botao claro arquivo-facial">Comparar por arquivo<input type="file" accept="image/*" data-comparar="arquivo" hidden></label>
     </div>
     <div class="aviso erro" id="erro-tentativa" hidden></div>
     <div id="ultima"></div>
@@ -67,7 +72,7 @@
   <section class="cartao">
     <h2>4. Placar</h2>
     <label>Semelhança mínima para sugerir: <b id="limiar-valor"></b>
-      <input type="range" id="limiar" min="0.3" max="0.95" step="0.01" value="0.6">
+      <input type="range" id="limiar" min="0.3" max="0.95" step="0.01" value="0.65">
     </label>
     <p class="pequeno suave" id="dica-limiar"></p>
     <div id="placar"></div>

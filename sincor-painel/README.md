@@ -54,10 +54,10 @@ A versão do `package.json` aparece no canto de todas as telas. Ao publicar uma 
 
 - **Início** (administrador): próximo evento com inscritos, presentes e dia do lembrete; os seguintes; o que precisa de atenção (envio desligado, mensagens com erro, votos a conferir, agradecimento pendente, evento sem horas) e os números do ano.
 - **Comunicação**: **Régua** de cada evento (confirmação, lembrete, dia do evento e agradecimento, com o que saiu, o que está na fila e o que falhou); **Modelos** dos e-mails e das mensagens de WhatsApp; **Registro** de cada mensagem (situação, horários, destino, assunto ou texto, motivo de não envio e quem pediu), com planilha. "Enviada" é aceita pelo serviço de envio; não confirma entrega nem leitura. Mensagens de teste e as copiadas à mão não entram.
-- **Resultados**: presenças, comparecimento, pessoas diferentes, corretoras, estreantes e quem voltou, horas de palestra e horas de engajamento (horas × presentes), por mês, por evento, por corretora e por parceiro; dá para imprimir ou salvar em PDF. Presença é a inscrição com entrada confirmada, nos eventos que já começaram.
+- **Resultados**: presenças, comparecimento, pessoas diferentes, corretoras, estreantes e quem voltou, horas de palestra e horas de engajamento (horas × presentes), por mês, por evento, por corretora e por parceiro; o botão **Gerar relatório em PDF** abre o relatório do ano em folhas A4 (`/admin/relatorio`), com capa, visão geral, eventos, corretoras e parceiros, satisfação, visitas e programação; custos e patrocínio só entram se marcados. Seções sem dado ficam de fora. Presença é a inscrição com entrada confirmada, nos eventos que já começaram.
 - **Pessoas**: quem se inscreveu e quem esteve, com o histórico de cada um e planilha. A planilha tem CPF e contatos.
 - Cada evento tem **horas de palestra** (também usadas no certificado quando a carga horária não é informada) e o botão **Editar evento**.
-- No celular e em telas de até 1.339 px o menu mostra Início, Eventos, Comunicação, Resultados e **Mais**.
+- **Menu** (`public/menu.js`), igual em todas as telas e em grupos: Dia a dia (Início, Eventos, Visitas, Votações), Acompanhamento (Comunicação, Resultados), Cadastros (Associados, Parceiros, Equipe) e Em teste (Teste facial). Em telas a partir de 1.024 px fica em coluna à esquerda; abaixo disso, barra com Início, Eventos, Comunicação, Resultados e **Mais**, que repete os grupos.
 
 ## Vagas, programação, avaliação, contas e visitas
 
@@ -71,7 +71,13 @@ A versão do `package.json` aparece no canto de todas as telas. Ao publicar uma 
 
 ## Teste facial (piloto, fase 0)
 
-**Mais › Teste facial** (só administrador, `/admin/facial`): cadastra voluntários e compara rostos para medir acerto, confusões, fotos que passam e tempo, com o veredito de bancada (ao menos 95% de acerto de primeira e ninguém confundido, com no mínimo 10 voluntários e 20 tentativas). As fotos e medidas ficam só na memória do aparelho; a planilha sai sem imagens. Usa a biblioteca `@vladmandic/human` (MIT), servida pelo próprio painel; o navegador guarda os modelos em cache. Fora de `localhost`, a câmera exige https. **A entrada do evento não usa o rosto**: ver o desenho do piloto em `docs/piloto-facial.html`.
+**Mais › Teste facial** (só administrador, `/admin/facial`): cadastra voluntários e compara rostos para medir acerto, confusões, fotos que passam e tempo, com o veredito de bancada (ao menos 95% de acerto de primeira e ninguém confundido, com no mínimo 10 voluntários e 20 tentativas).
+
+- **Captura guiada:** só vale um rosto, no tamanho do oval, centralizado, de frente, com luz e parado.
+- **Cadastro:** quatro amostras pela câmera (duas de frente e uma virando um pouco para cada lado). Por arquivo, uma só.
+- **Comparação:** prova de presença (virar para um lado sorteado, com o relevo do rosto conferido, e fechar e abrir os olhos) e cinco quadros de frente; vale a mediana. Se o segundo colocado ficar a menos de 0,05, não sugere ninguém.
+- **Limites:** a prova de presença foi feita para barrar foto, impressa ou em tela. Vídeo da pessoa e outras fraudes elaboradas podem passar; quem libera a entrada continua sendo a portaria. Os limites (em `public/facial-captura.js`) são de partida e precisam ser calibrados com pessoas.
+- As fotos e medidas ficam só na memória do aparelho; a planilha sai sem imagens. Usa a biblioteca `@vladmandic/human` (MIT), servida pelo próprio painel; o navegador guarda os modelos em cache. Fora de `localhost`, a câmera exige https. **A entrada do evento não usa o rosto**: ver o desenho do piloto em `docs/piloto-facial.html`.
 
 ## Regras que o sistema aplica
 

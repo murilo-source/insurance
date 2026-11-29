@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<title>Relatório de eventos | Sincor-GO</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/relatorio.css">
+</head>
+<body>
+<div class="barra">
+  <a class="voltar" id="voltar" href="/admin#/resultados">← Resultados</a>
+  <label>Ano <select id="ano"></select></label>
+  <label class="marcar"><input type="checkbox" id="com-valores"> Incluir custos e patrocínio</label>
+  <button type="button" id="salvar" disabled>Salvar em PDF</button>
+  <span class="dica">Na janela que abrir, escolha o destino <b>Salvar como PDF</b>.</span>
+</div>
+<main id="paginas"><p class="carregando">Montando o relatório…</p></main>
+<script type="module" src="/relatorio.js"></script>
+</body>
+</html>

@@ -235,20 +235,6 @@ body.entrada .pagina {
   .topo { flex-wrap: nowrap; position: sticky; top: 0; z-index: 20; padding: calc(10px + env(safe-area-inset-top)) 12px 10px 16px; gap: 8px; }
   .topo .marca { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .topo #quem { display: none; }
-  .topo nav {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; flex: none;
-    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0;
-    padding: 6px 2px calc(6px + env(safe-area-inset-bottom));
-    background: #00264d; border-top: 1px solid rgba(255, 255, 255, .14);
-  }
-  .topo nav a { flex-direction: column; gap: 3px; padding: 7px 0; font-size: .61rem; font-weight: 600; min-width: 0; letter-spacing: -.01em; }
-  .topo nav a svg { width: 22px; height: 22px; }
-  .topo nav a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .topo nav a.ativo, .topo nav a:hover { background: none; color: var(--ouro); }
-  .topo nav a.extra { display: none; }
-  .topo nav a.so-celular { display: flex; }
-  html:has(#menu a) { --folga-rodape: 66px; }
-  html:has(#menu a) .pagina { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
   .pagina { padding-top: 16px; }
   dialog .dentro { padding: 16px; }
 }
@@ -330,6 +316,15 @@ dialog.larga { width: min(680px, calc(100vw - 16px)); }
 .visor-facial video { display: block; width: 100%; max-height: 60vh; object-fit: contain; }
 .visor-facial video.espelhado { transform: scaleX(-1); }
 .visor-facial div { position: absolute; color: #cbd5e6; }
+.visor-facial { margin-inline: auto; width: 100%; }
+.visor-facial.ligada { min-height: 0; }
+.visor-facial.ligada video { width: 100%; height: 100%; max-height: none; }
+/* Guia do rosto: âmbar enquanto ajusta, verde quando está bom. */
+#oval { position: absolute; left: 50%; top: 50%; height: auto; aspect-ratio: 3 / 4; transform: translate(-50%, -50%); border: 3px dashed #f2c14e; border-radius: 50%; box-shadow: 0 0 0 2000px rgba(8, 18, 36, .42); pointer-events: none; }
+#oval.bom { border-color: #35d07f; border-style: solid; }
+#instrucao { position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(8, 18, 36, .82); color: #fff; font-weight: 700; text-align: center; font-size: 1.02rem; }
+#instrucao small { display: block; font-weight: 500; color: #f2c14e; font-size: .75rem; }
+#cancelar { margin-bottom: 12px; }
 .botao.apagado { opacity: .55; cursor: not-allowed; }
 .arquivo-facial { margin: 0; }
 .rostos { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
@@ -349,8 +344,6 @@ input[type=range] { display: block; width: 100%; margin-top: 6px; accent-color: 
 input[type=time], input[type=month] { display: block; width: 100%; margin-top: 4px; padding: 10px 12px; border: 1px solid #b9c3d0; border-radius: 8px; background: #fff; color: var(--texto); font: inherit; }
 
 /* Início e resultados. */
-/* Com a tela larga o menu mostra tudo; menor que isso, o resto fica em "Mais" (que também guarda o teste facial). */
-@media (min-width: 761px) and (max-width: 1339px) { .topo nav a.extra { display: none; } }
 .destaque { background: var(--azul); color: #fff; border-radius: var(--raio); padding: 22px; margin-bottom: 16px; border-bottom: 4px solid var(--ouro); }
 .destaque h2 { font-size: 1.45rem; margin: 4px 0 6px; }
 .destaque > .pequeno { color: var(--ouro); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; font-size: .75rem; }
@@ -374,7 +367,6 @@ input[type=time], input[type=month] { display: block; width: 100%; margin-top: 4
 .grafico .coluna:hover i { background: var(--azul); }
 .grafico .rotulo { font-size: .7rem; color: var(--suave); }
 th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
-.so-impressao { display: none; }
 /* No celular, cada linha da tabela vira um bloco com o nome de cada número. */
 @media screen and (max-width: 560px) {
   table.empilha thead { display: none; }
@@ -385,24 +377,60 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
   table.empilha td:first-child { display: block; text-align: left; font-weight: 600; margin-bottom: 4px; }
   table.empilha td:not(:first-child)::before { content: attr(data-rotulo); color: var(--suave); text-align: left; }
 }
-@media print {
-  .topo, .sem-impressao, .abas-links, #versao, h1 { display: none !important; }
-  .so-impressao { display: block; }
-  body { background: #fff; }
-  .pagina { padding: 0; max-width: none; }
-  .cartao, .numero, .destaque { break-inside: avoid; }
-  .destaque, .grafico i { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-}
 
-/* Telas médias: o menu cabe em uma linha. */
-@media (min-width: 761px) {
-  .topo { gap: 10px; }
-  .topo #quem { display: none; }
-  .topo nav a, .topo .sair { padding: 6px 8px; font-size: .86rem; gap: 5px; }
-  .topo nav a svg { width: 16px; height: 16px; }
-}
 .assinatura { border: 1px solid var(--borda); border-radius: 12px; padding: 4px 14px 0; margin: 0 0 14px; min-width: 0; }
 .assinatura legend { font-weight: 700; font-size: .9rem; padding: 0 6px; }
 .assinatura legend .opcional { font-weight: 400; color: var(--suave); }
 /* O cargo mais longo da diretoria não pode alargar a tela no celular. */
 .assinatura select { max-width: 100%; }
+
+/* ---------- Menu do painel ---------- */
+.topo.painel nav .grupo { display: none; }
+
+/* Tela larga: coluna fixa à esquerda, em grupos. */
+@media screen and (min-width: 1024px) {
+  body:has(#menu a) { padding-left: 232px; }
+  .topo.painel { position: fixed; top: 0; bottom: 0; left: 0; z-index: 20; width: 232px; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 4px; padding: 18px 12px 14px; overflow-y: auto; }
+  .topo.painel .marca { padding: 0 10px 8px; }
+  .topo.painel nav { flex: 1 0 auto; flex-direction: column; flex-wrap: nowrap; gap: 2px; }
+  .topo.painel nav .grupo { display: block; padding: 16px 12px 4px; color: #8fb0d6; font-size: .66rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+  .topo.painel nav a { display: flex; gap: 10px; padding: 9px 12px; font-size: .92rem; }
+  .topo.painel nav a svg { width: 18px; height: 18px; }
+  .topo.painel nav a.ativo { box-shadow: inset 3px 0 0 var(--ouro); font-weight: 600; }
+  .topo.painel nav a.so-celular { display: none; }
+  .topo.painel .quem { padding: 12px 12px 0; border-top: 1px solid rgba(255, 255, 255, .14); color: #dbe6f3; overflow-wrap: anywhere; }
+  .topo.painel .sair { text-align: left; }
+}
+/* Telas baixas (notebook): menu mais compacto, para caber sem rolar. */
+@media screen and (min-width: 1024px) and (max-height: 800px) {
+  .topo.painel { padding-top: 12px; }
+  .topo.painel nav .grupo { padding: 9px 12px 2px; }
+  .topo.painel nav a { padding: 6px 12px; font-size: .86rem; }
+  .topo.painel .quem { padding-top: 8px; }
+}
+
+/* Celular e tablet: marca em cima e barra embaixo. */
+@media screen and (max-width: 1023px) {
+  .topo.painel { flex-wrap: nowrap; position: sticky; top: 0; z-index: 20; padding: calc(10px + env(safe-area-inset-top)) 12px 10px 16px; gap: 8px; }
+  .topo.painel .marca { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; }
+  .topo.painel .quem { display: none; }
+  .topo.painel nav {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; flex: none;
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0;
+    padding: 6px 2px calc(6px + env(safe-area-inset-bottom));
+    background: #00264d; border-top: 1px solid rgba(255, 255, 255, .14);
+  }
+  .topo.painel nav a { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0; font-size: .61rem; font-weight: 600; min-width: 0; letter-spacing: -.01em; }
+  .topo.painel nav a svg { width: 22px; height: 22px; }
+  .topo.painel nav a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topo.painel nav a.ativo, .topo.painel nav a:hover { background: none; color: var(--ouro); }
+  .topo.painel nav a.extra { display: none; }
+  html:has(#menu a) { --folga-rodape: 66px; }
+  html:has(#menu a) .pagina { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+}
+
+/* "Mais": os mesmos grupos do menu. */
+.titulo-grupo { font-size: .72rem; letter-spacing: .14em; text-transform: uppercase; color: var(--suave); margin: 20px 0 8px; }
+.atalhos { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
+.atalhos .atalho { margin: 0; }
+

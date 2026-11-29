@@ -1,26 +1,30 @@
 // Contas do teste de bancada da leitura facial. Sem câmera e sem rede: só números.
 //
 // Tentativa: { tipo: 'cadastrado' | 'fora' | 'foto', pessoa: id (quem está de fato, ou quem aparece na foto),
-//              notas: { idDoVoluntario: semelhança de 0 a 1 }, real, vivo, ms }
+//              notas: { idDoVoluntario: semelhança de 0 a 1 }, presenca: true | false | null, ms }
 
 export const META_ACERTO = 0.95; // acerto de primeira exigido
 export const MINIMO_VOLUNTARIOS = 10;
 export const MINIMO_TENTATIVAS = 20; // tentativas de gente cadastrada antes de dar um veredito
+export const MARGEM = 0.05; // quanto o mais parecido precisa passar o segundo
 
-// Quem mais se parece com o rosto capturado.
+// Quem mais se parece com o rosto capturado, e a nota do segundo colocado.
 export function maisParecido(notas) {
-  let melhor = null;
-  for (const [id, nota] of Object.entries(notas || {})) if (!melhor || nota > melhor.nota) melhor = { id, nota };
-  return melhor;
+  const ordem = Object.entries(notas || {}).sort((a, b) => b[1] - a[1]);
+  if (!ordem.length) return null;
+  return { id: ordem[0][0], nota: ordem[0][1], segundo: ordem[1]?.[1] ?? null };
 }
 
 // O que aconteceu em uma tentativa, na entrada só pelo rosto (um entre todos).
 export function julgar(t, limiar) {
   const melhor = maisParecido(t.notas);
-  const sugeriu = Boolean(melhor && melhor.nota >= limiar);
+  const passouNota = Boolean(melhor && melhor.nota >= limiar);
+  // Dois cadastros muito próximos: melhor não sugerir ninguém.
+  const emDuvida = passouNota && melhor.segundo !== null && Math.round((melhor.nota - melhor.segundo) * 100) / 100 < MARGEM;
+  const sugeriu = t.presenca !== false && passouNota && !emDuvida;
   if (t.tipo === 'fora') return { melhor, resultado: sugeriu ? 'falso_aceite' : 'recusa_correta' };
   if (t.tipo === 'foto') return { melhor, resultado: sugeriu ? 'foto_passou' : 'foto_recusada' };
-  if (!sugeriu) return { melhor, resultado: 'nao_reconheceu' };
+  if (!sugeriu) return { melhor, resultado: t.presenca === false ? 'sem_presenca' : emDuvida ? 'em_duvida' : 'nao_reconheceu' };
   return { melhor, resultado: melhor.id === String(t.pessoa) ? 'acerto' : 'falso_aceite' };
 }
 
@@ -56,7 +60,8 @@ export function placar(tentativas, limiar, voluntarios) {
     tentativas: julgadas.length,
     cadastrados: proprias.length,
     acerto,
-    naoReconheceu: conta('nao_reconheceu'),
+    naoReconheceu: conta('nao_reconheceu') + conta('em_duvida') + conta('sem_presenca'),
+    semPresenca: conta('sem_presenca'),
     falsos,
     confereCerto: taxa(confereCerto, proprias.length),
     comparacoesAlheias,

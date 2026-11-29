@@ -6,6 +6,7 @@ import { resumoDasNotas } from './evento-extras.js';
 import { celulaCsv, mascararCpf, texto } from './validar.js';
 import { lerAgradecimento, emailLigado } from './email.js';
 import * as whats from './whatsapp.js';
+import { PRESIDENTE } from './diretoria.js';
 
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const POR_PAGINA = 30;
@@ -220,7 +221,7 @@ export function rotasResultados(app, { admin, associado }) {
   app.get('/api/resultados', admin, async (req, res) => {
     const anos = (await q(`select distinct left(quando, 4) as ano from eventos where quando ~ '^[0-9]{4}-' order by 1 desc`)).map((r) => r.ano);
     const ano = anoPedido(req.query.ano);
-    res.json({ anos: anos.includes(ano) ? anos : [ano, ...anos].sort().reverse(), ...(await resultadosDo(ano, associado)) });
+    res.json({ anos: anos.includes(ano) ? anos : [ano, ...anos].sort().reverse(), presidente: PRESIDENTE, ...(await resultadosDo(ano, associado)) });
   });
 
   const consulta = (req) => ({ ano: /^\d{4}$/.test(req.query.ano) ? req.query.ano : '', busca: req.query.busca });

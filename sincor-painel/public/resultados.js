@@ -90,11 +90,10 @@ export async function telaResultados(tela, ano) {
   const t = r.totais;
   tela.innerHTML = `
     ${abas('ano')}
-    <div class="linha entre sem-impressao" style="align-items:flex-end;margin-bottom:16px">
+    <div class="linha entre" style="align-items:flex-end;margin-bottom:16px">
       <label style="margin:0;min-width:140px">Ano <select id="ano">${r.anos.map((a) => `<option ${a === r.ano ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
-      <button type="button" class="botao claro" id="imprimir">Imprimir ou salvar em PDF</button>
+      <a class="botao" href="/admin/relatorio?ano=${encodeURIComponent(r.ano)}">Gerar relatório em PDF</a>
     </div>
-    <h2 class="so-impressao">Sincor-GO · Resultados dos eventos de ${r.ano}</h2>
     <section class="destaque">
       <div class="pequeno">Engajamento em ${r.ano}</div>
       <h2>${t.eventos_realizados
@@ -143,7 +142,6 @@ export async function telaResultados(tela, ano) {
     </div>
     <p class="pequeno suave">Presença é a inscrição com entrada confirmada. Entram nas somas os eventos que já começaram. Horas de engajamento: horas de palestra de cada evento multiplicadas pelos presentes.</p>`;
   $('#ano').addEventListener('change', (e) => { location.hash = `#/resultados/${e.target.value}`; });
-  $('#imprimir').addEventListener('click', () => window.print());
 }
 
 // ---------- Pessoas ----------

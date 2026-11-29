@@ -1400,6 +1400,7 @@ app.get('/vendor/jsQR.js', (req, res) => res.sendFile(path.join(RAIZ, 'node_modu
 const HUMAN = path.join(RAIZ, 'node_modules/@vladmandic/human');
 const MODELOS_FACIAIS = new Set(['blazeface', 'facemesh', 'faceres', 'antispoof', 'liveness'].flatMap((m) => [`${m}.json`, `${m}.bin`]));
 app.get('/admin/facial', pagina('facial.html'));
+app.get('/admin/relatorio', pagina('relatorio.html'));
 app.get('/vendor/human/human.esm.js', (req, res) => res.sendFile(path.join(HUMAN, 'dist/human.esm.js'), { maxAge: '1d' }));
 app.get('/vendor/human/models/:arquivo', (req, res) => {
   if (!MODELOS_FACIAIS.has(req.params.arquivo)) throw new Erro(404, 'Arquivo não encontrado.');

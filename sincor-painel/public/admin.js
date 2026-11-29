@@ -3,6 +3,7 @@ import { telaComunicacao, cabecalhoComunicacao, previaDeEmail } from '/comunicac
 import { telaInicio, telaResultados, telaPessoas } from '/resultados.js';
 import { abaProgramacao, abaAvaliacoes, abaFinanceiro } from '/evento-extras.js';
 import { telaVisitas } from '/visitas.js';
+import { montarMenu, marcarMenu, paginaMais } from '/menu.js';
 registrarApp();
 
 const tela = $('#tela');
@@ -1450,34 +1451,8 @@ async function telaEquipe() {
 }
 
 // ---------- Navegação ----------
-const glifo = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-const GLIFO = {
-  eventos: glifo('<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.500 10h17"/>'),
-  votacoes: glifo('<path d="M5 13.500V19a1.500 1.500 0 0 0 1.500 1.500h11A1.500 1.500 0 0 0 19 19v-5.500"/><path d="M3.500 13.500h17"/><path d="M9 9.500l2.200 2.200L15.500 7"/><rect x="7" y="3.500" width="10" height="10" rx="1.500"/>'),
-  associados: glifo('<circle cx="9" cy="9" r="3.500"/><path d="M2.500 19.500c.8-3.200 3.300-4.800 6.500-4.800s5.700 1.600 6.500 4.800"/><path d="M16 5.800a3.300 3.300 0 0 1 0 6.400M18.500 15.200c1.600.700 2.600 2.100 3 4.300"/>'),
-  parceiros: glifo('<path d="M12 3.500l7 2.800v5.200c0 4.300-2.900 7.600-7 9-4.100-1.400-7-4.700-7-9V6.300z"/><path d="M9 12l2.200 2.200L15 10.300"/>'),
-  inicio: glifo('<path d="M4 11l8-6.500 8 6.500"/><path d="M6 9.800V19a1 1 0 0 0 1 1h3.500v-5h3v5H17a1 1 0 0 0 1-1V9.800"/>'),
-  resultados: glifo('<path d="M4 20h16"/><path d="M7 20v-6M12 20V6M17 20v-9"/>'),
-  visitas: glifo('<path d="M14 4.500h4A1.500 1.500 0 0 1 19.500 6v12a1.500 1.500 0 0 1-1.500 1.500h-4"/><path d="M4 12h10M10.500 8.500L14 12l-3.500 3.500"/>'),
-  facial: glifo('<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10v1M15 10v1M9.500 15.500c1.500 1 3.500 1 5 0"/>'),
-  mais: glifo('<circle cx="5.500" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="18.500" cy="12" r="1.500"/>'),
-  comunicacao: glifo('<path d="M4.500 5.500h15A1.500 1.500 0 0 1 21 7v8.500a1.500 1.500 0 0 1-1.500 1.500H10l-4.500 3.500V17h-1A1.500 1.500 0 0 1 3 15.500V7a1.500 1.500 0 0 1 1.500-1.500z"/><path d="M7.500 9.500h9M7.500 13h5.500"/>'),
-  whatsapp: glifo('<path d="M4 20l1.300-4.200A8 8 0 1 1 8.500 19z"/><path d="M9.200 8.800c-.200 2.900 3 6.200 5.900 6l.900-1.500-2-1-.900.900c-1.100-.400-2.100-1.400-2.600-2.500l.900-.9-.900-2z"/>'),
-  equipe: glifo('<circle cx="12" cy="8.500" r="3.500"/><path d="M5 20c.9-3.600 3.600-5.300 7-5.300s6.100 1.700 7 5.300"/>'),
-};
-// Menu do administrador. No celular, os itens "extra" ficam dentro de "Mais".
-const MENU = [
-  ['inicio', 'Início'], ['eventos', 'Eventos'], ['comunicacao', 'Comunicação'], ['resultados', 'Resultados'],
-  ['visitas', 'Visitas', 'extra'], ['votacoes', 'Votações', 'extra'], ['associados', 'Associados', 'extra'], ['parceiros', 'Parceiros', 'extra'], ['equipe', 'Equipe', 'extra'],
-];
 // Telas que acendem o item de outra no menu.
 const PAI = { evento: 'eventos', votacao: 'votacoes', whatsapp: 'comunicacao', pessoas: 'resultados' };
-
-function telaMais() {
-  tela.innerHTML = `<h1>Mais</h1>${MENU.filter(([, , extra]) => extra)
-    .map(([s, r]) => `<a class="cartao atalho" href="#/${s}">${GLIFO[s]}<b>${r}</b></a>`).join('')}
-    <a class="cartao atalho" href="/admin/facial">${GLIFO.facial}<b>Teste facial <span class="selo ouro">piloto</span></b></a>`;
-}
 
 async function rota() {
   if (janela.open) janela.close();
@@ -1486,14 +1461,12 @@ async function rota() {
     inicio: () => telaInicio(tela, eu).then(() => cartaoAvisos().catch(() => {})),
     eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id),
     associados: telaAssociados, parceiros: telaParceiros, comunicacao: () => telaComunicacao(tela, id, ...resto), whatsapp: telaWhatsApp,
-    resultados: () => telaResultados(tela, id), pessoas: () => telaPessoas(tela), equipe: telaEquipe, mais: telaMais,
+    resultados: () => telaResultados(tela, id), pessoas: () => telaPessoas(tela), equipe: telaEquipe, mais: () => { tela.innerHTML = paginaMais(); },
     visitas: () => telaVisitas(tela, ehAdmin()),
   };
   const padrao = ehAdmin() ? 'inicio' : 'eventos';
   const atual = telas[secao] && (ehAdmin() || ['eventos', 'evento', 'visitas'].includes(secao)) ? secao : padrao;
-  const aceso = PAI[atual] || atual;
-  const dentroDeMais = atual === 'mais' || MENU.some(([s, , extra]) => extra && s === aceso);
-  document.querySelectorAll('#menu a').forEach((a) => a.classList.toggle('ativo', a.dataset.secao === aceso || (a.dataset.secao === 'mais' && dentroDeMais)));
+  marcarMenu($('#menu'), PAI[atual] || atual);
   try {
     await telas[atual]();
   } catch (e) {
@@ -1511,8 +1484,7 @@ async function iniciar() {
   $('#topo').hidden = false;
   document.body.classList.remove('entrada');
   $('#quem').textContent = eu.nome;
-  const itens = ehAdmin() ? [...MENU, ['mais', 'Mais', 'so-celular']] : [['eventos', 'Eventos'], ['visitas', 'Visitas']];
-  $('#menu').innerHTML = itens.map(([s, r, classe]) => `<a href="#/${s}" data-secao="${s}" class="${classe || ''}">${GLIFO[s]}<span>${r}</span></a>`).join('');
+  montarMenu($('#menu'), ehAdmin());
   rota();
 }
 $('#sair').addEventListener('click', async () => {
