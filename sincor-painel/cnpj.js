@@ -1,0 +1,76 @@
+// Consulta de CNPJ nos dados públicos da Receita Federal, com as mesmas fontes do portal da MG Riscos:
+// BrasilAPI, a minhareceita.org como reserva e a OpenCNPJ para completar o endereço. Sem chave.
+import { Erro, soDigitos, cnpjValido } from './validar.js';
+
+const GUARDAR = 24 * 3600 * 1000;
+const MAXIMO = 500;
+const guardados = new Map();
+let buscar = (url) => fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'portal-sincor' }, signal: AbortSignal.timeout(8000) });
+// Para os testes: troca a busca na internet por uma de mentira.
+export function trocarBusca(nova) { buscar = nova; guardados.clear(); }
+
+const limpo = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+
+async function pedir(url) {
+  try {
+    const r = await buscar(url);
+    if (r.status === 404) return { falta: true };
+    if (!r.ok) return {};
+    return { dados: await r.json() };
+  } catch {
+    return {};
+  }
+}
+
+function ruaDe(j, tipo) {
+  const nome = limpo(j.logradouro);
+  if (!nome) return '';
+  const prefixo = limpo(tipo);
+  const rua = prefixo && !nome.toUpperCase().startsWith(prefixo.toUpperCase()) ? `${prefixo} ${nome}` : nome;
+  return [rua, limpo(j.numero)].filter(Boolean).join(', ') + (limpo(j.complemento) ? ` ${limpo(j.complemento)}` : '');
+}
+
+export async function consultarCnpj(valor) {
+  const cnpj = soDigitos(valor);
+  if (!cnpjValido(cnpj)) throw new Erro(422, 'CNPJ inválido: confira os números.');
+  const antes = guardados.get(cnpj);
+  if (antes && Date.now() - antes.em < GUARDAR) return antes.dados;
+
+  let resposta = await pedir(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`);
+  if (!resposta.dados) {
+    const reserva = await pedir(`https://minhareceita.org/${cnpj}`);
+    if (reserva.dados) resposta = reserva;
+    else if (resposta.falta && reserva.falta) throw new Erro(404, 'CNPJ não encontrado na Receita Federal.');
+  }
+  const j = resposta.dados;
+  if (!j?.razao_social) throw new Erro(502, 'Não consegui consultar a Receita agora. Preencha à mão.');
+
+  let rua = ruaDe(j, j.descricao_tipo_de_logradouro);
+  if (!rua) { // às vezes a base vem sem logradouro
+    const outra = (await pedir(`https://api.opencnpj.org/${cnpj}`)).dados;
+    if (outra) rua = ruaDe(outra, outra.tipo_logradouro);
+  }
+  const cep = soDigitos(j.cep);
+  const situacao = limpo(j.descricao_situacao_cadastral);
+  const dados = {
+    cnpj,
+    razao_social: limpo(j.razao_social),
+    nome_fantasia: limpo(j.nome_fantasia),
+    situacao,
+    ativa: /^ativa$/i.test(situacao),
+    abertura: limpo(j.data_inicio_atividade).slice(0, 10),
+    atividade: limpo(j.cnae_fiscal_descricao),
+    endereco: [rua, limpo(j.bairro), [limpo(j.municipio), limpo(j.uf)].filter(Boolean).join('/'), cep.length === 8 ? `CEP ${cep.slice(0, 5)}-${cep.slice(5)}` : ''].filter(Boolean).join(' - '),
+    cidade: limpo(j.municipio),
+    uf: limpo(j.uf),
+    telefone: soDigitos(j.ddd_telefone_1),
+    email: limpo(j.email).toLowerCase(),
+    consultado_em: new Date().toISOString(),
+  };
+  if (guardados.size >= MAXIMO) guardados.delete(guardados.keys().next().value);
+  guardados.set(cnpj, { em: Date.now(), dados });
+  return dados;
+}
+
+// Nas páginas abertas ao público vai só o necessário para conferir a empresa.
+export const paraPublico = ({ razao_social, nome_fantasia, situacao, ativa, cidade, uf }) => ({ razao_social, nome_fantasia, situacao, ativa, cidade, uf });

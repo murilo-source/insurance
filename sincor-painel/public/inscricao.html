@@ -43,11 +43,11 @@
       <label class="campo">E-mail
         <input type="email" name="email" autocomplete="email" inputmode="email" autocapitalize="none" placeholder="voce@corretora.com.br" required>
       </label>
+      <label class="campo">CNPJ da corretora <span class="opcional">(opcional, preenche o nome e identifica associados)</span>
+        <input type="text" name="cnpj" inputmode="numeric" data-mascara="cnpj" data-preenche="empresa" placeholder="00.000.000/0000-00">
+      </label>
       <label class="campo">Corretora
         <input type="text" name="empresa" autocomplete="organization" placeholder="Nome da corretora" minlength="2" required>
-      </label>
-      <label class="campo">CNPJ da corretora <span class="opcional">(opcional, identifica associados)</span>
-        <input type="text" name="cnpj" inputmode="numeric" data-mascara="cnpj" placeholder="00.000.000/0000-00">
       </label>
       <label class="aceite">
         <input type="checkbox" name="consentimento" required>

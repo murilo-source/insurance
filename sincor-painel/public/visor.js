@@ -43,6 +43,7 @@ function montar() {
   janela.setAttribute('aria-labelledby', 'visor-nome');
   janela.innerHTML = `
     <div class="visor-topo"><b id="visor-nome"></b>
+      <a class="botao claro mini" id="visor-imprimir" target="_blank" rel="noopener" title="Abre em outra aba para imprimir">Imprimir</a>
       <a class="botao claro mini" id="visor-baixar" download>Baixar</a>
       <button type="button" class="botao mini" id="visor-fechar">Fechar</button></div>
     <div class="visor-corpo" id="visor-corpo" tabindex="-1"></div>
@@ -118,6 +119,9 @@ async function mostrar(indice) {
   $('#visor-nome', janela).textContent = item.nome;
   $('#visor-nome', janela).title = item.nome;
   $('#visor-baixar', janela).href = item.baixar;
+  // Imprimir: o PDF ou a imagem abre no leitor do próprio navegador, de onde sai para a impressora.
+  $('#visor-imprimir', janela).hidden = !['pdf', 'imagem'].includes(tipo);
+  $('#visor-imprimir', janela).href = item.ver;
   $('#visor-nav', janela).hidden = itens.length < 2;
   $('#visor-posicao', janela).textContent = `${indice + 1} de ${itens.length}`;
   $('#visor-antes', janela).disabled = indice === 0;

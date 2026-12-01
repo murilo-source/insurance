@@ -1,5 +1,5 @@
 // Telas do Comitê de Ética. O servidor decide o que cada membro vê; aqui só se mostra.
-import { api, esc, $, fmtHora, fmtTel, dadosForm } from '/comum.js';
+import { api, esc, $, fmtHora, fmtTel, fmtDoc, fmtContato, dadosForm } from '/comum.js';
 import { abrirVisor, podeAbrir } from '/visor.js';
 
 let ui; // { tela, abrirJanela, aoEnviar, janela, cartaoAvisos }
@@ -18,6 +18,8 @@ const dia = (v) => (v ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : 
 const quando = (v) => (v ? `${dia(v)}${v.length > 10 ? ` às ${v.slice(11, 16)}` : ''}` : '');
 const hoje = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+// Documento gravado só com números ganha a pontuação na tela.
+const documentoNaTela = (v) => ([11, 14].includes(String(v || '').replace(/\D/g, '').length) ? fmtDoc(v) : v);
 const mesCurto = (v) => MESES[Number(v.slice(5, 7)) - 1].slice(0, 3);
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 const vazio = (t) => `<div class="cartao suave">${esc(t)}</div>`;
@@ -191,14 +193,14 @@ function novoProcesso(formas) {
     <label>Quem recebeu <input type="text" name="recebido_por" required maxlength="120"></label>
     <label>Assunto <input type="text" name="assunto" required maxlength="160"></label>
     <fieldset class="bloco"><legend>Reclamante</legend>
-      <label>Nome <input type="text" name="reclamante_nome" maxlength="160"></label>
-      <div class="grade"><label>CPF ou CNPJ <input type="text" name="reclamante_doc" maxlength="20"></label>
-      <label>Contato <input type="text" name="reclamante_contato" maxlength="160"></label></div></fieldset>
+      <label>CPF ou CNPJ <span class="opcional">(o CNPJ preenche o resto)</span><input type="text" name="reclamante_doc" inputmode="numeric" data-mascara="doc" maxlength="20" data-preenche="reclamante_nome" data-preenche-contato="reclamante_contato"></label>
+      <label>Nome ou razão social <input type="text" name="reclamante_nome" maxlength="160"></label>
+      <label>Contato <span class="opcional">(telefone ou e-mail)</span><input type="text" name="reclamante_contato" data-mascara="contato" maxlength="160"></label></fieldset>
     <fieldset class="bloco"><legend>Reclamado</legend>
+      <label>CPF ou CNPJ <span class="opcional">(o CNPJ preenche o resto)</span><input type="text" name="reclamado_doc" inputmode="numeric" data-mascara="doc" maxlength="20" data-preenche="reclamado_nome" data-preenche-endereco="reclamado_contato"></label>
       <label>Nome ou razão social <input type="text" name="reclamado_nome" required maxlength="160"></label>
-      <div class="grade"><label>CPF ou CNPJ <input type="text" name="reclamado_doc" maxlength="20"></label>
-      <label>Registro SUSEP <input type="text" name="reclamado_susep" maxlength="30"></label></div>
-      <label>Endereço ou contato <input type="text" name="reclamado_contato" maxlength="160"></label></fieldset>
+      <label>Registro SUSEP <input type="text" name="reclamado_susep" maxlength="30"></label>
+      <label>Endereço ou contato <input type="text" name="reclamado_contato" data-mascara="contato" maxlength="160"></label></fieldset>
     <label>Relato <textarea name="relato" rows="5" maxlength="8000"></textarea></label>`,
   'Registrar', async (v) => {
     const p = await api('/api/comite/processos', { body: v });
@@ -220,13 +222,15 @@ export async function telaProcesso(id) {
     <div class="cartao">
       <h2 style="margin-top:0">${esc(p.assunto)}</h2>
       <div class="duas">
-        ${pessoa('Reclamante', [['Nome', p.reclamante_nome], ['CPF/CNPJ', p.reclamante_doc], ['Contato', p.reclamante_contato]])}
-        ${pessoa('Reclamado', [['Nome', p.reclamado_nome], ['CPF/CNPJ', p.reclamado_doc], ['SUSEP', p.reclamado_susep], ['Contato', p.reclamado_contato]])}
+        ${pessoa('Reclamante', [['Nome', p.reclamante_nome], ['CPF/CNPJ', documentoNaTela(p.reclamante_doc)], ['Contato', fmtContato(p.reclamante_contato)]])}
+        ${pessoa('Reclamado', [['Nome', p.reclamado_nome], ['CPF/CNPJ', documentoNaTela(p.reclamado_doc)], ['SUSEP', p.reclamado_susep], ['Contato', fmtContato(p.reclamado_contato)]])}
       </div>
       <dl class="dados" style="margin-top:12px"><dt>Recebido</dt><dd>${quando(p.recebido_em)} · ${esc(p.forma)} · ${esc(p.recebido_por)}</dd>
-        <dt>Relator</dt><dd>${esc(p.relator || 'A designar')}</dd>${p.revisor ? `<dt>Revisor</dt><dd>${esc(p.revisor)}</dd>` : ''}</dl>
+        <dt>Relator</dt><dd>${esc(p.relator || 'A designar')}${podeDistribuir(p) ? ` <button type="button" class="botao ${p.relator ? 'claro' : ''} mini" data-relator>${p.relator ? 'Trocar' : 'Designar relator'}</button>` : ''}</dd>${p.revisor ? `<dt>Revisor</dt><dd>${esc(p.revisor)}</dd>` : ''}</dl>
       ${p.relato ? `<details><summary>Relato</summary><p class="pre">${esc(p.relato)}</p></details>` : ''}
     </div>
+    ${notificacaoHtml(p)}
+    ${modelosHtml(p)}
     ${abas([['andamentos', 'Andamentos'], ['documentos', `Documentos (${p.documentos.length})`], ['prazos', 'Prazos'], ['acesso', 'Quem acessa']], abaDoProcesso.get(p.id))}
     ${p.pode.excluir ? '<p style="margin-top:22px"><button type="button" class="botao perigo mini" id="excluir">Apagar registro feito por engano</button></p>' : ''}`;
   const aba = $('#aba');
@@ -250,6 +254,14 @@ export async function telaProcesso(id) {
     acesso() { abaAcesso(p, aba, recarregar); },
   }, abaDoProcesso.get(p.id), (k) => abaDoProcesso.set(p.id, k));
   $('#registrar')?.addEventListener('click', () => registrarAto(p, recarregar));
+  $('#preparar-notificacao')?.addEventListener('click', () => prepararNotificacao(p, recarregar));
+  ligar('[data-ato]', (b) => registrarAto(p, recarregar, b.dataset.ato));
+  ligar('[data-relator]', () => designarRelator(p, recarregar));
+  const peca = (id) => p.modelos.pecas.find((x) => String(x.id) === String(id));
+  ligar('[data-novo]', (b) => (b.dataset.novo === 'termo' ? formularioTermo : formularioParecer)(p, null, recarregar));
+  ligar('[data-alterar]', (b) => { const x = peca(b.dataset.alterar); (x.tipo === 'termo' ? formularioTermo : formularioParecer)(p, x, recarregar); });
+  ligar('[data-apagar-peca]', (b) => formulario('Apagar minuta', '<p>A minuta ainda não faz parte do processo e será apagada.</p>', 'Apagar minuta',
+    async () => { await api(`/api/comite/processos/${p.id}/pecas/${b.dataset.apagarPeca}`, { method: 'DELETE' }); await recarregar(); }, { perigo: true }));
   $('#excluir')?.addEventListener('click', () => formulario('Apagar registro', `
     <p>Só vale para registro feito por engano, sem atos nem documentos.</p>
     <label>Escreva <b>${esc(p.numero)}</b> para confirmar <input type="text" name="numero" required autocomplete="off"></label>`,
@@ -274,7 +286,171 @@ function detalhesDoAto(a, penalidades) {
   return `${d.fora_do_prazo ? '<div class="aviso atencao">Apresentado depois do prazo.</div>' : ''}${linhas.length ? `<dl class="dados">${linhas.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}`;
 }
 
-function registrarAto(p, recarregar) {
+// Notificação ao denunciado: o PDF do modelo do Comitê e o acompanhamento do envio e do prazo.
+const pdfDaNotificacao = (p) => ({ url: `/api/comite/processos/${p.id}/notificacao.pdf`, nome: `Notificacao-${p.numero.replace('/', '-')}.pdf` });
+function notificacaoHtml(p) {
+  const n = p.notificacao;
+  if (!n) return '';
+  const envio = p.atos.filter((a) => a.tipo === 'notificacao').pop();
+  const prazo = p.prazos.filter((x) => x.tipo === 'defesa').pop();
+  const pode = (tipo) => p.permitidos.some((x) => x.tipo === tipo);
+  const { url, nome } = pdfDaNotificacao(p);
+  const situacao = prazo ? (prazo.cumprido_em ? 'Defesa registrada.' : `Recebida pelo denunciado. Defesa até <b>${dia(prazo.vence)}</b>.`)
+    : envio ? `Enviada em ${dia(envio.data)}${envio.dados.meio ? ` (${esc(envio.dados.meio)})` : ''}. Registre o recebimento para começar o prazo de 15 dias.`
+      : n.salva ? `Imprima, colha a assinatura, envie com AR ou outro meio que comprove e registre o envio.${pode('autuacao') ? ' Antes do registro, autue o processo.' : ''}`
+        : 'Prepare o ofício para o denunciado, com as cópias da reclamação (art. 20).';
+  return `<div class="cartao relatorio-voto"><div><b>Notificação ao denunciado</b>${n.salva ? ` <span class="pequeno suave">Ofício nº ${esc(n.salva.oficio)}</span>` : ''}<br><span class="pequeno">${situacao}</span></div>
+    <span class="linha">${n.salva ? `<button type="button" class="botao" data-abrir="${url}" data-baixar="${url}?baixar=1" data-nome="${esc(nome)}">Abrir PDF</button>` : ''}
+      <button type="button" class="botao ${n.salva ? 'claro' : ''}" id="preparar-notificacao">${n.salva ? 'Alterar' : 'Preparar notificação'}</button>
+      ${n.salva && !envio && pode('notificacao') ? '<button type="button" class="botao claro" data-ato="notificacao">Registrar envio</button>' : ''}
+      ${n.salva && !envio && pode('autuacao') ? '<button type="button" class="botao claro" data-ato="autuacao">Autuar o processo</button>' : ''}
+      ${envio && !prazo && pode('recebimento') ? '<button type="button" class="botao" data-ato="recebimento">Registrar recebimento</button>' : ''}</span></div>`;
+}
+function prepararNotificacao(p, recarregar) {
+  const n = p.notificacao;
+  const v = n.salva || { ...n.sugestao, juntar: true, controle: false, documentos: p.documentos.map((x) => x.id) };
+  const endereco = v.endereco ?? p.reclamado_contato ?? '';
+  const form = formulario('Notificação ao denunciado', `
+    <p class="pequeno suave">Sai com o texto do modelo do Comitê. Confira os campos abaixo.</p>
+    <div class="grade"><label>Ofício nº <input type="text" name="oficio" required maxlength="30" value="${esc(v.oficio)}"></label>
+      <label>Data <input type="date" name="data" required value="${esc(v.data)}"></label></div>
+    <label>Resumo objetivo dos fatos <span class="opcional">(completa a frase "referente a…")</span><textarea name="resumo" rows="3" required minlength="10" maxlength="900" placeholder="Ex.: suposta cobrança indevida em apólice de seguro de automóvel">${esc(v.resumo)}</textarea></label>
+    <label>Endereço do denunciado <span class="opcional">(vai no ofício)</span><input type="text" name="endereco" maxlength="250" value="${esc(endereco)}"></label>
+    <label>Quem assina <select name="assina" required>${opcoes(n.assinam.map((a) => [a.funcao, `${a.nome} (${a.funcao_nome})`]), v.assina)}</select></label>
+    <label>A defesa deverá ser entregue na… <input type="text" name="entrega" required maxlength="250" value="${esc(v.entrega)}"></label>
+    <label>E-mail do Comitê <span class="opcional">(opcional)</span><input type="email" name="email" maxlength="160" value="${esc(v.email)}"></label>
+    <fieldset class="bloco"><legend>Cópias que acompanham</legend>
+      ${p.documentos.length ? p.documentos.map((x) => `<label class="marcar"><input type="checkbox" name="documentos" value="${x.id}" ${v.documentos.includes(x.id) ? 'checked' : ''}> Peça ${x.peca} · ${esc(x.nome)}</label>`).join('')
+        + `<label class="marcar"><input type="checkbox" name="juntar" ${v.juntar ? 'checked' : ''}> <span><b>Juntar as cópias no mesmo PDF</b> (PDF e imagem)</span></label>`
+        : '<div class="aviso atencao pequeno">Nenhum documento neste processo. Anexe a cópia da reclamação na aba Documentos: ela deve ir junto (art. 20).</div>'}
+      <p class="pequeno suave">Vai ao denunciado só o que estiver marcado.</p></fieldset>
+    <label class="marcar"><input type="checkbox" name="controle" ${v.controle ? 'checked' : ''}> Imprimir a linha de controle interno (envio e prazo), para a via do Comitê</label>`,
+  'Gerar PDF', async (dados, brutos) => {
+    await api(`/api/comite/processos/${p.id}/notificacao`, { body: { ...dados, documentos: brutos.getAll('documentos'), juntar: dados.juntar === 'on', controle: dados.controle === 'on' } });
+    const { url, nome } = pdfDaNotificacao(p);
+    await recarregar();
+    abrirVisor([{ nome, ver: url, baixar: `${url}?baixar=1` }]);
+  });
+  form.closest('dialog').classList.add('larga');
+  // Sem endereço no processo, o da Receita entra como sugestão quando o denunciado é empresa.
+  const cnpj = String(p.reclamado_doc || '').replace(/\D/g, '');
+  if (!endereco && cnpj.length === 14) {
+    api(`/api/cnpj/${cnpj}`).then((e) => { if (form.isConnected && !form.endereco.value) form.endereco.value = e.endereco; }).catch(() => {});
+  }
+}
+
+// Quem preside escolhe o relator direto na ficha. Processo ainda não autuado é autuado junto.
+const podeDistribuir = (p) => p.pode.preside && p.permitidos.some((x) => x.tipo === 'distribuicao' || x.tipo === 'autuacao');
+function designarRelator(p, recarregar) {
+  const e = p.escolhas;
+  const novo = p.fase === 'recebido';
+  const marcado = p.relator ? null : e.rodizio;
+  const form = formulario(p.relator ? 'Trocar o relator' : 'Designar relator', `
+    <label>Relator <select name="membro_id" required><option value="">Escolha</option>${opcoes(e.efetivos.map((m) => [m.id, `${m.nome} (${m.funcao})${m.id === marcado ? ' · sugerido pelo rodízio' : ''}${m.acesso ? '' : ' · sem acesso ao portal'}`]), marcado)}</select></label>
+    <p class="pequeno suave">O relator é um membro efetivo, em rodízio (art. 14). Sem acesso ao portal, ele não escreve o parecer por aqui: libere em Membros.</p>
+    <label>Entregue ao relator em <input type="date" name="data" value="${hoje()}" max="${hoje()}" required></label>
+    ${novo ? '<label class="marcar"><input type="checkbox" name="autuar" checked required> <span>Autuar o processo nesta mesma data (art. 19, § 2º)</span></label>' : ''}
+    <label>Observação <span class="opcional">(opcional)</span><textarea name="texto" rows="3" maxlength="8000"></textarea></label>
+    <p class="pequeno suave">O prazo de 15 dias do parecer começa nesta data.</p>`,
+  p.relator ? 'Trocar' : 'Designar', async (v) => {
+    await api(`/api/comite/processos/${p.id}/atos`, { body: { ...v, tipo: 'distribuicao', autuar: v.autuar === 'on' } });
+    await recarregar();
+  });
+  form.closest('dialog').classList.add('larga');
+}
+
+// Termo de Comparecimento e Parecer do Relator, pelos modelos do Comitê.
+function modelosHtml(p) {
+  const m = p.modelos;
+  if (!m) return '';
+  const linha = (x, titulo, detalhe) => {
+    const url = `/api/comite/processos/${p.id}/pecas/${x.id}/pdf`;
+    return `<li><span><b>${esc(titulo)}</b> ${selo(x.registrado_em ? ['verde', 'No processo'] : ['ouro', 'Minuta'])}<br><span class="pequeno suave">${esc(detalhe)}</span></span>
+      <span class="linha"><button type="button" class="botao mini" data-abrir="${url}" data-baixar="${url}?baixar=1" data-nome="${x.tipo === 'termo' ? 'Termo' : 'Parecer'}-${esc(p.numero.replace('/', '-'))}.pdf">Abrir PDF</button>
+      ${x.editavel ? `<button type="button" class="botao claro mini" data-alterar="${x.id}">Alterar</button><button type="button" class="botao perigo mini" data-apagar-peca="${x.id}">Apagar</button>` : ''}</span></li>`;
+  };
+  const caixa = (tipo, titulo, explica, pode, rotulo, extra = '') => {
+    const lista = m.pecas.filter((x) => x.tipo === tipo);
+    if (!pode && !lista.length && !extra) return '';
+    return `<div class="cartao peca"><div class="linha entre"><div><b>${titulo}</b><br><span class="pequeno suave">${explica}</span></div>${pode ? `<button type="button" class="botao claro" data-novo="${tipo}">${rotulo}</button>` : extra}</div>
+      ${lista.length ? `<ul class="lista-simples">${lista.map((x) => (tipo === 'termo'
+        ? linha(x, x.dados.nome, `${x.dados.condicao} · ${dia(x.dados.data)} às ${x.dados.hora}`)
+        : linha(x, 'Parecer do Relator', `${dia(x.dados.data)}${x.dados.conclusao ? ` · ${x.dados.conclusao}` : ' · sem conclusão'}`))).join('')}</ul>` : ''}</div>`;
+  };
+  const distribuir = !p.relator && p.fase !== 'encerrado';
+  const temMinuta = m.pecas.some((x) => x.tipo === 'parecer' && !x.registrado_em);
+  return caixa('termo', 'Termo de Comparecimento', 'Defesa oral ou esclarecimentos (art. 21).', m.termo, 'Novo termo')
+    + caixa('parecer', 'Parecer do Relator', distribuir ? 'Disponível depois de distribuir o processo ao relator.' : `Relator: ${esc(p.relator || '—')}. Prazo de 15 dias (art. 14).`,
+      m.parecer && !temMinuta, 'Escrever parecer', distribuir && podeDistribuir(p) ? '<button type="button" class="botao claro" data-relator>Designar relator</button>' : '');
+}
+const guardarPeca = (p, tipo, x, dados, registrar) => api(`/api/comite/processos/${p.id}/pecas`, { body: { tipo, id: x?.id, dados, registrar } });
+async function mostrarPeca(p, tipo, id, recarregar) {
+  await recarregar();
+  const url = `/api/comite/processos/${p.id}/pecas/${id}/pdf`;
+  abrirVisor([{ nome: `${tipo === 'termo' ? 'Termo' : 'Parecer'}-${p.numero.replace('/', '-')}.pdf`, ver: url, baixar: `${url}?baixar=1` }]);
+}
+const marcarRegistro = (rotulo) => `<label class="marcar"><input type="checkbox" name="registrar"> <span><b>${rotulo}</b> Depois disso não dá para alterar.</span></label>`;
+
+function formularioTermo(p, x, recarregar) {
+  const cpfDe = (v) => (String(v || '').replace(/\D/g, '').length === 11 ? fmtDoc(v) : '');
+  const PARTES = {
+    denunciado: { nome: p.reclamado_nome, cpf: cpfDe(p.reclamado_doc), susep: p.reclamado_susep || '' },
+    denunciante: { nome: p.reclamante_nome, cpf: cpfDe(p.reclamante_doc), susep: '' },
+    convidado: { nome: '', cpf: '', susep: '' },
+  };
+  const v = x?.dados || { condicao: 'denunciado', finalidade: 'defesa', data: hoje(), hora: '', ...PARTES.denunciado,
+    presentes: p.modelos.membros.filter((m) => ['presidente', 'secretario'].includes(m.funcao)) };
+  const presentes = new Set(v.presentes.map((m) => m.id));
+  const form = formulario('Termo de Comparecimento', `
+    <div class="grade"><label>Condição <select name="condicao">${opcoes([['denunciado', 'Denunciado'], ['denunciante', 'Denunciante'], ['convidado', 'Convidado']], v.condicao)}</select></label>
+      <label>Para <select name="finalidade">${opcoes([['defesa', 'Apresentar defesa oral'], ['esclarecimentos', 'Prestar esclarecimentos']], v.finalidade)}</select></label></div>
+    <div class="grade"><label>Dia <input type="date" name="data" required value="${esc(v.data)}"></label><label>Hora <input type="time" name="hora" required value="${esc(v.hora)}"></label></div>
+    <label>Quem compareceu <input type="text" name="nome" required maxlength="160" value="${esc(v.nome || '')}"></label>
+    <div class="grade"><label>CPF <input type="text" name="cpf" inputmode="numeric" data-mascara="cpf" value="${esc(v.cpf || '')}"></label>
+      <label>Registro SUSEP <input type="text" name="susep" maxlength="30" value="${esc(v.susep || '')}"></label></div>
+    <label>Acompanhado de <span class="opcional">(se houver)</span><input type="text" name="acompanhante" maxlength="160" value="${esc(v.acompanhante || '')}"></label>
+    <fieldset class="bloco"><legend>Membros presentes</legend>${p.modelos.membros.map((m) => `<label class="marcar"><input type="checkbox" name="presentes" value="${m.id}" ${presentes.has(m.id) ? 'checked' : ''}> ${esc(m.nome)} (${esc(m.funcao_nome)})</label>`).join('')}</fieldset>
+    <label>Declarações <span class="opcional">(em branco, o PDF sai com linhas para escrever)</span><textarea name="declaracoes" rows="5" maxlength="6000">${esc(v.declaracoes || '')}</textarea></label>
+    <label>Documentos apresentados <span class="opcional">(em branco: nenhum)</span><textarea name="documentos" rows="2" maxlength="1000">${esc(v.documentos || '')}</textarea></label>
+    ${marcarRegistro('Registrar o termo no processo.')}`,
+  'Salvar e abrir PDF', async (dados, brutos) => {
+    const r = await guardarPeca(p, 'termo', x, { ...dados, presentes: brutos.getAll('presentes') }, dados.registrar === 'on');
+    await mostrarPeca(p, 'termo', r.id, recarregar);
+  });
+  form.closest('dialog').classList.add('larga');
+  // Trocar a condição traz os dados da parte, enquanto ninguém mudou o que veio preenchido.
+  let atual = v.condicao;
+  form.condicao.addEventListener('change', () => {
+    const antes = PARTES[atual];
+    atual = form.condicao.value;
+    for (const k of ['nome', 'cpf', 'susep']) if (form[k].value === (antes[k] || '')) form[k].value = PARTES[atual][k] || '';
+  });
+}
+
+function formularioParecer(p, x, recarregar) {
+  const v = x?.dados || { data: hoje(), penas: [] };
+  const NOMES = p.escolhas.penalidades;
+  const form = formulario('Parecer do Relator', `
+    <p class="pequeno suave">Reclamante, reclamado, relator e prazo saem do processo.</p>
+    <label>Data <input type="date" name="data" required value="${esc(v.data)}"></label>
+    <label>1. Relatório <span class="opcional">(reclamação, defesa ou ausência dela e diligências: art. 14, §§ 3º e 4º)</span><textarea name="relatorio" rows="6" maxlength="3500">${esc(v.relatorio || '')}</textarea></label>
+    <label>2. Fundamentação <span class="opcional">(fatos, provas, Código de Ética, Estatuto, Lei nº 4.594/1964 e Código de Defesa do Consumidor: art. 24)</span><textarea name="fundamentacao" rows="6" maxlength="3500">${esc(v.fundamentacao || '')}</textarea></label>
+    <label>3. Conclusão <select name="conclusao">${opcoes([['', 'A definir'], ['procedente', 'Procedente'], ['improcedente', 'Improcedente, com sugestão de arquivamento']], v.conclusao || '')}</select></label>
+    <fieldset class="bloco"><legend>Penalidade sugerida, se procedente (art. 22)</legend>
+      ${Object.entries(NOMES).map(([k, n]) => `<label class="marcar"><input type="checkbox" name="penas" value="${k}" ${v.penas.includes(k) ? 'checked' : ''}> ${esc(n)}</label>`).join('')}
+      <div class="grade"><label>Multa: contribuições <input type="number" name="multa" min="1" max="12" value="${v.multa || ''}"></label>
+        <label>Suspensão: por quanto tempo <input type="text" name="suspensao" maxlength="80" value="${esc(v.suspensao || '')}" placeholder="Ex.: 90 dias"></label>
+        <label>Afastamento: anos <input type="number" name="afastamento" min="2" max="20" value="${v.afastamento || ''}"></label></div></fieldset>
+    <label>Justificativa da penalidade <span class="opcional">(gravidade, circunstâncias, antecedentes)</span><textarea name="justificativa" rows="3" maxlength="2000">${esc(v.justificativa || '')}</textarea></label>
+    ${marcarRegistro('Registrar como parecer do relator.')}`,
+  'Salvar e abrir PDF', async (dados, brutos) => {
+    const r = await guardarPeca(p, 'parecer', x, { ...dados, penas: brutos.getAll('penas') }, dados.registrar === 'on');
+    await mostrarPeca(p, 'parecer', r.id, recarregar);
+  });
+  form.closest('dialog').classList.add('larga');
+}
+
+function registrarAto(p, recarregar, tipoInicial) {
   const e = p.escolhas;
   const efetivos = (marcado) => opcoes(e.efetivos.map((m) => [m.id, `${m.nome} (${m.funcao})${m.id === marcado ? ' · sugerido pelo rodízio' : ''}`]), marcado);
   const data = (rotulo = 'Data') => `<label>${rotulo} <input type="date" name="data" value="${hoje()}" max="${hoje()}" required></label>`;
@@ -310,7 +486,7 @@ function registrarAto(p, recarregar) {
     encerramento: () => `${data()}${area('Motivo (arquivado, penalidade aplicada, acordo)')}`,
     anotacao: () => `${data()}${area('Andamento')}`,
   };
-  const primeiro = p.permitidos[0].tipo;
+  const primeiro = p.permitidos.some((x) => x.tipo === tipoInicial) ? tipoInicial : p.permitidos[0].tipo;
   const form = formulario('Registrar ato', `
     <label>Ato <select name="tipo">${opcoes(p.permitidos.map((x) => [x.tipo, `${x.nome}${x.artigo ? ` · ${x.artigo}` : ''}`]), primeiro)}</select></label>
     <div id="campos-ato">${campos[primeiro]()}</div>
@@ -369,6 +545,7 @@ export async function telaDemandas() {
   $('#nova')?.addEventListener('click', () => {
     const form = formulario('Nova demanda', `
       <label>Tipo <select name="tipo" required><option value="">Escolha</option>${opcoes(Object.entries(d.tipos))}</select></label>
+      <label>CPF ou CNPJ de quem pediu <span class="opcional">(o CNPJ preenche o nome)</span><input type="text" name="documento" inputmode="numeric" data-mascara="doc" data-preenche="solicitante" maxlength="20"></label>
       <label>Quem pediu <input type="text" name="solicitante" required maxlength="160"></label>
       <label>Assunto <input type="text" name="assunto" required maxlength="160"></label>
       <div class="grade"><label>Recebida em <input type="date" name="recebida_em" value="${hoje()}" max="${hoje()}" required></label>
@@ -393,7 +570,7 @@ export async function telaDemanda(id) {
     <h1>${esc(d.numero)}</h1>
     <div class="linha" style="margin-bottom:10px"><span class="selo ${SITUACAO_DEMANDA[d.situacao]}">${esc(d.situacao_nome)}</span>${d.atrasada ? '<span class="selo vermelho">Atrasada</span>' : ''}</div>
     <div class="cartao"><h2 style="margin-top:0">${esc(d.assunto)}</h2>
-      <dl class="dados"><dt>Tipo</dt><dd>${esc(d.tipo_nome)}</dd><dt>Pedido por</dt><dd>${esc(d.solicitante)}</dd><dt>Recebida</dt><dd>${dia(d.recebida_em)}</dd>
+      <dl class="dados"><dt>Tipo</dt><dd>${esc(d.tipo_nome)}</dd><dt>Pedido por</dt><dd>${esc(d.solicitante)}</dd>${receitaHtml(d)}<dt>Recebida</dt><dd>${dia(d.recebida_em)}</dd>
         <dt>Responsável</dt><dd>${esc(d.responsavel || 'A definir')}</dd>${d.prazo ? `<dt>Prazo</dt><dd>${dia(d.prazo)}</dd>` : ''}</dl>
       ${d.descricao ? `<p class="pre">${esc(d.descricao)}</p>` : ''}</div>
     ${d.parecer ? `<div class="aviso ${d.parecer === 'desfavoravel' ? 'atencao' : 'ok'}"><b>Parecer ${esc(d.parecer_nome.toLowerCase())}</b> em ${dia(d.concluida_em)}<p class="pre">${esc(d.parecer_texto)}</p></div>` : ''}
@@ -403,6 +580,7 @@ export async function telaDemanda(id) {
     <div class="linha" style="margin:18px 0">
       ${d.pode.anotar ? '<button class="botao claro" data-fazer="anotacao">Registrar andamento</button>' : ''}
       ${aberta && d.pode.secretaria ? '<button class="botao claro" data-fazer="atribuicao">Responsável e prazo</button>' : ''}
+      ${aberta && d.pode.secretaria ? `<button type="button" class="botao claro" id="receita">${d.documento?.length === 14 ? 'Atualizar dados da Receita' : 'Informar CPF ou CNPJ'}</button>` : ''}
       ${aberta && d.pode.parecer && (!d.voto || d.voto.situacao === 'encerrada') ? '<button class="botao" data-fazer="parecer">Dar parecer</button>' : ''}
       ${aberta && d.pode.secretaria ? '<button class="botao perigo" data-fazer="cancelamento">Cancelar demanda</button>' : ''}
     </div>
@@ -410,6 +588,9 @@ export async function telaDemanda(id) {
     ${d.atos.length ? [...d.atos].reverse().map((a) => `<div class="cartao"><div class="linha entre"><b>${esc(a.nome)}</b><span class="pequeno suave">${fmtHora(a.criado_em)}</span></div>
       ${detalhesDoAto(a, {})}${a.texto ? `<p class="pre">${esc(a.texto)}</p>` : ''}<div class="pequeno suave">${esc(a.autor_nome)}</div></div>`).join('') : vazio('Nenhum andamento.')}`;
   ligarEnvio(`demanda=${d.id}`, recarregar);
+  $('#receita')?.addEventListener('click', () => formulario('CPF ou CNPJ de quem pediu',
+    `<label>CPF ou CNPJ <input type="text" name="documento" inputmode="numeric" data-mascara="doc" maxlength="20" required value="${esc(d.documento ? fmtDoc(d.documento) : '')}"></label>`,
+    'Salvar e consultar', async (v) => { await api(`/api/comite/demandas/${d.id}/receita`, { body: v }); await recarregar(); }));
   ligar('[data-analise]', async (b) => {
     const doc = d.documentos.find((x) => String(x.id) === b.dataset.analise);
     const enviar = (corpo) => api(`/api/comite/documentos/${doc.id}/analise`, { body: corpo });
@@ -449,6 +630,16 @@ export async function telaDemanda(id) {
       await recarregar();
     }, { perigo: b.dataset.fazer === 'cancelamento' });
   });
+}
+
+// CPF/CNPJ de quem pediu e, na empresa, o que a Receita informou.
+function receitaHtml(d) {
+  if (!d.documento) return '';
+  const r = d.receita;
+  const linha = (rotulo, valor) => (valor ? `<dt>${rotulo}</dt><dd>${valor}</dd>` : '');
+  return linha(d.documento.length === 14 ? 'CNPJ' : 'CPF', esc(fmtDoc(d.documento)))
+    + (r ? linha('Razão social', esc(r.razao_social)) + linha('Situação', `${selo([r.ativa ? 'verde' : 'vermelho', r.situacao || 'Não informada'])} <span class="pequeno suave">Receita, ${fmtHora(r.consultado_em)}</span>`)
+      + linha('Endereço', esc(r.endereco)) + linha('Atividade', esc(r.atividade)) : '');
 }
 
 const SELO_ANALISE = { ok: ['verde', 'Documento certo'], pendencia: ['vermelho', 'Com pendência'] };
@@ -835,7 +1026,7 @@ export async function telaMembros(aoMudar) {
     const m = doBotao(b, 'contato');
     formulario(`Contato de ${m.nome}`, `
       <label>E-mail para convocação <span class="opcional">(se for diferente do de acesso)</span><input type="email" name="email" maxlength="160" value="${esc(m.contato_email || '')}"></label>
-      <label>WhatsApp com DDD <input type="tel" name="telefone" inputmode="numeric" maxlength="16" value="${esc(m.telefone ? fmtTel(m.telefone) : '')}"></label>`,
+      <label>WhatsApp com DDD <input type="tel" name="telefone" inputmode="numeric" data-mascara="tel" maxlength="19" value="${esc(m.telefone ? fmtTel(m.telefone) : '')}"></label>`,
     'Salvar', async (v) => { await api(`/api/comite/membros/${m.id}/contato`, { body: v }); await depois(); });
   });
   ligar('[data-apoio]', (b) => {

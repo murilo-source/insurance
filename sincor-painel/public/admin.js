@@ -717,8 +717,8 @@ const camposPessoa = (prefixo = '') => `
     <label>CPF <input type="text" name="${prefixo}cpf" inputmode="numeric" data-mascara="cpf" required></label>
     <label>Celular com DDD <input type="tel" name="${prefixo}telefone" inputmode="numeric" data-mascara="tel" required></label>
     <label>E-mail <input type="email" name="${prefixo}email" required></label>
+    <label>CNPJ da empresa <span class="opcional">(opcional, preenche a corretora)</span><input type="text" name="${prefixo}cnpj" inputmode="numeric" data-mascara="cnpj" data-preenche="${prefixo}empresa"></label>
     <label>Corretora <input type="text" name="${prefixo}empresa" minlength="2" required></label>
-    <label>CNPJ da empresa <span class="opcional">(opcional)</span><input type="text" name="${prefixo}cnpj" inputmode="numeric" data-mascara="cnpj"></label>
   </div>`;
 const pessoaDe = (d, prefixo = '') => ({
   nome: d[`${prefixo}nome`], cpf: d[`${prefixo}cpf`], telefone: d[`${prefixo}telefone`],
@@ -937,7 +937,7 @@ async function telaAssociados() {
       <h2>Incluir um associado</h2>
       <form id="f-assoc" class="linha" style="align-items:flex-end">
         <label style="flex:2;min-width:180px;margin:0">Nome <input type="text" name="nome" required></label>
-        <label style="flex:1;min-width:160px;margin:0">CPF ou CNPJ <input type="text" name="documento" inputmode="numeric" data-mascara="doc" required></label>
+        <label style="flex:1;min-width:160px;margin:0">CPF ou CNPJ <input type="text" name="documento" inputmode="numeric" data-mascara="doc" data-preenche="nome" required></label>
         <label style="margin:0">Tipo <select name="tipo"><option value="corretor">Corretor</option><option value="parceiro">Parceiro</option></select></label>
         <button class="botao" type="submit">Incluir</button>
       </form>

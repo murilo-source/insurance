@@ -579,3 +579,7 @@ dialog#visor[open] { display: flex; flex-direction: column; }
 .relatorio-voto { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-left: 4px solid var(--ouro); }
 .relatorio-voto > div { flex: 1 1 260px; }
 ol.passos { margin: 12px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+/* Empresa encontrada pelo CNPJ (ou aviso de número errado), logo abaixo do campo */
+.documento-dados { display: block; margin-top: 6px; font-size: .8rem; font-weight: 600; line-height: 1.4; color: var(--verde); text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; }
+.documento-dados.erro { color: var(--vermelho); }
+.cartao.peca ul { margin-top: 8px; }

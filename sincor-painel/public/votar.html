@@ -46,7 +46,7 @@ function telaIdentificacao() {
       <h2>Quem está votando?</h2>
       <p class="apoio">Vota quem tem registro de corretor na SUSEP, pessoa física ou jurídica. Seu voto é secreto: estes dados servem só para conferir o registro.</p>
       <label class="campo">CPF ou CNPJ do corretor
-        <input type="text" name="documento" inputmode="numeric" data-mascara="doc" placeholder="CPF ou CNPJ" required value="${esc(fmtDoc(eleitor?.documento || ''))}">
+        <input type="text" name="documento" inputmode="numeric" data-mascara="doc" data-preenche="nome" placeholder="CPF ou CNPJ" required value="${esc(fmtDoc(eleitor?.documento || ''))}">
       </label>
       <label class="campo">Nome completo ou razão social
         <input type="text" name="nome" autocomplete="name" placeholder="Como está no registro" required value="${esc(eleitor?.nome || '')}">

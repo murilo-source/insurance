@@ -4,12 +4,15 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { q, tx } from './db.js';
-import { Erro, texto, soDigitos } from './validar.js';
+import { Erro, texto, soDigitos, cpfValido, cnpjValido } from './validar.js';
 import { diaEm, agoraLocal } from './datas.js';
 import { avisarUsuario } from './avisos.js';
 import { desenharAta } from './comite-ata.js';
 import { desenharRelatorio } from './comite-relatorio.js';
+import { desenharNotificacao, ENTREGA_PADRAO } from './comite-notificacao.js';
+import { desenharTermo, desenharParecer, CONDICOES, FINALIDADES } from './comite-modelos.js';
 import { agendaLigada, pedirAgenda, MEET } from './agenda-google.js';
+import { consultarCnpj } from './cnpj.js';
 import { COMPOSICAO } from './comite-composicao.js';
 import {
   FUNCOES, VAGAS, TITULARES, PRESIDE, SECRETARIA, PRAZOS, QUORUM, FALTAS_SEGUIDAS, FASES, PENALIDADES, ATOS,
@@ -442,22 +445,237 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
       impedimentos: impedimentos.map((i) => ({ ...i, nome: nome(i.membro_id) })),
       convocados: convocados.map((id) => ({ membro_id: id, nome: nome(id) })),
       permitidos: atosPermitidos(m, p, atos).map((tipo) => ({ tipo, nome: ATOS[tipo].nome, artigo: ATOS[tipo].artigo || null })),
+      notificacao: podeNotificar(m, p) ? await dadosDaNotificacao(p, todos) : null,
+      modelos: await modelosDoProcesso(m, p, atos, todos),
       pode: {
         preside: preside(m), secretaria: secretaria(m), anexar: veTudo(m) || p.relator_id === m.id || p.revisor_id === m.id || convocados.includes(m.id),
-        excluir: preside(m) && !atos.length && !(await q('select 1 as ok from comite_documentos where processo_id = $1 limit 1', [p.id])).length,
+        excluir: preside(m) && !atos.length && !(await q('select 1 as ok from comite_documentos where processo_id = $1 union all select 1 from comite_pecas where processo_id = $1', [p.id])).length,
       },
       escolhas: {
-        efetivos: efetivos.map((x) => ({ id: x.id, nome: x.nome, funcao: FUNCOES[x.funcao] })),
+        efetivos: efetivos.map((x) => ({ id: x.id, nome: x.nome, funcao: FUNCOES[x.funcao], acesso: Boolean(x.usuario_id) })),
         membros: todos.filter((x) => x.ativo && x.usuario_ativo).map((x) => ({ id: x.id, nome: x.nome, funcao: FUNCOES[x.funcao], titular: eTitular(x), apoio: x.apoio })),
         rodizio: rodizio?.id || null, reunioes, penalidades: PENALIDADES,
       },
     });
   });
 
+  // ---------- Notificação ao denunciado (art. 20) ----------
+  // Só reclamação por escrito é notificada; a assinatura é do Presidente ou, na falta, do Secretário.
+  const podeNotificar = (m, p) => secretaria(m) && p.origem === 'denuncia' && p.fase !== 'encerrado';
+  const QUEM_ASSINA = ['presidente', 'secretario'];
+  async function dadosDaNotificacao(p, todos) {
+    const salva = json(p.notificacao, null);
+    const impedidos = new Set((await q('select membro_id from comite_impedimentos where processo_id = $1', [p.id])).map((x) => x.membro_id));
+    const assinam = QUEM_ASSINA.map((funcao) => {
+      const x = todos.find((t) => t.ativo && t.funcao === funcao && !impedidos.has(t.id));
+      return x ? { funcao, funcao_nome: FUNCOES[funcao], nome: x.nome } : null;
+    }).filter(Boolean);
+    // O endereço e o e-mail da última notificação valem como sugestão para a próxima.
+    const outras = (await q('select notificacao from comite_processos where notificacao is not null order by id desc')).map((x) => json(x.notificacao, {}));
+    const ano = hoje().slice(0, 4);
+    const ultimo = Math.max(0, ...outras.map((x) => (String(x.oficio).endsWith(`/${ano}`) ? parseInt(x.oficio, 10) || 0 : 0)));
+    return {
+      salva, assinam,
+      sugestao: {
+        oficio: `${String(ultimo + 1).padStart(3, '0')}/${ano}`, data: hoje(), resumo: '', // o resumo vai na carta: é escrito caso a caso
+        entrega: outras[0]?.entrega || ENTREGA_PADRAO, email: outras[0]?.email || '',
+      },
+    };
+  }
+  app.post('/api/comite/processos/:id/notificacao', membro('secretaria'), async (req, res) => {
+    const p = await processoDe(req.params.id, req.membro);
+    if (!podeNotificar(req.membro, p)) throw new Erro(409, 'A notificação é para reclamação por escrito em andamento.');
+    const b = req.body ?? {};
+    const { assinam } = await dadosDaNotificacao(p, await membros());
+    const n = {
+      oficio: texto(b.oficio, 30), data: dia(b.data, 'a data do ofício'), resumo: texto(b.resumo, 900), entrega: texto(b.entrega, 250), endereco: texto(b.endereco, 250),
+      email: texto(b.email, 160).toLowerCase(), assina: String(b.assina ?? ''),
+      documentos: [...new Set(lista(b.documentos).map(idDe).filter(Boolean))], juntar: b.juntar === true, controle: b.controle === true,
+    };
+    if (!n.oficio) throw new Erro(422, 'Informe o número do ofício.');
+    if (n.resumo.length < 10) throw new Erro(422, 'Escreva o resumo objetivo dos fatos.');
+    if (n.entrega.length < 10) throw new Erro(422, 'Informe onde a defesa deve ser entregue.');
+    if (n.email && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/.test(n.email)) throw new Erro(422, 'E-mail do Comitê inválido.');
+    if (!assinam.some((a) => a.funcao === n.assina)) throw new Erro(422, 'Escolha quem assina: o Presidente ou o Secretário.');
+    const [{ total }] = await q('select count(*)::int as total from comite_documentos where processo_id = $1 and id = any($2)', [p.id, n.documentos]);
+    if (total !== n.documentos.length) throw new Erro(422, 'Há documento marcado que não é deste processo.');
+    await q('update comite_processos set notificacao = $2 where id = $1', [p.id, JSON.stringify(n)]);
+    await anotar(req, `preparou a notificação (ofício ${n.oficio})`, p.numero);
+    res.json({ ok: true });
+  });
+  app.get('/api/comite/processos/:id/notificacao.pdf', membro(), async (req, res) => {
+    const m = req.membro;
+    const p = await processoDe(req.params.id, m);
+    if (!secretaria(m)) throw new Erro(403, 'A notificação é gerada pela secretaria ou pela presidência.');
+    const n = json(p.notificacao, null);
+    if (!n) throw new Erro(409, 'Prepare a notificação primeiro.');
+    const assina = (await dadosDaNotificacao(p, await membros())).assinam.find((a) => a.funcao === n.assina)
+      || { funcao_nome: FUNCOES[n.assina], nome: null };
+    const documentos = n.documentos.length
+      ? await q('select nome, tipo, conteudo from comite_documentos where processo_id = $1 and id = any($2) order by peca', [p.id, n.documentos]) : [];
+    let controle = null;
+    if (n.controle) {
+      const atos = await atosDe('processo_id', p.id);
+      const envio = atos.filter((a) => a.tipo === 'notificacao').pop();
+      const recibo = atos.filter((a) => (a.tipo === 'recebimento' || a.tipo === 'notificacao') && a.dados.vence).pop();
+      controle = { enviado: envio?.data, meio: envio?.dados.meio, recebido: recibo?.dados.recebida_em, vence: recibo?.dados.vence };
+    }
+    const formatado = (v) => {
+      const d = soDigitos(v);
+      if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+      return d.length === 11 ? d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4') : v;
+    };
+    const pdf = await desenharNotificacao({
+      ...n, processo: { ...p, reclamado_doc: p.reclamado_doc && formatado(p.reclamado_doc), reclamado_contato: n.endereco ?? p.reclamado_contato }, assina,
+      documentos: documentos.map((d) => ({ ...d, conteudo: Buffer.from(d.conteudo) })), controle,
+    });
+    await anotar(req, 'gerou o PDF da notificação', p.numero);
+    const nome = `Notificacao-${p.numero.replace('/', '-')}.pdf`;
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `${req.query.baixar === '1' ? 'attachment' : 'inline'}; filename="${nome}"` });
+    res.send(pdf);
+  });
+
+  // ---------- Termo de comparecimento e parecer do relator (modelos do Comitê) ----------
+  // Rascunho de termo é da secretaria; o de parecer, também do relator. Registrado, quem vê o processo lê.
+  const podeFazer = (m, p, atos, tipo) => {
+    if (p.origem !== 'denuncia' || p.fase === 'encerrado') return false;
+    if (tipo === 'termo') return secretaria(m);
+    return Boolean(p.relator_id) && (secretaria(m) || p.relator_id === m.id) && !atos.some((a) => a.tipo === 'deliberacao');
+  };
+  const podeLer = (m, p, peca) => Boolean(peca.registrado_em) || secretaria(m) || (peca.tipo === 'parecer' && p.relator_id === m.id);
+  async function modelosDoProcesso(m, p, atos, todos) {
+    if (p.origem !== 'denuncia') return null;
+    const pecas = (await q('select * from comite_pecas where processo_id = $1 order by id', [p.id])).filter((x) => podeLer(m, p, x))
+      .map((x) => ({ ...x, dados: json(x.dados, {}), editavel: !x.registrado_em && podeFazer(m, p, atos, x.tipo) }));
+    const termo = podeFazer(m, p, atos, 'termo');
+    return {
+      pecas, termo, parecer: podeFazer(m, p, atos, 'parecer'),
+      membros: termo ? todos.filter((x) => x.ativo).map((x) => ({ id: x.id, nome: x.nome, funcao: x.funcao, funcao_nome: FUNCOES[x.funcao] })) : [],
+    };
+  }
+  async function lerTermo(b) {
+    const todos = (await membros()).filter((x) => x.ativo);
+    const marcados = new Set(lista(b.presentes).map(idDe));
+    const cpf = soDigitos(b.cpf);
+    if (cpf && !cpfValido(cpf)) throw new Erro(422, 'CPF inválido: confira os números.');
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(b.hora ?? ''))) throw new Erro(422, 'Informe a hora.');
+    if (!CONDICOES[b.condicao]) throw new Erro(422, 'Informe em que condição a pessoa compareceu.');
+    if (!FINALIDADES[b.finalidade]) throw new Erro(422, 'Informe para que a pessoa compareceu.');
+    const nome = texto(b.nome, 160);
+    if (nome.length < 3) throw new Erro(422, 'Informe quem compareceu.');
+    return {
+      data: dia(b.data, 'a data'), hora: b.hora, condicao: b.condicao, finalidade: b.finalidade, nome,
+      cpf: cpf ? cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4') : '', susep: texto(b.susep, 30), acompanhante: texto(b.acompanhante, 160),
+      // Os nomes ficam guardados como estavam no dia, na ordem do Regimento.
+      presentes: todos.filter((x) => marcados.has(x.id)).map((x) => ({ id: x.id, nome: x.nome, funcao_nome: FUNCOES[x.funcao] })),
+      declaracoes: longo(b.declaracoes, 6000), documentos: longo(b.documentos, 1000),
+    };
+  }
+  function lerParecer(b) {
+    const penas = [...new Set(lista(b.penas))].filter((x) => PENALIDADES[x]);
+    return {
+      data: dia(b.data, 'a data'), relatorio: longo(b.relatorio, 3500), fundamentacao: longo(b.fundamentacao, 3500),
+      conclusao: ['procedente', 'improcedente'].includes(b.conclusao) ? b.conclusao : '', penas,
+      multa: penas.includes('multa') ? Math.trunc(Number(b.multa)) || null : null,
+      suspensao: penas.includes('suspensao') ? texto(b.suspensao, 80) : '',
+      afastamento: penas.includes('afastamento') ? Math.trunc(Number(b.afastamento)) || null : null,
+      justificativa: longo(b.justificativa, 2000),
+    };
+  }
+  // O que precisa estar completo para virar ato do processo, e o texto que fica nos andamentos.
+  function textoDoAto(tipo, d) {
+    if (d.data > hoje()) throw new Erro(422, 'Só dá para registrar com data de hoje ou anterior.');
+    if (tipo === 'termo') {
+      if (d.declaracoes.length < 5) throw new Erro(422, 'Para registrar, escreva o resumo das declarações.');
+      if (!d.presentes.length) throw new Erro(422, 'Para registrar, marque os membros presentes.');
+      return `Termo de comparecimento de ${d.nome} (${CONDICOES[d.condicao]}), em ${dataCurta(d.data)} às ${d.hora}, para ${FINALIDADES[d.finalidade]}.\n\nDeclarações: ${d.declaracoes}`;
+    }
+    if (d.relatorio.length < 10 || d.fundamentacao.length < 10) throw new Erro(422, 'Para registrar, preencha o relatório e a fundamentação.');
+    if (!d.conclusao) throw new Erro(422, 'Para registrar, marque a conclusão.');
+    if (d.conclusao === 'improcedente' && d.penas.length) throw new Erro(422, 'Reclamação improcedente não leva penalidade.');
+    if (d.penas.includes('multa') && !(d.multa >= 1 && d.multa <= 12)) throw new Erro(422, 'A multa vai de 1 a 12 contribuições sociais.');
+    if (d.penas.includes('suspensao') && !d.suspensao) throw new Erro(422, 'Informe por quanto tempo é a suspensão.');
+    if (d.penas.includes('afastamento') && !(d.afastamento >= 2)) throw new Erro(422, 'O afastamento é de no mínimo 2 anos.');
+    const penas = d.penas.map((k) => PENALIDADES[k]).join('; ');
+    return `Conclusão: ${d.conclusao}.${penas ? ` Penalidade sugerida: ${penas}.` : ''}\n\nRelatório: ${d.relatorio}\n\nFundamentação: ${d.fundamentacao}${d.justificativa ? `\n\nJustificativa da penalidade: ${d.justificativa}` : ''}`;
+  }
+  app.post('/api/comite/processos/:id/pecas', membro(), async (req, res) => {
+    const m = req.membro;
+    const p = await processoDe(req.params.id, m);
+    const b = req.body ?? {};
+    const tipo = b.tipo === 'parecer' ? 'parecer' : 'termo';
+    const atos = await atosDe('processo_id', p.id);
+    if (!podeFazer(m, p, atos, tipo)) throw new Erro(403, tipo === 'parecer' ? 'O parecer é do relator, depois da distribuição.' : 'O termo é lavrado pela secretaria ou pela presidência.');
+    let antes = null;
+    if (b.id) {
+      [antes] = await q('select * from comite_pecas where id = $1 and processo_id = $2 and tipo = $3', [idDe(b.id), p.id, tipo]);
+      if (!antes) throw new Erro(404, 'Documento não encontrado.');
+      if (antes.registrado_em) throw new Erro(409, 'Já foi registrado no processo: não muda mais.');
+    } else if (tipo === 'parecer' && (await q(`select 1 as ok from comite_pecas where processo_id = $1 and tipo = 'parecer' and registrado_em is null`, [p.id])).length) {
+      throw new Erro(409, 'Já há um parecer em minuta: altere o que existe.');
+    }
+    const d = tipo === 'termo' ? await lerTermo(b.dados ?? {}) : lerParecer(b.dados ?? {});
+    const registrar = b.registrar === true;
+    const ato = tipo === 'termo' ? 'termo' : 'parecer_relator';
+    const escrito = registrar ? textoDoAto(tipo, d) : null;
+    if (registrar && !atosPermitidos(m, p, atos).includes(ato)) {
+      throw new Erro(409, p.fase === 'recebido' ? 'Autue o processo antes de registrar.' : 'Este registro não cabe agora no processo.');
+    }
+    const id = await tx(async (db) => {
+      const [peca] = antes
+        ? await db.q(`update comite_pecas set dados = $2, atualizado_em = now(), registrado_em = ${registrar ? 'now()' : 'null'} where id = $1 returning id`, [antes.id, JSON.stringify(d)])
+        : await db.q(`insert into comite_pecas (processo_id, tipo, dados, autor_nome, registrado_em) values ($1,$2,$3,$4,${registrar ? 'now()' : 'null'}) returning id`, [p.id, tipo, JSON.stringify(d), req.usuario.nome]);
+      if (registrar) {
+        await db.q('insert into comite_atos (processo_id, tipo, data, texto, dados, autor_id, autor_nome) values ($1,$2,$3,$4,$5,$6,$7)',
+          [p.id, ato, d.data, escrito, JSON.stringify(tipo === 'termo' ? { especie: 'comparecimento', peca: peca.id } : { peca: peca.id }), req.usuario.id, req.usuario.nome]);
+        await db.q('update comite_processos set fase = $2 where id = $1', [p.id, faseDepois(p.fase, ato)]);
+        if (ato === 'parecer_relator') await db.q(`update comite_prazos set cumprido_em = $2 where processo_id = $1 and tipo = 'parecer_relator' and cumprido_em is null`, [p.id, d.data]);
+      }
+      await anotar(req, `${registrar ? 'registrou' : 'salvou'}: ${tipo === 'termo' ? 'termo de comparecimento' : 'parecer do relator'}`, p.numero, db);
+      return peca.id;
+    });
+    res.json({ id });
+  });
+  async function pecaDe(req) {
+    const p = await processoDe(req.params.id, req.membro);
+    const [peca] = await q('select * from comite_pecas where id = $1 and processo_id = $2', [idDe(req.params.peca), p.id]);
+    if (!peca || !podeLer(req.membro, p, peca)) throw new Erro(404, 'Documento não encontrado.');
+    return { p, peca };
+  }
+  app.get('/api/comite/processos/:id/pecas/:peca/pdf', membro(), async (req, res) => {
+    const { p, peca } = await pecaDe(req);
+    const d = json(peca.dados, {});
+    let pdf;
+    if (peca.tipo === 'termo') pdf = await desenharTermo({ processo: p, termo: d });
+    else {
+      const atos = await atosDe('processo_id', p.id);
+      // Vale a distribuição que antecede o parecer e a prorrogação dada depois dela.
+      const distribuicao = atos.filter((a) => a.tipo === 'distribuicao').pop();
+      const prorroga = atos.filter((a) => a.tipo === 'prorrogacao' && a.id > (distribuicao?.id || 0)).pop();
+      pdf = await desenharParecer({
+        processo: p, parecer: d, registrado: Boolean(peca.registrado_em), relator: distribuicao?.dados.membro || null, nomeado: distribuicao?.data, prazo: distribuicao?.dados.vence,
+        prorrogacao: prorroga ? { ate: prorroga.dados.vence, data: prorroga.data } : null,
+      });
+    }
+    await anotar(req, `gerou o PDF: ${peca.tipo === 'termo' ? 'termo de comparecimento' : 'parecer do relator'}`, p.numero);
+    const nome = `${peca.tipo === 'termo' ? 'Termo' : 'Parecer'}-${p.numero.replace('/', '-')}.pdf`;
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `${req.query.baixar === '1' ? 'attachment' : 'inline'}; filename="${nome}"` });
+    res.send(pdf);
+  });
+  // Só minuta se apaga.
+  app.delete('/api/comite/processos/:id/pecas/:peca', membro(), async (req, res) => {
+    const { p, peca } = await pecaDe(req);
+    if (peca.registrado_em) throw new Erro(409, 'Já foi registrado no processo: não se apaga.');
+    if (!podeFazer(req.membro, p, await atosDe('processo_id', p.id), peca.tipo)) throw new Erro(403, 'Você não pode apagar este documento.');
+    await q('delete from comite_pecas where id = $1', [peca.id]);
+    await anotar(req, `apagou minuta de ${peca.tipo === 'termo' ? 'termo' : 'parecer'}`, p.numero);
+    res.json({ ok: true });
+  });
+
   // Registro criado por engano, ainda sem nenhum ato: o presidente pode apagar, e fica anotado.
   app.delete('/api/comite/processos/:id', membro('preside'), async (req, res) => {
     const p = await processoDe(req.params.id, req.membro);
-    const [uso] = await q(`select (select count(*) from comite_atos where processo_id = $1)::int + (select count(*) from comite_documentos where processo_id = $1)::int as n`, [p.id]);
+    const [uso] = await q(`select (select count(*) from comite_atos where processo_id = $1)::int + (select count(*) from comite_documentos where processo_id = $1)::int + (select count(*) from comite_pecas where processo_id = $1)::int as n`, [p.id]);
     if (uso.n) throw new Erro(409, 'Este processo já tem atos ou documentos: encerre em vez de apagar.');
     if (texto(req.body?.numero, 30).toUpperCase() !== p.numero) throw new Erro(422, `Escreva ${p.numero} para confirmar.`);
     await tx(async (db) => {
@@ -473,7 +691,10 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     const b = req.body ?? {};
     const tipo = String(b.tipo ?? '');
     const atos = await atosDe('processo_id', p.id);
-    if (!ATOS[tipo] || !atosPermitidos(m, p, atos).includes(tipo)) throw new Erro(403, 'Este ato não cabe agora ou não é da sua função.');
+    // Processo recém-recebido pode ser autuado e distribuído de uma vez, a pedido (art. 19, § 2º).
+    const permitidos = atosPermitidos(m, p, atos);
+    const autuarJunto = tipo === 'distribuicao' && b.autuar === true && permitidos.includes('autuacao') && preside(m);
+    if (!ATOS[tipo] || !(permitidos.includes(tipo) || autuarJunto)) throw new Erro(403, 'Este ato não cabe agora ou não é da sua função.');
     const data = passado(b.data || hoje(), 'a data do ato');
     let obs = longo(b.texto) || null;
     const dados = {};
@@ -616,6 +837,11 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     if (tipo === 'anotacao') exigirTexto('o andamento');
 
     await tx(async (db) => {
+      if (autuarJunto) {
+        await db.q('insert into comite_atos (processo_id, tipo, data, texto, dados, autor_id, autor_nome) values ($1,$2,$3,$4,$5,$6,$7)',
+          [p.id, 'autuacao', data, null, '{}', req.usuario.id, req.usuario.nome]);
+        await anotar(req, `registrou: ${ATOS.autuacao.nome}`, p.numero, db);
+      }
       await db.q('insert into comite_atos (processo_id, tipo, data, texto, dados, autor_id, autor_nome) values ($1,$2,$3,$4,$5,$6,$7)',
         [p.id, tipo, data, obs, JSON.stringify(dados), req.usuario.id, req.usuario.nome]);
       await db.q('update comite_processos set fase = $2 where id = $1', [p.id, faseDepois(p.fase, tipo)]);
@@ -678,8 +904,14 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     if (!d) throw new Erro(404, 'Demanda não encontrada.');
     return d;
   }
+  function lerDocumento(valor) {
+    const documento = soDigitos(valor);
+    if (!documento) return null;
+    if (!(documento.length === 14 ? cnpjValido(documento) : cpfValido(documento))) throw new Erro(422, 'CPF ou CNPJ inválido: confira os números.');
+    return documento;
+  }
   const demandaPronta = (d, todos) => ({
-    ...d, tipo_nome: TIPOS_DE_DEMANDA[d.tipo], situacao_nome: SITUACOES[d.situacao], parecer_nome: PARECERES[d.parecer] || null,
+    ...d, receita: json(d.receita, null), tipo_nome: TIPOS_DE_DEMANDA[d.tipo], situacao_nome: SITUACOES[d.situacao], parecer_nome: PARECERES[d.parecer] || null,
     responsavel: todos.find((x) => x.id === d.responsavel_id)?.nome || null,
     atrasada: Boolean(d.prazo && d.prazo < hoje() && ['aberta', 'analise'].includes(d.situacao)),
   });
@@ -704,20 +936,34 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     const recebida = passado(b.recebida_em || hoje(), 'a data de recebimento');
     const prazo = dia(b.prazo, 'o prazo', { obrigatorio: false });
     const responsavel = b.responsavel_id ? await membroDe(b.responsavel_id) : null;
+    const documento = lerDocumento(b.documento);
+    // A consulta na Receita não impede a abertura: se falhar, dá para consultar depois.
+    const receita = documento?.length === 14 ? await consultarCnpj(documento).catch(() => null) : null;
     const ano = Number(recebida.slice(0, 4));
     const nova = await tx(async (db) => {
       const [{ seq }] = await db.q('select coalesce(max(seq), 0) + 1 as seq from comite_demandas where ano = $1', [ano]);
       const numero = numeroDe('DEM', seq, ano);
       const [d] = await db.q(
-        `insert into comite_demandas (numero, ano, seq, tipo, solicitante, assunto, descricao, recebida_em, prazo, responsavel_id, criado_por)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id, numero`,
-        [numero, ano, seq, b.tipo, solicitante, assunto, longo(b.descricao) || null, recebida, prazo, responsavel?.id || null, req.usuario.id],
+        `insert into comite_demandas (numero, ano, seq, tipo, solicitante, assunto, descricao, recebida_em, prazo, responsavel_id, criado_por, documento, receita)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning id, numero`,
+        [numero, ano, seq, b.tipo, solicitante, assunto, longo(b.descricao) || null, recebida, prazo, responsavel?.id || null, req.usuario.id, documento, receita && JSON.stringify(receita)],
       );
       await anotar(req, 'abriu demanda', numero, db);
       return d;
     });
     if (responsavel) await avisarMembros([responsavel.id], 'Uma demanda foi passada a você.', `/admin#/demanda/${nova.id}`);
     res.json(nova);
+  });
+  // Informa ou atualiza o CNPJ de quem pediu, com os dados da Receita.
+  app.post('/api/comite/demandas/:id/receita', membro('secretaria'), async (req, res) => {
+    const d = await demandaDe(req.params.id, req.membro);
+    if (encerradaDemanda(d)) throw new Erro(409, 'A demanda já foi encerrada.');
+    const documento = lerDocumento(req.body?.documento || d.documento);
+    if (!documento) throw new Erro(422, 'Informe o CPF ou CNPJ.');
+    const receita = documento.length === 14 ? await consultarCnpj(documento) : null;
+    await q('update comite_demandas set documento = $2, receita = $3 where id = $1', [d.id, documento, receita && JSON.stringify(receita)]);
+    await anotar(req, 'atualizou o CPF/CNPJ do pedido', d.numero);
+    res.json({ ok: true });
   });
   app.get('/api/comite/demandas/:id', membro(), async (req, res) => {
     const m = req.membro;

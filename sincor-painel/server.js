@@ -20,6 +20,7 @@ import { rotasComite, comiteDoUsuario, semearComite } from './comite.js';
 import { hashSenha, senhaConfere } from './senhas.js';
 import { chavesAvisos, guardarAssinatura, avisarUsuario, avisarAdministradores, avisarParticipantes, avisarParticipacao } from './avisos.js';
 import { Erro, soDigitos, cpfValido, cnpjValido, mascararCpf, validarPessoa, texto, celulaCsv } from './validar.js';
+import { consultarCnpj, paraPublico } from './cnpj.js';
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url));
 const PUBLICO = path.join(RAIZ, 'public');
@@ -165,6 +166,10 @@ async function temaDe(parceiroId) {
   const [t] = await q('select nome, logo, cor, cor_destaque from parceiros where id = $1', [parceiroId]);
   return t || null;
 }
+
+// Dados da empresa na Receita, para preencher os formulários ao digitar o CNPJ.
+app.get('/api/publico/cnpj/:cnpj', limite(60), async (req, res) => res.json(paraPublico(await consultarCnpj(req.params.cnpj))));
+app.get('/api/cnpj/:cnpj', qualquer, limite(200), async (req, res) => res.json(await consultarCnpj(req.params.cnpj)));
 
 app.get('/api/publico/evento/:slug', async (req, res) => {
   const ev = await eventoPorSlug(req.params.slug);

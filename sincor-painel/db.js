@@ -492,6 +492,22 @@ alter table comite_reunioes add column if not exists meet_link text;
 alter table comite_reunioes add column if not exists google_chave text;
 alter table comite_reunioes add column if not exists google_em timestamptz;
 alter table comite_reunioes add column if not exists google_erro text;
+-- CPF ou CNPJ de quem pediu e o retrato dos dados da Receita na hora da consulta.
+alter table comite_demandas add column if not exists documento text;
+alter table comite_demandas add column if not exists receita text;
+-- Dados da notificação ao denunciado (ofício, data, resumo, quem assina, anexos).
+alter table comite_processos add column if not exists notificacao text;
+-- Termos de comparecimento e parecer do relator feitos pelos modelos; depois de registrados, não mudam.
+create table if not exists comite_pecas (
+  id integer generated always as identity primary key,
+  processo_id integer not null references comite_processos(id) on delete cascade,
+  tipo text not null check (tipo in ('termo','parecer')),
+  dados text not null,
+  registrado_em timestamptz,
+  autor_nome text not null,
+  criado_em timestamptz not null default now(),
+  atualizado_em timestamptz not null default now()
+);
 `;
 
 let consultar; // (sql, params) => linhas

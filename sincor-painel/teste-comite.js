@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { PDFDocument } from 'pdf-lib';
 
 process.env.DADOS = 'memoria';
 process.env.EMAIL_AUTOMATICO = '0';
@@ -13,6 +14,8 @@ const { q } = await import('./db.js');
 const { diaEm, somarDia } = await import('./datas.js');
 const { exportar } = await import('./backup.js');
 const regras = await import('./comite-regras.js');
+const cnpj = await import('./cnpj.js');
+const comum = await import('./public/formatos.js');
 const servidor = await subir(0);
 const base = `http://localhost:${servidor.address().port}`;
 test.after(() => servidor.close());
@@ -551,12 +554,160 @@ test('reunião híbrida: sala do Meet à mão e convite enviado pelo Google', as
   }
 });
 
+test('CNPJ: consulta na Receita com reserva, formulários preenchidos e dados guardados no pedido', async () => {
+  const CNPJ = '00000000000191';
+  const urls = [];
+  const responder = (status, corpo) => ({ ok: status < 300, status, json: async () => corpo });
+  const empresa = { razao_social: 'EMPRESA  FICTICIA LTDA', nome_fantasia: 'FICTICIA', descricao_situacao_cadastral: 'ATIVA', data_inicio_atividade: '2001-02-03', cnae_fiscal_descricao: 'Corretores de seguros',
+    descricao_tipo_de_logradouro: 'RUA', logradouro: '', numero: '10', bairro: 'CENTRO', municipio: 'GOIANIA', uf: 'GO', cep: '74000000', ddd_telefone_1: '6230000000', email: 'CONTATO@EXEMPLO.TEST' };
+  let fora = false;
+  cnpj.trocarBusca(async (url) => {
+    urls.push(new URL(url).host);
+    if (fora) return responder(500);
+    if (url.includes('brasilapi')) return responder(503); // a primeira fonte caiu: vale a reserva
+    if (url.includes('minhareceita')) return responder(200, empresa);
+    return responder(200, { tipo_logradouro: 'RUA', logradouro: 'DAS FLORES', numero: '10' }); // completa o endereço
+  });
+  try {
+    const completo = await ok(chamar(c.sec, `/api/cnpj/${CNPJ}`));
+    assert.deepEqual([completo.razao_social, completo.ativa, completo.telefone, completo.email], ['EMPRESA FICTICIA LTDA', true, '6230000000', 'contato@exemplo.test']);
+    assert.equal(completo.endereco, 'RUA DAS FLORES, 10 - CENTRO - GOIANIA/GO - CEP 74000-000');
+    assert.deepEqual(urls, ['brasilapi.com.br', 'minhareceita.org', 'api.opencnpj.org']);
+    const publico = await ok(chamar(null, `/api/publico/cnpj/${CNPJ}`));
+    assert.deepEqual(Object.keys(publico).sort(), ['ativa', 'cidade', 'nome_fantasia', 'razao_social', 'situacao', 'uf'], 'ao público não vai contato nem endereço');
+    assert.equal(urls.length, 3, 'a segunda consulta saiu do que já estava guardado');
+    assert.equal((await chamar(null, `/api/cnpj/${CNPJ}`)).status, 401);
+    assert.equal((await chamar(null, '/api/publico/cnpj/11111111111111')).status, 422);
+
+    const pedido = await ok(chamar(c.sec, '/api/comite/demandas', { tipo: 'filiacao', solicitante: 'Empresa Fictícia', assunto: 'Pedido de filiação', documento: '00.000.000/0001-91' }));
+    let d = await ok(chamar(c.sec, `/api/comite/demandas/${pedido.id}`));
+    assert.deepEqual([d.documento, d.receita.razao_social], [CNPJ, 'EMPRESA FICTICIA LTDA']);
+    assert.equal((await chamar(c.sec, '/api/comite/demandas', { tipo: 'filiacao', solicitante: 'Outra', assunto: 'Pedido de filiação', documento: '00.000.000/0001-00' })).status, 422);
+    // Com a Receita fora do ar o pedido é aberto do mesmo jeito, e dá para consultar depois.
+    cnpj.trocarBusca(async () => responder(500));
+    const semDados = await ok(chamar(c.sec, '/api/comite/demandas', { tipo: 'filiacao', solicitante: 'Sem Dados', assunto: 'Pedido de filiação', documento: CNPJ }));
+    assert.equal((await ok(chamar(c.sec, `/api/comite/demandas/${semDados.id}`))).receita, null);
+    assert.equal((await chamar(c.sec, `/api/comite/demandas/${semDados.id}/receita`, {})).status, 502);
+    cnpj.trocarBusca(async () => responder(200, { ...empresa, logradouro: 'NOVA', descricao_situacao_cadastral: 'BAIXADA' }));
+    await ok(chamar(c.sec, `/api/comite/demandas/${semDados.id}/receita`, {}));
+    d = await ok(chamar(c.sec, `/api/comite/demandas/${semDados.id}`));
+    assert.deepEqual([d.receita.situacao, d.receita.ativa], ['BAIXADA', false]);
+    cnpj.trocarBusca(async () => responder(404));
+    assert.equal((await chamar(c.sec, `/api/cnpj/${CNPJ}`)).status, 404);
+
+    // Documentos e telefones: a mesma conferência das telas.
+    assert.deepEqual([comum.documentoValido('00.000.000/0001-91'), comum.documentoValido('00.000.000/0001-90'), comum.documentoValido('529.982.247-25'), comum.documentoValido('111.111.111-11')], [true, false, true, false]);
+    assert.deepEqual(['62900001234', '62 900001234', '+55 (62) 90000-1234'].map(comum.fmtTel), Array(3).fill('(62) 90000-1234'));
+    assert.deepEqual(['62 900001234', 'joao@exemplo.test', 'Rua 5, 100', '74000-000'].map(comum.fmtContato), ['(62) 90000-1234', 'joao@exemplo.test', 'Rua 5, 100', '74000-000']);
+  } finally {
+    cnpj.trocarBusca(async () => responder(500));
+  }
+});
+
+test('notificação ao denunciado: texto do modelo, cópias no mesmo PDF e controle de acesso', async () => {
+  const proc = await ok(chamar(c.sec, '/api/comite/processos', {
+    origem: 'denuncia', recebido_em: `${ha(2)}T10:00`, recebido_por: 'Secretaria', forma: 'Envelope lacrado', assunto: 'Reclamação fictícia sobre atendimento',
+    reclamante_nome: 'Pessoa Reclamante Fictícia', reclamado_nome: 'Corretora Reclamada Fictícia Ltda', reclamado_doc: '00000000000191', reclamado_susep: '123456', relato: 'Relato fictício para o teste.',
+  }));
+  const url = `/api/comite/processos/${proc.id}`;
+  let p = await ok(chamar(c.sec, url));
+  assert.equal(p.notificacao.salva, null);
+  assert.deepEqual(p.notificacao.assinam.map((a) => a.funcao), ['presidente', 'secretario']);
+  assert.match(p.notificacao.sugestao.entrega, /Rua C-145/);
+  assert.equal((await chamar(c.sec, `${url}/notificacao.pdf`)).status, 409, 'sem preparar não há PDF');
+
+  const folha = await PDFDocument.create();
+  folha.addPage([300, 300]); folha.addPage([300, 300]);
+  await ok(chamar(c.sec, `/api/comite/documentos?processo=${proc.id}&nome=reclamacao.pdf`, null, 'POST', Buffer.from(await folha.save())));
+  await ok(chamar(c.sec, `/api/comite/documentos?processo=${proc.id}&nome=planilha.xlsx`, null, 'POST', Buffer.from('x')));
+  p = await ok(chamar(c.sec, url));
+  assert.equal(p.notificacao.sugestao.resumo, '', 'o resumo é escrito caso a caso');
+  const pedido = { ...p.notificacao.sugestao, resumo: 'suposta falha no atendimento (fictício)', assina: 'presidente', documentos: p.documentos.map((d) => d.id), juntar: true, controle: false };
+  assert.equal((await chamar(c.sec, `${url}/notificacao`, { ...pedido, documentos: [999999] })).status, 422);
+  assert.equal((await chamar(c.sec, `${url}/notificacao`, { ...pedido, assina: 'conselheiro' })).status, 422, 'só Presidente ou Secretário assinam');
+  assert.equal((await chamar(c.cons1, `${url}/notificacao`, pedido)).status, 403);
+  await ok(chamar(c.sec, `${url}/notificacao`, pedido));
+  const paginas = async () => {
+    const r = await chamar(c.sec, `${url}/notificacao.pdf`);
+    assert.deepEqual([r.status, r.tipo], [200, 'application/pdf']);
+    return (await PDFDocument.load(r.json)).getPageCount();
+  };
+  const comCopias = await paginas();
+  await ok(chamar(c.sec, `${url}/notificacao`, { ...pedido, juntar: false }));
+  assert.equal(comCopias - await paginas(), 2, 'as duas páginas da cópia vão no mesmo PDF');
+  assert.notEqual((await chamar(c.cons1, `${url}/notificacao.pdf`)).status, 200);
+
+  p = await ok(chamar(c.sec, url));
+  assert.equal(p.notificacao.salva.oficio, pedido.oficio);
+  assert.notEqual(p.notificacao.sugestao.oficio, pedido.oficio, 'o próximo ofício recebe o número seguinte');
+  // De ofício não há reclamação a notificar.
+  const interno = await ok(chamar(c.sec, '/api/comite/processos', { origem: 'oficio', recebido_em: `${ha(1)}T10:00`, recebido_por: 'Secretaria', forma: 'Conhecimento do Comitê', assunto: 'Apuração preventiva', reclamado_nome: 'Corretor Fictício' }));
+  assert.equal((await ok(chamar(c.sec, `/api/comite/processos/${interno.id}`))).notificacao, null);
+  assert.equal((await chamar(c.sec, `/api/comite/processos/${interno.id}/notificacao`, pedido)).status, 409);
+});
+
+test('termo de comparecimento e parecer do relator: minuta, registro no processo e quem vê', async () => {
+  const proc = await ok(chamar(c.sec, '/api/comite/processos', {
+    origem: 'denuncia', recebido_em: `${ha(9)}T10:00`, recebido_por: 'Secretaria', forma: 'Envelope lacrado', assunto: 'Outra reclamação fictícia',
+    reclamante_nome: 'Reclamante Fictício', reclamado_nome: 'Reclamado Fictício', reclamado_susep: '999', relato: 'Relato fictício.',
+  }));
+  const url = `/api/comite/processos/${proc.id}`;
+  let p = await ok(chamar(c.sec, url));
+  assert.deepEqual([p.modelos.termo, p.modelos.parecer, p.modelos.pecas.length], [true, false, 0], 'sem relator não há parecer');
+  assert.equal(p.modelos.membros.length >= 11, true);
+  const presentes = p.modelos.membros.filter((m) => ['presidente', 'secretario'].includes(m.funcao)).map((m) => m.id);
+  const termo = { condicao: 'denunciado', finalidade: 'defesa', data: ha(1), hora: '19:00', nome: 'Reclamado Fictício', cpf: '52998224725', presentes, declaracoes: '' };
+  assert.equal((await chamar(c.sec, `${url}/pecas`, { tipo: 'termo', dados: { ...termo, cpf: '11111111111' } })).status, 422);
+  assert.equal((await chamar(c.sec, `${url}/pecas`, { tipo: 'termo', dados: termo, registrar: true })).status, 422, 'sem declarações não registra');
+  assert.equal((await chamar(c.sec, `${url}/pecas`, { tipo: 'termo', dados: { ...termo, declaracoes: 'Declarou o que sabia.' }, registrar: true })).status, 409, 'precisa autuar antes');
+  const minuta = await ok(chamar(c.sec, `${url}/pecas`, { tipo: 'termo', dados: termo }));
+  const pdf = async (id, quem = c.sec) => chamar(quem, `${url}/pecas/${id}/pdf`);
+  assert.deepEqual([(await pdf(minuta.id)).status, (await pdf(minuta.id)).tipo], [200, 'application/pdf']);
+  await ok(chamar(c.sec, `${url}/atos`, { tipo: 'autuacao', data: ha(8) }));
+  await ok(chamar(c.sec, `${url}/pecas`, { tipo: 'termo', id: minuta.id, dados: { ...termo, declaracoes: 'Declarou o que sabia.' }, registrar: true }));
+  assert.equal((await chamar(c.sec, `${url}/pecas`, { tipo: 'termo', id: minuta.id, dados: termo })).status, 409, 'registrado não muda');
+  assert.equal((await chamar(c.sec, `${url}/pecas/${minuta.id}`, null, 'DELETE')).status, 409);
+
+  // Processo recém-recebido: autuar e designar o relator de uma vez, só quando pedido.
+  const cru = await ok(chamar(c.sec, '/api/comite/processos', { origem: 'oficio', recebido_em: `${ha(3)}T10:00`, recebido_por: 'Secretaria', forma: 'Conhecimento do Comitê', assunto: 'Apuração para designar', reclamado_nome: 'Pessoa Fictícia' }));
+  const direto = `/api/comite/processos/${cru.id}/atos`;
+  assert.equal((await chamar(c.pres, direto, { tipo: 'distribuicao', membro_id: id.cons2, data: ha(2) })).status, 403, 'sem pedir a autuação não distribui');
+  assert.equal((await chamar(c.cons1, direto, { tipo: 'distribuicao', membro_id: id.cons2, data: ha(2), autuar: true })).status, 403);
+  await ok(chamar(c.pres, direto, { tipo: 'distribuicao', membro_id: id.cons2, data: ha(2), autuar: true }));
+  const feito = await ok(chamar(c.pres, `/api/comite/processos/${cru.id}`));
+  assert.deepEqual([feito.fase, feito.atos.map((a) => a.tipo), Boolean(feito.relator)], ['instrucao', ['autuacao', 'distribuicao'], true]);
+
+  // Parecer: só depois da distribuição; a minuta é do relator e da secretaria.
+  p = await ok(chamar(c.sec, url));
+  const relator = id.cons1;
+  await ok(chamar(c.pres, `${url}/atos`, { tipo: 'distribuicao', membro_id: relator, data: ha(5) }));
+  const parecer = { data: ha(1), relatorio: 'Relatório fictício do caso.', fundamentacao: 'Fundamentação fictícia do caso.', conclusao: '', penas: [] };
+  assert.equal((await chamar(c.cons3, `${url}/pecas`, { tipo: 'parecer', dados: parecer })).status === 200, false, 'outro conselheiro não escreve');
+  const rascunho = await ok(chamar(c.cons1, `${url}/pecas`, { tipo: 'parecer', dados: parecer }));
+  assert.equal((await chamar(c.cons1, `${url}/pecas`, { tipo: 'parecer', dados: parecer })).status, 409, 'uma minuta por vez');
+  assert.equal((await pdf(rascunho.id, c.cons1)).status, 200);
+  const outro = await chamar(c.cons3, url);
+  if (outro.status === 200) assert.ok(!outro.json.modelos.pecas.some((x) => x.tipo === 'parecer'), 'minuta não aparece a outro membro');
+  assert.equal((await pdf(rascunho.id, c.cons3)).status, 404);
+  const registrar = (dados) => chamar(c.cons1, `${url}/pecas`, { tipo: 'parecer', id: rascunho.id, dados, registrar: true });
+  assert.equal((await registrar(parecer)).status, 422, 'sem conclusão');
+  assert.equal((await registrar({ ...parecer, conclusao: 'improcedente', penas: ['advertencia'] })).status, 422);
+  assert.equal((await registrar({ ...parecer, conclusao: 'procedente', penas: ['multa'], multa: 20 })).status, 422);
+  await ok(registrar({ ...parecer, conclusao: 'procedente', penas: ['multa', 'susep'], multa: 3, justificativa: 'Gravidade média.' }));
+  p = await ok(chamar(c.sec, url));
+  assert.equal(p.fase, 'parecer');
+  assert.ok(p.prazos.find((x) => x.tipo === 'parecer_relator').cumprido_em, 'o prazo do relator fica cumprido');
+  assert.match(p.atos.find((a) => a.tipo === 'parecer_relator').texto, /Conclusão: procedente\. Penalidade sugerida: Multa/);
+  assert.equal(p.modelos.pecas.filter((x) => x.registrado_em && !x.editavel).length, 2);
+});
+
 test('desligar membro corta o acesso, e a cópia de segurança leva o Comitê', async () => {
   assert.equal((await chamar(c.pres, `/api/comite/membros/${id.pres}`, { ativo: false })).status, 422, 'ninguém se desliga sozinho');
   await ok(chamar(c.pres, `/api/comite/membros/${id.sup}`, { ativo: false }));
   assert.equal((await chamar(c.sup, '/api/comite/painel')).status, 401);
   const copia = await exportar();
-  assert.equal(copia.tabelas.comite_processos.length, 3);
-  assert.ok(copia.tabelas.comite_documentos.length === 8 && copia.tabelas.comite_signatarios.length === 5);
+  assert.equal(copia.tabelas.comite_processos.length, 7);
+  assert.equal(copia.tabelas.comite_pecas.length, 2);
+  assert.ok(copia.tabelas.comite_documentos.length === 10 && copia.tabelas.comite_signatarios.length === 5);
   assert.equal(copia.tabelas.comite_demanda_votos.length, 3);
 });

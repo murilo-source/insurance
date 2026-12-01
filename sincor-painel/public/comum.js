@@ -1,4 +1,7 @@
 // Funções usadas por todas as telas.
+import { d, fmtCpf, fmtCnpj, fmtDoc, fmtTel, fmtContato, documentoValido } from '/formatos.js';
+export { fmtCpf, fmtCnpj, fmtDoc, fmtTel, fmtContato, documentoValido };
+
 export async function api(url, { method, body, raw } = {}) {
   const r = await fetch(url, {
     method: method || (body || raw ? 'POST' : 'GET'),
@@ -19,18 +22,6 @@ export const esc = (v) =>
 
 export const $ = (seletor, raiz = document) => raiz.querySelector(seletor);
 
-const d = (v) => String(v ?? '').replace(/\D/g, '');
-export const fmtCpf = (v) => d(v).slice(0, 11).replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2');
-export const fmtCnpj = (v) => d(v).slice(0, 14).replace(/(\d{2})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1/$2').replace(/(\d{4})(\d{1,2})$/, '$1-$2');
-export const fmtDoc = (v) => (d(v).length > 11 ? fmtCnpj(v) : fmtCpf(v));
-export const fmtTel = (v) => {
-  const n = d(v).slice(0, 11);
-  if (n.length <= 2) return n;
-  if (n.length <= 6) return `(${n.slice(0, 2)}) ${n.slice(2)}`;
-  const corte = n.length === 11 ? 7 : 6;
-  return `(${n.slice(0, 2)}) ${n.slice(2, corte)}-${n.slice(corte)}`;
-};
-
 // "2026-12-10T19:00" -> "10/12/2026 às 19:00"
 export function fmtQuando(q) {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/.exec(q || '');
@@ -40,12 +31,72 @@ export function fmtQuando(q) {
 export const fmtHora = (iso) =>
   iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 
-// Aplica máscara enquanto a pessoa digita: <input data-mascara="cpf|cnpj|tel">
+// Aplica máscara enquanto a pessoa digita: <input data-mascara="cpf|cnpj|tel|doc|contato">
+// Nos campos de CNPJ, os dados da Receita preenchem os campos indicados em data-preenche (nome),
+// data-preenche-contato e data-preenche-endereco, sem apagar o que a pessoa escreveu.
 export function mascaras(raiz = document) {
-  const mapa = { cpf: fmtCpf, cnpj: fmtCnpj, tel: fmtTel, doc: fmtDoc };
+  const mapa = { cpf: fmtCpf, cnpj: fmtCnpj, tel: fmtTel, doc: fmtDoc, contato: fmtContato };
   for (const campo of raiz.querySelectorAll('[data-mascara]')) {
-    campo.addEventListener('input', () => { campo.value = mapa[campo.dataset.mascara](campo.value); });
+    campo.addEventListener('input', () => {
+      const novo = mapa[campo.dataset.mascara](campo.value);
+      if (novo !== campo.value) campo.value = novo;
+    });
+    if (['cpf', 'cnpj', 'doc'].includes(campo.dataset.mascara)) conferirDocumento(campo);
   }
+}
+
+// Confere os dígitos do CPF/CNPJ e, no CNPJ, busca a empresa na Receita (pelo servidor do portal).
+function conferirDocumento(campo) {
+  let aviso;
+  let espera;
+  let ultimo = '';
+  const dizer = (texto, erro = false) => {
+    if (!aviso && !texto) return;
+    if (!aviso) {
+      aviso = document.createElement('span');
+      aviso.className = 'documento-dados';
+      aviso.setAttribute('aria-live', 'polite');
+      campo.insertAdjacentElement('afterend', aviso);
+    }
+    aviso.textContent = texto;
+    aviso.hidden = !texto;
+    aviso.classList.toggle('erro', erro);
+  };
+  const preencher = (nomeDoCampo, valor) => {
+    const alvo = nomeDoCampo && campo.form?.elements[nomeDoCampo];
+    if (!alvo) return;
+    // Só preenche campo vazio ou que nós mesmos preenchemos antes.
+    if (alvo.value.trim() && alvo.value !== alvo.dataset.automatico) return;
+    alvo.value = valor || '';
+    alvo.dataset.automatico = alvo.value;
+  };
+  const preencherTudo = (e) => {
+    preencher(campo.dataset.preenche, e?.razao_social);
+    preencher(campo.dataset.preencheContato, e && (e.telefone ? fmtTel(e.telefone) : e.email));
+    preencher(campo.dataset.preencheEndereco, e?.endereco);
+  };
+  campo.addEventListener('input', () => {
+    const n = d(campo.value);
+    if (n === ultimo) return;
+    ultimo = n;
+    clearTimeout(espera);
+    preencherTudo(null);
+    const completo = campo.dataset.mascara === 'cpf' ? n.length === 11 : n.length === 14 || (campo.dataset.mascara === 'doc' && n.length === 11);
+    if (!completo) return dizer('');
+    if (!documentoValido(n)) return dizer(`${n.length === 14 ? 'CNPJ' : 'CPF'} inválido: confira os números.`, true);
+    if (n.length !== 14) return dizer('');
+    dizer('Consultando a Receita…');
+    espera = setTimeout(async () => {
+      try {
+        const e = await api(`${location.pathname.startsWith('/admin') ? '/api' : '/api/publico'}/cnpj/${n}`);
+        if (d(campo.value) !== n) return;
+        preencherTudo(e);
+        dizer(`${e.razao_social} · ${e.ativa ? 'Ativa' : `Atenção: ${e.situacao || 'sem situação'}`}${e.cidade ? ` · ${e.cidade}/${e.uf}` : ''}`, !e.ativa);
+      } catch (erro) {
+        if (d(campo.value) === n) dizer(erro.message, true);
+      }
+    }, 300);
+  });
 }
 
 export const dadosForm = (form) => Object.fromEntries(new FormData(form).entries());
