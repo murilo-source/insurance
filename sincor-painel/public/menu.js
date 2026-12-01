@@ -14,6 +14,13 @@ export const GLIFO = {
   parceiros: glifo('<path d="M12 3.500l7 2.800v5.200c0 4.300-2.900 7.600-7 9-4.100-1.400-7-4.700-7-9V6.300z"/><path d="M9 12l2.200 2.200L15 10.300"/>'),
   equipe: glifo('<circle cx="12" cy="8.500" r="3.500"/><path d="M5 20c.9-3.600 3.600-5.300 7-5.300s6.100 1.700 7 5.300"/>'),
   facial: glifo('<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10v1M15 10v1M9.500 15.500c1.500 1 3.500 1 5 0"/>'),
+  comite: glifo('<path d="M12 4v16M7 20h10M5 7h14"/><path d="M5 7l-2.500 6a2.700 2.700 0 0 0 5 0zM19 7l-2.500 6a2.700 2.700 0 0 0 5 0z"/>'),
+  processos: glifo('<path d="M3.500 7A1.500 1.500 0 0 1 5 5.500h4l2 2h8A1.500 1.500 0 0 1 20.500 9v8.500A1.500 1.500 0 0 1 19 19H5a1.500 1.500 0 0 1-1.500-1.500z"/><path d="M7.500 12.500h9M7.500 15.500h5"/>'),
+  demandas: glifo('<path d="M4 13l2.500-7.500h11L20 13v5.500a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M4 13h5l1 2.500h4L15 13h5"/>'),
+  agenda: glifo('<rect x="3.500" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.500 10h17M8.500 15l2.200 2.200 4.800-4.400"/>'),
+  atas: glifo('<path d="M6 3.500h8.500L19 8v12.500H6z"/><path d="M14.500 3.500V8H19"/><path d="M9 16c1.500-3 2.500-3 2.500-1s1 2 2 .500 1.500-.500 2 .500"/>'),
+  'comite-documentos': glifo('<path d="M4 6.500A1.500 1.500 0 0 1 5.500 5H9l2 2h7.500A1.500 1.500 0 0 1 20 8.500V18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M12 16v-5M9.500 13l2.500-2.500 2.500 2.500"/>'),
+  'comite-membros': glifo('<circle cx="9" cy="9" r="3.500"/><path d="M2.500 19.500c.8-3.200 3.300-4.800 6.500-4.800s5.700 1.600 6.500 4.800"/><path d="M17 8v6M14 11h6"/>'),
   mais: glifo('<circle cx="5.500" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="18.500" cy="12" r="1.500"/>'),
 };
 
@@ -26,20 +33,36 @@ export const GRUPOS = [
 ];
 // A portaria vê só o que usa.
 const PORTARIA = [{ titulo: 'Dia a dia', itens: [['eventos', 'Eventos', true], ['visitas', 'Visitas', true]] }];
+// Comitê de Ética: só para os membros. Para quem é só do Comitê, é o menu inteiro.
+const COMITE = [['comite', 'Comitê'], ['processos', 'Processos'], ['demandas', 'Demandas'], ['agenda', 'Agenda'], ['atas', 'Atas'], ['comite-documentos', 'Documentos'], ['comite-membros', 'Membros']];
+const NA_BARRA_DO_COMITE = ['comite', 'processos', 'agenda', 'atas'];
+
+// perfil: { admin, portaria, comite, montar }. "montar" é o administrador antes de os dirigentes terem acesso.
+export function gruposDe({ admin, portaria, comite, montar }) {
+  const soComite = !admin && !portaria;
+  const doComite = comite || montar ? [{
+    titulo: 'Comitê de Ética',
+    itens: (comite ? COMITE : [['comite-membros', 'Membros']]).map(([t, n]) => [t, n, soComite && NA_BARRA_DO_COMITE.includes(t)]),
+  }] : [];
+  const base = admin ? GRUPOS : portaria ? PORTARIA : [];
+  return admin ? [...base.slice(0, 2), ...doComite, ...base.slice(2)] : [...base, ...doComite];
+}
+let atuais = GRUPOS;
 
 const endereco = (tela) => (tela === 'facial' ? '/admin/facial' : `/admin#/${tela}`);
 const link = ([tela, nome, naBarra], classe = '') =>
   `<a href="${endereco(tela)}" data-secao="${tela}" class="${naBarra ? '' : 'extra'} ${classe}">${GLIFO[tela]}<span>${nome}</span></a>`;
 
-export function montarMenu(nav, admin) {
-  const grupos = admin ? GRUPOS : PORTARIA;
-  nav.innerHTML = grupos.map((g) => `<span class="grupo">${g.titulo}</span>${g.itens.map((i) => link(i)).join('')}`).join('')
-    + (admin ? `<a href="/admin#/mais" data-secao="mais" class="so-celular">${GLIFO.mais}<span>Mais</span></a>` : '');
+export function montarMenu(nav, perfil) {
+  atuais = gruposDe(perfil);
+  const sobra = atuais.some((g) => g.itens.some(([, , naBarra]) => !naBarra));
+  nav.innerHTML = atuais.map((g) => `<span class="grupo">${g.titulo}</span>${g.itens.map((i) => link(i)).join('')}`).join('')
+    + (sobra ? `<a href="/admin#/mais" data-secao="mais" class="so-celular">${GLIFO.mais}<span>Mais</span></a>` : '');
 }
 
 // Acende o item da tela; no celular, o que está dentro de "Mais" acende "Mais".
 export function marcarMenu(nav, tela) {
-  const fora = tela === 'mais' || GRUPOS.some((g) => g.itens.some(([t, , naBarra]) => t === tela && !naBarra));
+  const fora = tela === 'mais' || atuais.some((g) => g.itens.some(([t, , naBarra]) => t === tela && !naBarra));
   nav.querySelectorAll('a').forEach((a) => {
     const ativo = a.dataset.secao === tela || (a.dataset.secao === 'mais' && fora);
     a.classList.toggle('ativo', ativo);
@@ -48,7 +71,7 @@ export function marcarMenu(nav, tela) {
 }
 
 // Tela "Mais" do celular: o que não coube na barra, nos mesmos grupos.
-export const paginaMais = () => `<h1>Mais</h1>${GRUPOS
+export const paginaMais = () => `<h1>Mais</h1>${atuais
   .map((g) => ({ ...g, itens: g.itens.filter(([, , naBarra]) => !naBarra) }))
   .filter((g) => g.itens.length)
   .map((g) => `<h2 class="titulo-grupo">${g.titulo}</h2><div class="atalhos">${g.itens

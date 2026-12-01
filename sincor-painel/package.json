@@ -1,6 +1,6 @@
 {
   "name": "sincor-painel",
-  "version": "0.8.3",
+  "version": "0.9.1",
   "private": true,
   "type": "module",
   "description": "Painel de eventos do Sincor-GO: inscrição, check-in por QR Code, sorteios e ingressos nominais",
@@ -8,9 +8,10 @@
     "start": "node server.js",
     "dev": "node --env-file=.env server.js",
     "demo": "node --env-file=.env demo.js",
+    "senha": "node --env-file-if-exists=.env redefinir-senha.mjs",
     "backup": "node --env-file-if-exists=.env backup.js",
     "restaurar": "node --env-file-if-exists=.env backup.js restaurar",
-    "test": "node --test teste.js teste-comunicacao.js teste-facial.js"
+    "test": "node --test teste.js teste-comunicacao.js teste-facial.js teste-comite.js"
   },
   "engines": {
     "node": ">=20"

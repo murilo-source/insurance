@@ -1,0 +1,389 @@
+// Comitê de Ética de ponta a ponta: acesso, rito do Regimento e assinatura de ata.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+process.env.DADOS = 'memoria';
+process.env.EMAIL_AUTOMATICO = '0';
+process.env.WHATS_AUTOMATICO = '0';
+process.env.ADMIN_EMAIL = 'admin@teste.local';
+process.env.ADMIN_SENHA = 'senha-de-teste';
+const { subir } = await import('./server.js');
+const { q } = await import('./db.js');
+const { diaEm, somarDia } = await import('./datas.js');
+const { exportar } = await import('./backup.js');
+const regras = await import('./comite-regras.js');
+const servidor = await subir(0);
+const base = `http://localhost:${servidor.address().port}`;
+test.after(() => servidor.close());
+
+const hoje = diaEm(new Date());
+const ha = (n) => somarDia(hoje, -n);
+
+// Cada chamada vem de um endereço diferente, para o limite de tentativas não interferir no roteiro.
+let aparelho = 0;
+async function chamar(cookie, caminho, body, method, bruto) {
+  const r = await fetch(base + caminho, {
+    method: method || (body || bruto ? 'POST' : 'GET'),
+    headers: { 'Content-Type': bruto ? 'application/octet-stream' : 'application/json', ...(cookie ? { Cookie: cookie } : {}), 'X-Forwarded-For': `10.0.${(aparelho / 250) | 0}.${++aparelho % 250}` },
+    body: bruto ?? (body ? JSON.stringify(body) : undefined),
+  });
+  const tipo = r.headers.get('content-type') || '';
+  const set = r.headers.get('set-cookie') || '';
+  return { status: r.status, json: tipo.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()), tipo, cookie: set.split(';')[0] };
+}
+async function entrar(email, senha) {
+  const r = await chamar(null, '/api/login', { email, senha });
+  assert.equal(r.status, 200, `login ${email}`);
+  return r.cookie;
+}
+const ok = async (promessa) => { const r = await promessa; assert.equal(r.status, 200, JSON.stringify(r.json)); return r.json; };
+
+// O portal já nasce com a composição do sindicato; o teste dá acesso a estes.
+const PESSOAS = {
+  pres: 'Raimundo Dionísio Ribeiro', vice: 'Cláudio Miguel de Pádua', sec: 'Isaias Fernandes de Paula', cons1: 'Carlos Alberto Machado Ferreira',
+  cons2: 'Júlio César Coelho Guilherme', cons3: 'Juvair Gonçalves Ferreira', sup: 'Alexandre Miranda Teles',
+};
+const c = {}; // cookie de cada um
+const id = {}; // id de membro
+
+test('regras puras: apuração, faltas, rodízio e prazos', () => {
+  assert.equal(regras.apurar({ procedente: 3, improcedente: 1 }), 'procedente');
+  assert.equal(regras.apurar({ procedente: 2, improcedente: 2 }), null);
+  assert.equal(regras.apurar({ procedente: 2, improcedente: 2, qualidade: 'improcedente' }), 'improcedente');
+  const f = regras.faltasSeguidas(['ausente', 'ausente', 'justificado', 'ausente', 'ausente', 'ausente'].map((situacao) => ({ membro_id: 1, situacao })));
+  assert.equal(f.get(1), 3);
+  assert.equal(regras.vencimento('2026-12-20', 15), '2027-01-04');
+  assert.equal(regras.faseDepois('parecer', 'notificacao'), 'parecer', 'a fase não volta para trás');
+  assert.equal(regras.proximoDoRodizio([{ id: 1, nome: 'A' }, { id: 2, nome: 'B' }], new Map([[1, 9]])).id, 2);
+});
+
+test('o Comitê nasce com a composição, sem acesso para ninguém', async () => {
+  c.admin = await entrar('admin@teste.local', 'senha-de-teste');
+  assert.equal((await ok(chamar(c.admin, '/api/eu'))).montar_comite, true);
+  const inicio = await ok(chamar(c.admin, '/api/comite/membros'));
+  assert.equal(inicio.montando, true);
+  assert.equal(inicio.membros.length, 12);
+  assert.ok(inicio.membros.every((m) => m.ativo && !m.acesso));
+  assert.deepEqual(inicio.membros.filter((m) => m.apoio).map((m) => m.nome), ['Micheline Pires Costa Cardoso', 'Murilo de Paula Gomide'], 'apoio pedido pelo sindicato');
+  assert.deepEqual(inicio.membros.reduce((s, x) => ({ ...s, [x.funcao]: (s[x.funcao] || 0) + 1 }), {}), { presidente: 1, vice: 1, secretario: 1, conselheiro: 3, suplente: 6 });
+  for (const [k, nome] of Object.entries(PESSOAS)) id[k] = inicio.membros.find((m) => m.nome === nome).id;
+  id.semAcesso = inicio.membros.find((m) => m.nome === 'Murilo de Paula Gomide').id;
+  // Os dados do rito não aparecem para o administrador, mesmo montando.
+  assert.equal((await chamar(c.admin, '/api/comite/processos')).status, 403);
+});
+
+test('o administrador libera o presidente e deixa de cuidar do Comitê', async () => {
+  const curta = await chamar(c.admin, `/api/comite/membros/${id.pres}/acesso`, { email: 'pres@teste.local', senha: '123' });
+  assert.equal(curta.status, 422);
+  await ok(chamar(c.admin, `/api/comite/membros/${id.pres}/acesso`, { email: 'pres@teste.local', senha: 'provisoria-1' }));
+  assert.equal((await chamar(c.admin, '/api/comite/membros')).status, 403);
+  assert.equal((await chamar(c.admin, `/api/comite/membros/${id.vice}/acesso`, { email: 'vice@teste.local', senha: 'provisoria-1' })).status, 403);
+  assert.equal((await chamar(c.admin, '/api/comite/painel')).status, 403);
+});
+
+test('senha provisória só serve para criar a própria', async () => {
+  const primeiro = await entrar('pres@teste.local', 'provisoria-1');
+  assert.equal((await ok(chamar(primeiro, '/api/eu'))).trocar_senha, true);
+  assert.equal((await chamar(primeiro, '/api/comite/processos')).status, 403);
+  assert.equal((await chamar(primeiro, '/api/minha-senha', { atual: 'errada-123', nova: 'senha-nova-pres' })).status, 422);
+  assert.equal((await chamar(primeiro, '/api/minha-senha', { atual: 'provisoria-1', nova: 'provisoria-1' })).status, 422);
+  await ok(chamar(primeiro, '/api/minha-senha', { atual: 'provisoria-1', nova: 'senha-do-pres' }));
+  c.pres = primeiro;
+  await ok(chamar(c.pres, '/api/comite/processos'));
+});
+
+test('presidente libera os demais; vagas, nomes e e-mails não repetem', async () => {
+  for (const k of Object.keys(PESSOAS).filter((x) => x !== 'pres')) {
+    await ok(chamar(c.pres, `/api/comite/membros/${id[k]}/acesso`, { email: `${k}@teste.local`, senha: 'provisoria-1' }));
+    c[k] = await entrar(`${k}@teste.local`, 'provisoria-1');
+    await ok(chamar(c[k], '/api/minha-senha', { atual: 'provisoria-1', nova: `senha-do-${k}` }));
+  }
+  assert.equal((await chamar(c.pres, `/api/comite/membros/${id.vice}/acesso`, { email: 'outro@teste.local', senha: 'provisoria-1' })).status, 409, 'já tem acesso');
+  assert.equal((await chamar(c.pres, `/api/comite/membros/${id.semAcesso}/acesso`, { email: 'vice@teste.local', senha: 'provisoria-1' })).status, 409, 'e-mail de outro membro');
+  assert.equal((await chamar(c.pres, '/api/comite/membros', { nome: 'Outro', funcao: 'conselheiro' })).status, 409, 'vagas ocupadas');
+  assert.equal((await chamar(c.pres, '/api/comite/membros', { nome: 'juvair goncalves ferreira', funcao: 'juridico' })).status, 409, 'mesmo nome sem acento');
+  await ok(chamar(c.pres, '/api/comite/membros', { nome: 'Assessor Fictício', funcao: 'juridico' }));
+  const { membros } = await ok(chamar(c.pres, '/api/comite/membros'));
+  assert.equal(membros.filter((m) => m.acesso).length, 7);
+  assert.equal(membros.length, 13);
+});
+
+test('quem é só do Comitê não entra nos eventos', async () => {
+  for (const caminho of ['/api/eventos', '/api/visitas', '/api/parceiros', '/api/associados', '/api/equipe']) {
+    assert.equal((await chamar(c.sec, caminho)).status, 403, caminho);
+  }
+});
+
+let ped;
+const dados = {
+  origem: 'denuncia', recebido_em: `${ha(40)}T10:00`, recebido_por: 'Recepção do Sincor', forma: 'Envelope lacrado',
+  reclamante_nome: 'Reclamante Fictício', reclamado_nome: 'Reclamado Fictício', assunto: 'Conduta com cliente', relato: 'Relato escrito do caso.',
+};
+const ato = (quem, corpo) => chamar(c[quem], `/api/comite/processos/${ped}/atos`, corpo);
+
+test('recebimento exige reclamação por escrito e numera por ano', async () => {
+  assert.equal((await chamar(c.cons1, '/api/comite/processos', dados)).status, 403);
+  assert.equal((await chamar(c.sec, '/api/comite/processos', { ...dados, relato: '' })).status, 422);
+  const p = await ok(chamar(c.sec, '/api/comite/processos', dados));
+  ped = p.id;
+  assert.equal(p.numero, `PED-001/${ha(40).slice(0, 4)}`);
+  const d = await ok(chamar(c.sec, `/api/comite/processos/${ped}`));
+  assert.deepEqual(d.permitidos.map((x) => x.tipo).sort(), ['anotacao', 'autuacao']);
+});
+
+test('suplente só vê quando incluído; impedido não vê de jeito nenhum', async () => {
+  assert.equal((await chamar(c.sup, `/api/comite/processos/${ped}`)).status, 404);
+  assert.equal((await ok(chamar(c.sup, '/api/comite/processos'))).processos.length, 0);
+  await ok(chamar(c.pres, `/api/comite/processos/${ped}/convocados`, { membro_id: id.sup }));
+  await ok(chamar(c.sup, `/api/comite/processos/${ped}`));
+  await ok(chamar(c.pres, `/api/comite/processos/${ped}/impedimentos`, { membro_id: id.cons2, motivo: 'Parte interessada no caso' }));
+  assert.equal((await chamar(c.cons2, `/api/comite/processos/${ped}`)).status, 404);
+  assert.equal((await ok(chamar(c.cons2, '/api/comite/processos'))).processos.length, 0);
+  assert.equal((await ok(chamar(c.cons2, '/api/comite/painel'))).numeros.em_andamento, 0);
+  assert.equal((await chamar(c.cons2, `/api/comite/registro?alvo=${encodeURIComponent('PED-001/' + ha(40).slice(0, 4))}`)).status, 403);
+});
+
+test('distribuição, prazo de 15 dias, prorrogação e defesa', async () => {
+  await ok(ato('sec', { tipo: 'autuacao', data: ha(39) }));
+  assert.equal((await ato('pres', { tipo: 'distribuicao', data: ha(38), membro_id: id.cons2 })).status, 422, 'impedido não relata');
+  assert.equal((await ato('pres', { tipo: 'distribuicao', data: ha(38), membro_id: id.sup })).status, 422, 'suplente não relata');
+  assert.equal((await ato('sec', { tipo: 'distribuicao', data: ha(38), membro_id: id.cons1 })).status, 403, 'só a presidência distribui');
+  await ok(ato('pres', { tipo: 'distribuicao', data: ha(38), membro_id: id.cons1 }));
+  let d = await ok(chamar(c.pres, `/api/comite/processos/${ped}`));
+  assert.equal(d.prazos.find((p) => p.tipo === 'parecer_relator').vence, somarDia(ha(38), 15));
+  await ok(ato('pres', { tipo: 'prorrogacao', data: ha(30), dias: 10, texto: 'Aguardando documentos da seguradora' }));
+  d = await ok(chamar(c.pres, `/api/comite/processos/${ped}`));
+  assert.equal(d.prazos.find((p) => p.tipo === 'parecer_relator').vence, somarDia(ha(38), 25));
+
+  assert.equal((await ato('sec', { tipo: 'defesa', data: ha(1), forma: 'revelia' })).status, 403, 'sem notificação não há defesa');
+  await ok(ato('sec', { tipo: 'notificacao', data: ha(37), meio: 'Correio com aviso de recebimento' }));
+  assert.equal((await ato('sec', { tipo: 'defesa', data: ha(1), forma: 'revelia' })).status, 409, 'sem o AR o prazo não começou');
+  await ok(ato('sec', { tipo: 'recebimento', data: ha(35) }));
+  assert.equal((await ato('sec', { tipo: 'defesa', data: ha(25), forma: 'revelia' })).status, 409, 'prazo ainda correndo');
+  await ok(ato('sec', { tipo: 'defesa', data: ha(15), forma: 'revelia' }));
+});
+
+let reuniao;
+test('reunião: menos de três efetivos fica sem quórum', async () => {
+  const nova = await ok(chamar(c.sec, '/api/comite/reunioes', { tipo: 'ordinaria', quando: `${ha(10)}T09:00`, local: 'Sede do SINCOR-GO', pauta: `Leitura do parecer do PED-001/${ha(40).slice(0, 4)}\nAssuntos gerais`, extras: [id.sup] }));
+  reuniao = nova.id;
+  const poucos = await ok(chamar(c.sec, `/api/comite/reunioes/${reuniao}/chamada`, { presencas: [{ membro_id: id.pres, situacao: 'presente' }, { membro_id: id.sec, situacao: 'presente' }, { membro_id: id.vice, situacao: 'ausente' }] }));
+  assert.equal(poucos.situacao, 'sem_quorum');
+  assert.equal((await chamar(c.sec, '/api/comite/atas', { reuniao_id: reuniao })).status, 409);
+  // A pauta chega "reservada" a quem está impedido no processo citado.
+  const vista = await ok(chamar(c.cons2, `/api/comite/reunioes/${reuniao}`));
+  assert.deepEqual(vista.pauta, ['Assunto reservado', 'Assuntos gerais']);
+  assert.equal(vista.pauta_texto, null);
+  const ics = await chamar(c.sec, `/api/comite/reunioes/${reuniao}/agenda.ics`);
+  assert.match(ics.json.toString(), /BEGIN:VEVENT/);
+  assert.doesNotMatch(ics.json.toString(), /PED-/);
+});
+
+const presencas = () => [
+  { membro_id: id.pres, situacao: 'presente' }, { membro_id: id.sec, situacao: 'presente' }, { membro_id: id.vice, situacao: 'presente' },
+  { membro_id: id.cons1, situacao: 'presente' }, { membro_id: id.cons2, situacao: 'ausente' }, { membro_id: id.sup, situacao: 'presente', substituindo: true },
+  { membro_id: id.semAcesso, situacao: 'presente' }, // suplente presente que ainda não entra no portal
+];
+
+test('deliberação exige parecer, quórum, voto de qualidade e penalidade válida', async () => {
+  const r = await ok(chamar(c.sec, `/api/comite/reunioes/${reuniao}/chamada`, { presencas: presencas() }));
+  assert.deepEqual([r.situacao, r.efetivos], ['realizada', 5]);
+  const voto = { tipo: 'deliberacao', data: ha(10), reuniao_id: reuniao, procedente: 2, improcedente: 2, texto: 'Fundamentação da decisão' };
+  assert.equal((await ato('pres', voto)).status, 403, 'sem parecer do relator');
+  assert.equal((await ato('vice', { tipo: 'parecer_relator', data: ha(12), texto: 'Não sou o relator' })).status, 200, 'a presidência registra em nome do relator');
+  assert.equal((await ato('pres', voto)).status, 422, 'empate sem voto de qualidade');
+  assert.equal((await ato('pres', { ...voto, qualidade: 'procedente' })).status, 422, 'procedente sem penalidade');
+  assert.equal((await ato('pres', { ...voto, qualidade: 'procedente', penalidades: ['multa'], multa: 13 })).status, 422);
+  assert.equal((await ato('pres', { ...voto, procedente: 9, qualidade: 'procedente', penalidades: ['advertencia'] })).status, 422, 'mais votos que presentes');
+  await ok(ato('pres', { ...voto, qualidade: 'procedente', penalidades: ['exclusao', 'susep'] }));
+  const d = await ok(chamar(c.pres, `/api/comite/processos/${ped}`));
+  assert.equal(d.fase, 'deliberado');
+  assert.equal(d.resultado, 'procedente');
+});
+
+test('remessa, ciência, recurso à Assembleia na exclusão e encerramento', async () => {
+  await ok(ato('sec', { tipo: 'remessa', data: ha(9) }));
+  await ok(ato('sec', { tipo: 'decisao', data: ha(8), ciencia_em: ha(7), texto: 'Diretoria acompanhou o Comitê' }));
+  let d = await ok(chamar(c.sec, `/api/comite/processos/${ped}`));
+  assert.equal(d.prazos.find((p) => p.tipo === 'recurso').vence, somarDia(ha(7), 30));
+  await ok(ato('sec', { tipo: 'recurso', data: ha(2) }));
+  d = await ok(chamar(c.sec, `/api/comite/processos/${ped}`));
+  assert.equal(d.atos.at(-1).dados.orgao, 'Assembleia Geral');
+  assert.equal((await chamar(c.pres, `/api/comite/processos/${ped}`, { numero: d.numero }, 'DELETE')).status, 409, 'processo com atos não se apaga');
+  await ok(ato('sec', { tipo: 'encerramento', data: hoje, texto: 'Concluído' }));
+  d = await ok(chamar(c.sec, `/api/comite/processos/${ped}`));
+  assert.deepEqual(d.permitidos.map((x) => x.tipo), ['anotacao']);
+  assert.ok(d.prazos.every((p) => p.situacao === 'cumprido'));
+});
+
+test('documentos: numeração das peças e acesso', async () => {
+  await ok(chamar(c.sec, `/api/comite/documentos?processo=${ped}&nome=reclamacao.pdf`, null, 'POST', Buffer.from('%PDF-1.4 teste')));
+  await ok(chamar(c.sec, `/api/comite/documentos?processo=${ped}&nome=ar.jpg`, null, 'POST', Buffer.from('foto')));
+  assert.equal((await chamar(c.sec, `/api/comite/documentos?processo=${ped}&nome=virus.exe`, null, 'POST', Buffer.from('x'))).status, 422);
+  const d = await ok(chamar(c.sec, `/api/comite/processos/${ped}`));
+  assert.deepEqual(d.documentos.map((x) => x.peca), [1, 2]);
+  const baixado = await chamar(c.vice, `/api/comite/documentos/${d.documentos[0].id}`);
+  assert.equal(baixado.status, 200);
+  assert.equal(baixado.json.toString(), '%PDF-1.4 teste');
+  assert.equal((await chamar(c.cons2, `/api/comite/documentos/${d.documentos[0].id}`)).status, 404);
+  assert.equal((await chamar(c.admin, `/api/comite/documentos/${d.documentos[0].id}`)).status, 403);
+});
+
+test('ata: minuta, campos em branco, assinatura com senha, reabertura e integridade', async () => {
+  const nova = await ok(chamar(c.sec, '/api/comite/atas', { reuniao_id: reuniao }));
+  const url = `/api/comite/atas/${nova.id}`;
+  let a = await ok(chamar(c.sec, url));
+  assert.match(a.texto, /Reunião Ordinária/);
+  assert.equal(a.signatarios.length, 6, 'presentes assinam');
+  assert.equal((await chamar(c.cons2, url)).status, 404, 'impedido em assunto da pauta não lê a ata');
+  assert.equal((await chamar(c.sec, `${url}/enviar`, {})).status, 422, 'campos em branco');
+  const texto = a.texto.replace(/Leitura da ata anterior: /, 'Leitura da ata anterior: aprovada.').replace(/Deliberação: /g, 'Deliberação: aprovado por unanimidade.');
+  await ok(chamar(c.sec, url, { texto }));
+  const semAcesso = await chamar(c.sec, `${url}/enviar`, {});
+  assert.equal(semAcesso.status, 422);
+  assert.match(semAcesso.json.erro, /sem acesso para assinar: Murilo/);
+  await ok(chamar(c.sec, url, { texto, signatarios: ['pres', 'sec', 'vice', 'cons1', 'sup'].map((k) => id[k]) }));
+  await ok(chamar(c.sec, `${url}/enviar`, {}));
+  assert.equal((await chamar(c.sec, url, { texto: `${texto} alterado` })).status, 409);
+  assert.equal((await ok(chamar(c.pres, '/api/comite/painel'))).numeros.assinar, 1);
+  assert.equal((await chamar(c.pres, `${url}/assinar`, { senha: 'errada-000', li: true })).status, 422);
+  assert.equal((await chamar(c.pres, `${url}/assinar`, { senha: 'senha-do-pres' })).status, 422, 'precisa marcar que leu');
+  await ok(chamar(c.pres, `${url}/assinar`, { senha: 'senha-do-pres', li: true }));
+  assert.equal((await chamar(c.pres, `${url}/assinar`, { senha: 'senha-do-pres', li: true })).status, 409);
+  // Reabrir anula o que já foi assinado.
+  await ok(chamar(c.sec, `${url}/reabrir`, { motivo: 'Corrigir um nome' }));
+  a = await ok(chamar(c.sec, url));
+  assert.ok(a.signatarios.every((s) => !s.assinado_em));
+  await ok(chamar(c.sec, `${url}/enviar`, {}));
+  for (const k of ['pres', 'sec', 'vice', 'cons1', 'sup']) await ok(chamar(c[k], `${url}/assinar`, { senha: `senha-do-${k}`, li: true }));
+  a = await ok(chamar(c.sec, url));
+  assert.deepEqual([a.situacao, a.integra], ['assinada', true]);
+  assert.equal((await chamar(c.sec, `${url}/reabrir`, { motivo: 'Tentar mudar' })).status, 409);
+  const pdf = await chamar(c.sup, `${url}/pdf`);
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.json.subarray(0, 4).toString(), '%PDF');
+  // Alguém mexendo direto no banco é percebido.
+  await q('update comite_atas set texto = texto || $2 where id = $1', [nova.id, ' (alterado)']);
+  assert.equal((await ok(chamar(c.sec, url))).integra, false);
+});
+
+test('demandas: responsável, parecer da presidência e acesso do suplente', async () => {
+  const d = await ok(chamar(c.sec, '/api/comite/demandas', { tipo: 'rc', solicitante: 'Corretora Fictícia', assunto: 'Análise de proposta de RC', recebida_em: ha(5), prazo: ha(1) }));
+  assert.equal((await chamar(c.sup, `/api/comite/demandas/${d.id}`)).status, 404);
+  await ok(chamar(c.sec, `/api/comite/demandas/${d.id}/atos`, { tipo: 'atribuicao', responsavel_id: id.sup, prazo: somarDia(hoje, 5) }));
+  await ok(chamar(c.sup, `/api/comite/demandas/${d.id}`));
+  assert.equal((await chamar(c.sec, `/api/comite/demandas/${d.id}/atos`, { tipo: 'parecer', parecer: 'favoravel', texto: 'Tudo certo com a proposta' })).status, 403);
+  await ok(chamar(c.pres, `/api/comite/demandas/${d.id}/atos`, { tipo: 'parecer', parecer: 'favoravel', texto: 'Tudo certo com a proposta' }));
+  const fim = await ok(chamar(c.pres, `/api/comite/demandas/${d.id}`));
+  assert.deepEqual([fim.situacao, fim.parecer_nome], ['concluida', 'Favorável']);
+});
+
+test('conta que já existia precisa de senha nova para entrar no Comitê', async () => {
+  await ok(chamar(c.admin, '/api/equipe', { nome: 'Paula da Portaria', email: 'portaria@teste.local', senha: 'senha-que-o-admin-sabe', papel: 'portaria' }));
+  const cookie = await entrar('portaria@teste.local', 'senha-que-o-admin-sabe');
+  await ok(chamar(c.pres, '/api/comite/membros', { nome: 'Paula da Portaria', email: 'portaria@teste.local', funcao: 'juridico' }));
+  assert.equal((await chamar(cookie, '/api/comite/painel')).status, 403);
+  assert.equal((await chamar(cookie, '/api/eventos')).status, 403);
+  await ok(chamar(cookie, '/api/minha-senha', { atual: 'senha-que-o-admin-sabe', nova: 'senha-so-da-paula' }));
+  await ok(chamar(cookie, '/api/comite/painel'));
+  await ok(chamar(cookie, '/api/eventos'));
+});
+
+test('suplente em substituição só vota o processo a que teve acesso', async () => {
+  const outro = await ok(chamar(c.sec, '/api/comite/processos', { ...dados, recebido_em: `${ha(20)}T10:00`, assunto: 'Segundo caso fictício' }));
+  const passo = (quem, corpo) => chamar(c[quem], `/api/comite/processos/${outro.id}/atos`, corpo);
+  await ok(passo('sec', { tipo: 'autuacao', data: ha(19) }));
+  await ok(passo('pres', { tipo: 'distribuicao', data: ha(18), membro_id: id.cons1 }));
+  await ok(passo('sec', { tipo: 'parecer_relator', data: ha(6), texto: 'Parecer fictício do relator' }));
+  const r = await ok(chamar(c.sec, '/api/comite/reunioes', { tipo: 'extraordinaria', quando: `${ha(3)}T09:00`, local: 'Sede do SINCOR-GO', extras: [id.sup] }));
+  const chamada = await ok(chamar(c.sec, `/api/comite/reunioes/${r.id}/chamada`, { presencas: [
+    { membro_id: id.pres, situacao: 'presente' }, { membro_id: id.sec, situacao: 'presente' },
+    { membro_id: id.vice, situacao: 'ausente' }, { membro_id: id.sup, situacao: 'presente', substituindo: true },
+  ] }));
+  assert.equal(chamada.situacao, 'realizada', 'o quórum da reunião continua contando o substituto');
+  const voto = { tipo: 'deliberacao', data: ha(3), reuniao_id: r.id, procedente: 0, improcedente: 3, texto: 'Fundamentação da decisão' };
+  const semAcesso = await passo('pres', voto);
+  assert.equal(semAcesso.status, 409);
+  assert.match(semAcesso.json.erro, /ainda não tem acesso/);
+  const aMais = await passo('pres', { ...voto, improcedente: 2 });
+  assert.equal(aMais.status, 409, 'sem o substituto não há três em condições de votar');
+  await ok(chamar(c.pres, `/api/comite/processos/${outro.id}/convocados`, { membro_id: id.sup }));
+  await ok(passo('pres', voto));
+  const d = await ok(chamar(c.sup, `/api/comite/processos/${outro.id}`));
+  assert.equal(d.atos.at(-1).dados.votantes, 3);
+});
+
+test('apoio vê e lança tudo, sem votar; só dirigente dá ou retira', async () => {
+  await ok(chamar(c.pres, `/api/comite/membros/${id.semAcesso}/acesso`, { email: 'apoio@teste.local', senha: 'provisoria-1' }));
+  c.apoio = await entrar('apoio@teste.local', 'provisoria-1');
+  await ok(chamar(c.apoio, '/api/minha-senha', { atual: 'provisoria-1', nova: 'senha-do-apoio' }));
+  assert.equal((await ok(chamar(c.apoio, '/api/eu'))).comite.apoio, true);
+  assert.equal((await ok(chamar(c.apoio, '/api/comite/processos'))).processos.length, 2, 'vê os dois processos');
+  assert.equal((await ok(chamar(c.apoio, '/api/comite/painel'))).pode.lancar, true);
+  const dem = await ok(chamar(c.apoio, '/api/comite/demandas', { tipo: 'filiacao', solicitante: 'Interessado Fictício', assunto: 'Pedido de filiação', recebida_em: ha(1) }));
+  await ok(chamar(c.apoio, `/api/comite/documentos?demanda=${dem.id}&nome=ficha.pdf`, null, 'POST', Buffer.from('%PDF ficha')));
+  const proc = await ok(chamar(c.apoio, '/api/comite/processos', { ...dados, recebido_em: `${ha(1)}T08:00`, assunto: 'Caso lançado pelo apoio' }));
+  await ok(chamar(c.apoio, `/api/comite/processos/${proc.id}/atos`, { tipo: 'autuacao', data: hoje }));
+  // Impedimento continua valendo para quem apoia.
+  await ok(chamar(c.pres, `/api/comite/processos/${proc.id}/impedimentos`, { membro_id: id.semAcesso, motivo: 'Interesse no caso' }));
+  assert.equal((await chamar(c.apoio, `/api/comite/processos/${proc.id}`)).status, 404);
+  // Não é efetivo: não relata nem conta no quórum.
+  assert.equal((await chamar(c.pres, `/api/comite/processos/${ped}/atos`, { tipo: 'anotacao', data: hoje, texto: 'Anotação do presidente' })).status, 200);
+  const r = await ok(chamar(c.apoio, '/api/comite/reunioes', { tipo: 'ordinaria', quando: `${ha(1)}T09:00`, local: 'Sede do SINCOR-GO' }));
+  const chamada = await ok(chamar(c.apoio, `/api/comite/reunioes/${r.id}/chamada`, { presencas: [{ membro_id: id.pres, situacao: 'presente' }, { membro_id: id.sec, situacao: 'presente' }, { membro_id: id.semAcesso, situacao: 'presente' }] }));
+  assert.deepEqual([chamada.situacao, chamada.efetivos], ['sem_quorum', 2]);
+  // Dar apoio é do dirigente; quem só apoia não passa adiante.
+  assert.equal((await chamar(c.apoio, `/api/comite/membros/${id.sup}/apoio`, { apoio: true })).status, 403);
+  assert.equal((await chamar(c.cons1, `/api/comite/membros/${id.sup}/apoio`, { apoio: true })).status, 403);
+  await ok(chamar(c.pres, `/api/comite/membros/${id.semAcesso}/apoio`, { apoio: false }));
+  assert.equal((await ok(chamar(c.apoio, '/api/comite/processos'))).processos.length, 0, 'voltou a ser só suplente');
+  assert.equal((await chamar(c.apoio, '/api/comite/demandas', { tipo: 'rc', solicitante: 'Alguém', assunto: 'Outro pedido', recebida_em: ha(1) })).status, 403);
+  await ok(chamar(c.pres, `/api/comite/membros/${id.semAcesso}/apoio`, { apoio: true }));
+});
+
+test('convocação: Google Agenda com os e-mails, WhatsApp, e a pauta fica de fora', async () => {
+  const futuro = somarDia(hoje, 12);
+  assert.equal((await chamar(c.sec, `/api/comite/membros/${id.cons2}/contato`, { email: 'sem-arroba' })).status, 422);
+  await ok(chamar(c.sec, `/api/comite/membros/${id.cons1}/contato`, { email: 'caio@exemplo.test', telefone: '(62) 99999-0000' }));
+  const r = await ok(chamar(c.sec, '/api/comite/reunioes', { tipo: 'ordinaria', quando: `${futuro}T09:00`, local: 'Sede do SINCOR-GO', pauta: 'Assunto reservado de teste' }));
+  const d = await ok(chamar(c.sec, `/api/comite/reunioes/${r.id}`));
+  const url = new URL(d.chamar.google);
+  assert.equal(url.host, 'calendar.google.com');
+  assert.equal(url.searchParams.get('dates'), `${futuro.replace(/-/g, '')}T090000/${futuro.replace(/-/g, '')}T110000`);
+  assert.ok(url.searchParams.get('add').split(',').includes('caio@exemplo.test'), 'contato vale mais que o e-mail de acesso');
+  assert.doesNotMatch(decodeURIComponent(d.chamar.google), /reservado de teste|PED-/i);
+  const pessoa = d.chamar.pessoas.find((x) => x.nome.startsWith('Carlos'));
+  assert.match(pessoa.whatsapp, /^https:\/\/wa\.me\/5562999990000\?text=/);
+  assert.equal((await ok(chamar(c.cons2, `/api/comite/reunioes/${r.id}`))).chamar, null);
+});
+
+test('ata pronta e arquivo geral', async () => {
+  const pdf = Buffer.from('%PDF-1.4 ata antiga');
+  const consulta = `quando=${ha(200)}T09:00&tipo=ordinaria&local=Sede&nome=ata-antiga.pdf`;
+  assert.equal((await chamar(c.cons1, `/api/comite/atas/pronta?${consulta}`, null, 'POST', pdf)).status, 403);
+  assert.equal((await chamar(c.sec, `/api/comite/atas/pronta?quando=${somarDia(hoje, 3)}T09:00&nome=x.pdf`, null, 'POST', pdf)).status, 422);
+  const nova = await ok(chamar(c.apoio, `/api/comite/atas/pronta?${consulta}`, null, 'POST', pdf));
+  const a = await ok(chamar(c.pres, `/api/comite/atas/${nova.id}`));
+  assert.deepEqual([a.situacao, a.integra, a.documentos.length, a.signatarios.length], ['arquivada', null, 1, 0]);
+  assert.equal((await chamar(c.pres, `/api/comite/atas/${nova.id}/pdf`)).status, 409);
+  assert.equal((await chamar(c.sec, `/api/comite/atas/${nova.id}/enviar`, {})).status, 409);
+
+  assert.equal((await chamar(c.cons1, '/api/comite/documentos?nome=regimento.pdf', null, 'POST', pdf)).status, 403);
+  await ok(chamar(c.sec, '/api/comite/documentos?geral=1&nome=regimento.pdf', null, 'POST', pdf));
+  await ok(chamar(c.sec, '/api/comite/documentos?geral=1&nome=modelo.docx', null, 'POST', Buffer.from('docx')));
+  const arquivo = await ok(chamar(c.cons1, '/api/comite/arquivo'));
+  assert.deepEqual([arquivo.documentos.length, arquivo.pode_anexar], [2, false]);
+  assert.equal((await chamar(c.cons1, `/api/comite/documentos/${arquivo.documentos[0].id}`)).status, 200);
+  assert.equal((await chamar(c.sec, `/api/comite/arquivo/${a.documentos[0].id}`, null, 'DELETE')).status, 404, 'peça de ata não se retira');
+  await ok(chamar(c.sec, `/api/comite/arquivo/${arquivo.documentos[0].id}`, null, 'DELETE'));
+  assert.equal((await ok(chamar(c.sec, '/api/comite/arquivo'))).documentos.length, 1);
+});
+
+test('desligar membro corta o acesso, e a cópia de segurança leva o Comitê', async () => {
+  assert.equal((await chamar(c.pres, `/api/comite/membros/${id.pres}`, { ativo: false })).status, 422, 'ninguém se desliga sozinho');
+  await ok(chamar(c.pres, `/api/comite/membros/${id.sup}`, { ativo: false }));
+  assert.equal((await chamar(c.sup, '/api/comite/painel')).status, 401);
+  const copia = await exportar();
+  assert.equal(copia.tabelas.comite_processos.length, 3);
+  assert.ok(copia.tabelas.comite_documentos.length === 5 && copia.tabelas.comite_signatarios.length === 5);
+});

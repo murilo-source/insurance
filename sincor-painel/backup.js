@@ -2,7 +2,7 @@
 //   npm run backup                      grava backups/sincor-AAAA-MM-DD-HHMM.json.gz
 //   npm run restaurar -- <arquivo>      carrega o arquivo em um banco novo
 // Com o banco local (pasta dados/), pare o painel antes. O arquivo tem dados pessoais e senhas
-// embaralhadas: guarde em local protegido. Antes do lacre de uma votação ele também guarda o vínculo
+// embaralhadas, e os processos sigilosos do Comitê de Ética: guarde em local protegido. Antes do lacre de uma votação ele também guarda o vínculo
 // entre eleitor e cédula: apague essas cópias depois de lacrar.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { gzipSync, gunzipSync } from 'node:zlib';
@@ -14,8 +14,10 @@ import { iniciar, q, tx } from './db.js';
 const TABELAS = ['config', 'usuarios', 'associados', 'parceiros', 'eventos', 'participacoes', 'transferencias', 'sorteios',
   'votacoes', 'vot_categorias', 'vot_candidatos', 'vot_eleitores', 'vot_cedulas', 'vot_votos', 'vot_contestacoes',
   'push_assinaturas', 'emails', 'materiais', 'whats', 'avisos_enviados',
-  'palestras', 'avaliacoes', 'lancamentos', 'visitas', 'exclusoes'];
-const SEM_NUMERO = ['config', 'vot_cedulas', 'vot_votos']; // tabelas sem coluna "id" automática
+  'palestras', 'avaliacoes', 'lancamentos', 'visitas', 'exclusoes',
+  'comite_membros', 'comite_processos', 'comite_demandas', 'comite_reunioes', 'comite_presencas', 'comite_atas', 'comite_signatarios',
+  'comite_atos', 'comite_prazos', 'comite_impedimentos', 'comite_convocados', 'comite_documentos', 'comite_registro'];
+const SEM_NUMERO = ['config', 'vot_cedulas', 'vot_votos', 'comite_presencas', 'comite_signatarios', 'comite_impedimentos', 'comite_convocados']; // tabelas sem coluna "id" automática
 
 export async function exportar() {
   const tabelas = {};
@@ -35,6 +37,7 @@ export async function importar(copia) {
   await tx(async (db) => {
     await db.q('delete from parceiros');
     await db.q('delete from config');
+    await db.q('delete from comite_membros');
     for (const t of TABELAS) {
       const linhas = copia.tabelas[t] || [];
       for (let i = 0; i < linhas.length; i += 200) {

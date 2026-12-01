@@ -4,6 +4,10 @@ import { telaInicio, telaResultados, telaPessoas } from '/resultados.js';
 import { abaProgramacao, abaAvaliacoes, abaFinanceiro } from '/evento-extras.js';
 import { telaVisitas } from '/visitas.js';
 import { montarMenu, marcarMenu, paginaMais } from '/menu.js';
+import {
+  prepararComite, telaComite, telaProcessos, telaProcesso, telaDemandas, telaDemanda, telaAgenda, telaReuniao, telaAtas, telaAta, telaMembros, telaDocumentos,
+  CAMPOS_SENHA, salvarSenha,
+} from '/comite.js';
 registrarApp();
 
 const tela = $('#tela');
@@ -12,9 +16,11 @@ const dentro = $('#janela-dentro');
 let eu = null;
 
 const ehAdmin = () => eu?.papel === 'admin';
+const perfil = () => ({ admin: ehAdmin(), portaria: eu.papel === 'portaria', comite: Boolean(eu.comite), montar: eu.montar_comite });
 const erroHtml = (e) => `<div class="aviso erro">${esc(e.message)}</div>`;
 
 function abrirJanela(html) {
+  janela.classList.remove('larga');
   dentro.innerHTML = html;
   mascaras(dentro);
   if (!janela.open) janela.showModal();
@@ -51,7 +57,7 @@ function telaLogin() {
     <div class="login">
       <div class="login-marca">
         <img class="login-logo" src="/marca/sincor-go-40-anos.png" alt="Sincor-GO 40 anos" width="1280" height="344">
-        <div class="login-sub">Eventos</div>
+        <div class="login-sub">Portal</div>
       </div>
       <form class="login-cartao" id="login">
         <h1>Entrar</h1>
@@ -79,6 +85,20 @@ function telaLogin() {
     await api('/api/login', { body: d });
     await iniciar();
   });
+}
+
+// Primeiro acesso com senha entregue por outra pessoa: antes de tudo, criar a própria.
+function telaTrocarSenha() {
+  $('#topo').hidden = true;
+  $('#menu').innerHTML = '';
+  document.body.classList.remove('entrada');
+  tela.innerHTML = `<form class="cartao estreita" id="f-senha" style="margin:8vh auto">
+    <h1>Crie a sua senha</h1>
+    <p class="suave">A senha que você recebeu vale só para este primeiro acesso. Ninguém mais deve saber a nova: é com ela que você assina.</p>
+    ${CAMPOS_SENHA.replace('Senha atual', 'Senha que você recebeu')}
+    <div class="aviso erro aviso-form" hidden></div>
+    <button class="botao" type="submit">Salvar e entrar</button></form>`;
+  aoEnviar($('#f-senha'), async (d) => { await salvarSenha(d); await iniciar(); });
 }
 
 // ---------- Avisos neste aparelho ----------
@@ -1419,7 +1439,7 @@ async function telaEquipe() {
     <p class="suave">"Portaria" lê QR Code e confirma presença. "Administrador" também cria eventos, emite ingressos, sorteia e cuida dos associados.</p>
     <div class="cartao rolagem" style="padding:6px 10px"><table>
       <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th></th></tr></thead>
-      <tbody>${lista.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${u.papel === 'admin' ? 'Administrador' : 'Portaria'}</td>
+      <tbody>${lista.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${{ admin: 'Administrador', portaria: 'Portaria', comite: 'Comitê de Ética' }[u.papel]}</td>
         <td style="text-align:right">${u.id === eu.id ? '<span class="suave pequeno">você</span>' : `<button class="botao claro mini" data-id="${u.id}" data-ativo="${u.ativo}">${u.ativo ? 'Desativar' : 'Reativar'}</button>`}</td></tr>`).join('')}</tbody>
     </table></div>
     <form class="cartao" id="f-equipe">
@@ -1452,7 +1472,8 @@ async function telaEquipe() {
 
 // ---------- Navegação ----------
 // Telas que acendem o item de outra no menu.
-const PAI = { evento: 'eventos', votacao: 'votacoes', whatsapp: 'comunicacao', pessoas: 'resultados' };
+const PAI = { evento: 'eventos', votacao: 'votacoes', whatsapp: 'comunicacao', pessoas: 'resultados', processo: 'processos', demanda: 'demandas', reuniao: 'agenda', ata: 'atas' };
+const DO_COMITE = ['comite', 'processos', 'processo', 'demandas', 'demanda', 'agenda', 'reuniao', 'atas', 'ata', 'comite-documentos', 'comite-membros'];
 
 async function rota() {
   if (janela.open) janela.close();
@@ -1463,10 +1484,24 @@ async function rota() {
     associados: telaAssociados, parceiros: telaParceiros, comunicacao: () => telaComunicacao(tela, id, ...resto), whatsapp: telaWhatsApp,
     resultados: () => telaResultados(tela, id), pessoas: () => telaPessoas(tela), equipe: telaEquipe, mais: () => { tela.innerHTML = paginaMais(); },
     visitas: () => telaVisitas(tela, ehAdmin()),
+    comite: telaComite, processos: telaProcessos, processo: () => telaProcesso(id), demandas: telaDemandas, demanda: () => telaDemanda(id),
+    agenda: telaAgenda, reuniao: () => telaReuniao(id), atas: telaAtas, ata: () => telaAta(id),
+    'comite-documentos': telaDocumentos, 'comite-membros': () => telaMembros(atualizarEu),
   };
-  const padrao = ehAdmin() ? 'inicio' : 'eventos';
-  const atual = telas[secao] && (ehAdmin() || ['eventos', 'evento', 'visitas'].includes(secao)) ? secao : padrao;
+  const p = perfil();
+  const pode = (s) => {
+    if (DO_COMITE.includes(s)) return p.comite || (p.montar && s === 'comite-membros');
+    if (s === 'mais') return true;
+    return p.admin || (p.portaria && ['eventos', 'evento', 'visitas'].includes(s));
+  };
+  const padrao = p.admin ? 'inicio' : p.portaria ? 'eventos' : 'comite';
+  const atual = telas[secao] && pode(secao) ? secao : padrao;
+  if (!pode(atual)) {
+    tela.innerHTML = '<div class="aviso atencao">O seu acesso ao Comitê de Ética foi encerrado.</div>';
+    return;
+  }
   marcarMenu($('#menu'), PAI[atual] || atual);
+  tela.classList.toggle('comite', DO_COMITE.includes(atual));
   try {
     await telas[atual]();
   } catch (e) {
@@ -1475,18 +1510,30 @@ async function rota() {
   }
 }
 
+function vestir() {
+  $('#quem').textContent = eu.nome;
+  $('#topo .marca span').textContent = eu.papel === 'comite' ? 'Comitê' : 'Eventos';
+  montarMenu($('#menu'), perfil());
+}
+// Depois de mexer nos membros, o menu pode mudar (o próprio usuário entrou ou saiu).
+async function atualizarEu() {
+  eu = await api('/api/eu');
+  vestir();
+  await rota();
+}
 async function iniciar() {
   try {
     eu = await api('/api/eu');
   } catch {
     return telaLogin();
   }
+  if (eu.trocar_senha) return telaTrocarSenha();
   $('#topo').hidden = false;
   document.body.classList.remove('entrada');
-  $('#quem').textContent = eu.nome;
-  montarMenu($('#menu'), ehAdmin());
+  vestir();
   rota();
 }
+prepararComite({ tela, janela, abrirJanela, aoEnviar, cartaoAvisos });
 $('#sair').addEventListener('click', async () => {
   const assinatura = await assinaturaAtual().catch(() => null);
   if (assinatura) await api('/api/avisos/sair', { body: { endpoint: assinatura.endpoint } }).catch(() => {});
@@ -1495,5 +1542,5 @@ $('#sair').addEventListener('click', async () => {
   location.hash = '';
   telaLogin();
 });
-window.addEventListener('hashchange', () => { if (eu) rota(); });
+window.addEventListener('hashchange', () => { if (eu && !eu.trocar_senha) rota(); });
 iniciar();

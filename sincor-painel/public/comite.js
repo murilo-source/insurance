@@ -1,0 +1,744 @@
+// Telas do Comitê de Ética. O servidor decide o que cada membro vê; aqui só se mostra.
+import { api, esc, $, fmtHora, fmtTel, dadosForm } from '/comum.js';
+
+let ui; // { tela, abrirJanela, aoEnviar, janela, cartaoAvisos }
+export const prepararComite = (u) => { ui = u; };
+
+const dia = (v) => (v ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : '');
+const quando = (v) => (v ? `${dia(v)}${v.length > 10 ? ` às ${v.slice(11, 16)}` : ''}` : '');
+const hoje = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const mesCurto = (v) => MESES[Number(v.slice(5, 7)) - 1].slice(0, 3);
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+const vazio = (t) => `<div class="cartao suave">${esc(t)}</div>`;
+const opcoes = (pares, escolhido) => pares.map(([v, n]) => `<option value="${esc(v)}" ${String(v) === String(escolhido ?? '') ? 'selected' : ''}>${esc(n)}</option>`).join('');
+
+const SITUACAO_REUNIAO = { convocada: ['ouro', 'Convocada'], realizada: ['verde', 'Realizada'], sem_quorum: ['vermelho', 'Sem quórum'], cancelada: ['', 'Cancelada'] };
+const SITUACAO_ATA = { rascunho: ['', 'Rascunho'], assinatura: ['ouro', 'Em assinatura'], assinada: ['verde', 'Assinada'], arquivada: ['azul', 'Arquivada'] };
+const SITUACAO_DEMANDA = { aberta: 'ouro', analise: 'ouro', concluida: 'verde', cancelada: '' };
+const selo = ([cor, nome]) => `<span class="selo ${cor}">${esc(nome)}</span>`;
+const tipoReuniao = (t) => (t === 'ordinaria' ? 'Ordinária' : 'Extraordinária');
+
+function seloPrazo(p) {
+  if (!p) return '';
+  if (p.situacao === 'cumprido') return '<span class="selo verde">Cumprido</span>';
+  if (p.situacao === 'vencido') return `<span class="selo vermelho">Venceu há ${plural(-p.dias, 'dia', 'dias')}</span>`;
+  const texto = p.dias === 0 ? 'Vence hoje' : `Faltam ${plural(p.dias, 'dia', 'dias')}`;
+  return `<span class="selo ${p.situacao === 'proximo' ? 'ouro' : ''}">${texto}</span>`;
+}
+const linhaPrazo = (p, comProcesso) => `
+  <li><span><b>${esc(p.nome)}</b>${comProcesso ? ` · <a href="#/processo/${p.processo_id}">${esc(p.processo)}</a>` : ''}<br>
+    <span class="pequeno suave">Até ${dia(p.vence)}${p.responsavel ? ` · ${esc(p.responsavel)}` : ''} · ${esc(p.artigo)}</span></span>${seloPrazo(p)}</li>`;
+const cartaoData = (v) => `<span class="folhinha" aria-hidden="true"><b>${v.slice(8, 10)}</b><small>${mesCurto(v)}</small></span>`;
+
+// Janela com formulário: abre, liga o envio e fecha ao terminar.
+function formulario(titulo, campos, botao, enviar, { perigo = false } = {}) {
+  ui.abrirJanela(`<form id="f-janela">
+    <h2>${esc(titulo)}</h2>${campos}
+    <div class="aviso erro aviso-form" hidden></div>
+    <div class="linha"><button class="botao ${perigo ? 'perigo' : ''}" type="submit">${esc(botao)}</button><button class="botao claro" type="button" data-fechar>Voltar</button></div>
+  </form>`);
+  const form = $('#f-janela');
+  form.querySelector('[data-fechar]').addEventListener('click', () => ui.janela.close());
+  ui.aoEnviar(form, async () => {
+    await enviar(dadosForm(form), new FormData(form));
+    ui.janela.close();
+  });
+  return form;
+}
+const ligar = (seletor, fn) => ui.tela.querySelectorAll(seletor).forEach((el) => el.addEventListener('click', () => fn(el)));
+const erroNaTela = (e) => ui.tela.insertAdjacentHTML('afterbegin', `<div class="aviso erro">${esc(e.message)}</div>`);
+// Botão do painel que leva a outra tela já com o formulário aberto.
+let pedido = null;
+function atenderPedido(qual, seletor) {
+  if (pedido !== qual) return;
+  pedido = null;
+  $(seletor)?.click();
+}
+const LANCAR = [['demanda', 'demandas', 'Nova demanda ou filiação'], ['processo', 'processos', 'Registrar processo'], ['reuniao', 'agenda', 'Convocar reunião'],
+  ['ata', 'atas', 'Inserir ata pronta'], ['documento', 'comite-documentos', 'Enviar documento']];
+
+// ---------- Documentos (processo, demanda ou ata) ----------
+const tamanho = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const blocoDocumentos = (docs, anexar, rotulo = 'Anexar documento', { geral = false } = {}) => `
+  ${docs.length ? `<ul class="lista-simples cartao">${docs.map((d) => `<li>
+    <span><b>${geral ? '' : `Peça ${d.peca} · `}${esc(d.nome)}</b><br><span class="pequeno suave">${tamanho(d.tamanho)} · ${esc(d.autor_nome)} · ${fmtHora(d.criado_em)}</span>
+    <br><span class="pequeno suave codigo" title="Impressão digital do arquivo">${esc(d.sha256.slice(0, 16))}</span></span>
+    <span class="linha"><a class="botao claro mini" href="/api/comite/documentos/${d.id}" download>Baixar</a>${geral && anexar ? `<button type="button" class="botao perigo mini" data-retirar-doc="${d.id}">Retirar</button>` : ''}</span></li>`).join('')}</ul>` : vazio('Nenhum documento anexado.')}
+  ${anexar ? `<div class="linha"><label class="botao claro">${esc(rotulo)}<input type="file" id="arquivo-comite" hidden accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx,.odt,.eml,.mp3,.m4a,.p7s"></label>
+    <span class="pequeno suave" id="envio-estado">PDF, imagem, Word, Excel, áudio ou e-mail salvo, até 20 MB.</span></div>` : ''}`;
+function ligarEnvio(alvo, depois) {
+  $('#arquivo-comite')?.addEventListener('change', async (ev) => {
+    const arquivo = ev.target.files[0];
+    if (!arquivo) return;
+    $('#envio-estado').textContent = 'Enviando…';
+    try {
+      if (arquivo.size > 20 * 1024 * 1024) throw new Error('Arquivo acima de 20 MB.');
+      await api(`/api/comite/documentos?${alvo}&nome=${encodeURIComponent(arquivo.name)}`, { raw: arquivo });
+      await depois();
+    } catch (e) {
+      $('#envio-estado').textContent = e.message;
+      $('#envio-estado').classList.add('texto-erro');
+      ev.target.value = '';
+    }
+  });
+}
+const abas = (lista, atual) => `<div class="abas">${lista.map(([k, n]) => `<button type="button" data-aba="${k}" class="${k === atual ? 'ativo' : ''}">${esc(n)}</button>`).join('')}</div><div id="aba"></div>`;
+function ligarAbas(telas, atual, guardar) {
+  const mostrar = (k) => {
+    ui.tela.querySelectorAll('[data-aba]').forEach((b) => b.classList.toggle('ativo', b.dataset.aba === k));
+    guardar(k);
+    telas[k]();
+  };
+  ui.tela.querySelectorAll('[data-aba]').forEach((b) => b.addEventListener('click', () => mostrar(b.dataset.aba)));
+  mostrar(telas[atual] ? atual : Object.keys(telas)[0]);
+}
+
+// ---------- Painel ----------
+export async function telaComite() {
+  const d = await api('/api/comite/painel');
+  const n = d.numeros;
+  ui.tela.innerHTML = `
+    <h1>Comitê de Ética</h1>
+    <p class="suave">${esc(d.eu.nome)} · ${esc(d.eu.funcao)}. Sessões e documentos são sigilosos, e o que se abre aqui fica registrado.</p>
+    ${d.pode.lancar ? `<div class="lancar">${LANCAR.map(([k, , n], i) => `<button type="button" class="botao ${i ? 'claro' : ''}" data-lancar="${k}">+ ${n}</button>`).join('')}</div>` : ''}
+    <div id="avisos-aparelho"></div>
+    <div class="numeros">
+      <a class="numero" href="#/processos"><b>${n.em_andamento}</b><span>processos em andamento</span></a>
+      <a class="numero ${n.vencidos ? 'alerta' : ''}" href="#/agenda"><b>${n.vencidos}</b><span>prazos vencidos</span></a>
+      <a class="numero" href="#/demandas"><b>${n.demandas}</b><span>demandas abertas</span></a>
+      <a class="numero ${n.assinar ? 'chamando' : ''}" href="#/atas"><b>${n.assinar}</b><span>atas para você assinar</span></a>
+    </div>
+    ${d.assinar.length ? `<div class="destaque" style="margin-top:16px"><span class="pequeno">Aguardando você</span>
+      ${d.assinar.map((a) => `<div class="linha entre"><h2>${esc(a.numero)} · reunião de ${dia(a.quando)}</h2><a class="botao claro" href="#/ata/${a.id}">Ler e assinar</a></div>`).join('')}</div>` : ''}
+    ${d.faltas.map((f) => `<div class="aviso atencao">${esc(f.nome)} tem ${f.faltas} faltas seguidas sem justificativa. O Regimento (art. 9º, § 2º) prevê pedido de destituição à Diretoria.</div>`).join('')}
+    <h2>Prazos em aberto</h2>
+    ${d.prazos.length ? `<ul class="lista-simples cartao">${d.prazos.map((p) => linhaPrazo(p, true)).join('')}</ul>` : vazio('Nenhum prazo em aberto.')}
+    <h2>Próximas reuniões</h2>
+    ${d.reunioes.length ? d.reunioes.map((r) => `<a class="cartao reuniao" href="#/reuniao/${r.id}">${cartaoData(r.quando)}
+      <span><b>Reunião ${tipoReuniao(r.tipo).toLowerCase()}</b><br><span class="pequeno suave">${quando(r.quando)} · ${esc(r.local)}${r.pauta?.length ? ` · ${plural(r.pauta.length, 'item', 'itens')} na pauta` : ''}</span></span></a>`).join('') : vazio('Nenhuma reunião convocada.')}
+    ${d.fases.length ? `<h2>Processos por fase</h2><div class="numeros">${d.fases.map((f) => `<div class="numero"><b>${f.n}</b><span>${esc(f.nome)}</span></div>`).join('')}</div>` : ''}
+    <p style="margin-top:22px"><button type="button" class="botao claro mini" id="trocar-minha">Trocar minha senha</button></p>`;
+  $('#trocar-minha').addEventListener('click', () => formulario('Trocar minha senha', CAMPOS_SENHA, 'Salvar senha', (v) => salvarSenha(v)));
+  ligar('[data-lancar]', (b) => {
+    pedido = b.dataset.lancar;
+    location.hash = `#/${LANCAR.find(([k]) => k === pedido)[1]}`;
+  });
+  await ui.cartaoAvisos().catch(() => {});
+}
+
+export const CAMPOS_SENHA = `
+  <label>Senha atual <input type="password" name="atual" autocomplete="current-password" required></label>
+  <label>Senha nova (mínimo 8 caracteres) <input type="password" name="nova" autocomplete="new-password" minlength="8" required></label>
+  <label>Repita a senha nova <input type="password" name="repetir" autocomplete="new-password" minlength="8" required></label>`;
+export async function salvarSenha(v) {
+  if (v.nova !== v.repetir) throw new Error('As duas senhas novas não são iguais.');
+  await api('/api/minha-senha', { body: { atual: v.atual, nova: v.nova } });
+}
+
+// ---------- Processos ----------
+const filtro = { texto: '', fase: '' };
+export async function telaProcessos() {
+  const d = await api('/api/comite/processos');
+  ui.tela.innerHTML = `
+    <div class="linha entre"><h1>Processos</h1>${d.pode_criar ? '<button class="botao" id="novo">Registrar recebimento</button>' : ''}</div>
+    <div class="grade">
+      <label>Buscar <input type="search" id="busca" value="${esc(filtro.texto)}" placeholder="Número, assunto ou nome"></label>
+      <label>Fase <select id="fase"><option value="">Todas</option>${opcoes(Object.entries(d.fases), filtro.fase)}</select></label>
+    </div>
+    <div id="lista"></div>`;
+  const listar = () => {
+    const busca = filtro.texto.toLocaleLowerCase('pt-BR');
+    const itens = d.processos.filter((p) => (!filtro.fase || p.fase === filtro.fase)
+      && (!busca || [p.numero, p.assunto, p.reclamado, p.reclamante].join(' ').toLocaleLowerCase('pt-BR').includes(busca)));
+    $('#lista').innerHTML = itens.length ? itens.map((p) => `
+      <a class="cartao processo" href="#/processo/${p.id}">
+        <div class="linha entre"><b class="numero-processo">${esc(p.numero)}</b>
+          <span class="linha">${p.origem === 'oficio' ? '<span class="selo">De ofício</span>' : ''}<span class="selo ${p.fase === 'encerrado' ? '' : 'azul'}">${esc(p.fase_nome)}</span>${seloPrazo(p.prazo)}</span></div>
+        <div class="assunto">${esc(p.assunto)}</div>
+        <div class="pequeno suave">${esc([`Reclamado: ${p.reclamado}`, p.relator && `Relator: ${p.relator}`, `Recebido em ${dia(p.recebido_em)}`].filter(Boolean).join(' · '))}</div>
+      </a>`).join('') : vazio(d.processos.length ? 'Nada com esse filtro.' : 'Nenhum processo disponível para você.');
+  };
+  $('#busca').addEventListener('input', (e) => { filtro.texto = e.target.value; listar(); });
+  $('#fase').addEventListener('change', (e) => { filtro.fase = e.target.value; listar(); });
+  listar();
+  $('#novo')?.addEventListener('click', () => novoProcesso(d.formas));
+  atenderPedido('processo', '#novo');
+}
+
+function novoProcesso(formas) {
+  const form = formulario('Registrar recebimento', `
+    <label>Origem <select name="origem"><option value="denuncia">Reclamação ou denúncia por escrito (art. 17)</option><option value="oficio">Atuação do próprio Comitê (arts. 18 e 19)</option></select></label>
+    <div class="grade">
+      <label>Recebido em <input type="datetime-local" name="recebido_em" max="${hoje()}T23:59" required></label>
+      <label>Como chegou <select name="forma" required><option value="">Escolha</option>${formas.map((f) => `<option>${esc(f)}</option>`).join('')}</select></label>
+    </div>
+    <label>Quem recebeu <input type="text" name="recebido_por" required maxlength="120"></label>
+    <label>Assunto <input type="text" name="assunto" required maxlength="160"></label>
+    <fieldset class="bloco"><legend>Reclamante</legend>
+      <label>Nome <input type="text" name="reclamante_nome" maxlength="160"></label>
+      <div class="grade"><label>CPF ou CNPJ <input type="text" name="reclamante_doc" maxlength="20"></label>
+      <label>Contato <input type="text" name="reclamante_contato" maxlength="160"></label></div></fieldset>
+    <fieldset class="bloco"><legend>Reclamado</legend>
+      <label>Nome ou razão social <input type="text" name="reclamado_nome" required maxlength="160"></label>
+      <div class="grade"><label>CPF ou CNPJ <input type="text" name="reclamado_doc" maxlength="20"></label>
+      <label>Registro SUSEP <input type="text" name="reclamado_susep" maxlength="30"></label></div>
+      <label>Endereço ou contato <input type="text" name="reclamado_contato" maxlength="160"></label></fieldset>
+    <label>Relato <textarea name="relato" rows="5" maxlength="8000"></textarea></label>`,
+  'Registrar', async (v) => {
+    const p = await api('/api/comite/processos', { body: v });
+    location.hash = `#/processo/${p.id}`;
+  });
+  form.closest('dialog').classList.add('larga');
+}
+
+const abaDoProcesso = new Map();
+export async function telaProcesso(id) {
+  const p = await api(`/api/comite/processos/${Number(id)}`);
+  const recarregar = () => telaProcesso(id);
+  const pessoa = (titulo, campos) => `<div><h3>${titulo}</h3><dl class="dados">${campos.filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('') || '<dd>Não identificado</dd>'}</dl></div>`;
+  ui.tela.innerHTML = `
+    <p class="pequeno"><a href="#/processos">← Processos</a></p>
+    <div class="linha entre"><h1>${esc(p.numero)}</h1>${p.permitidos.length ? '<button class="botao" id="registrar">Registrar ato</button>' : ''}</div>
+    <div class="linha" style="margin-bottom:10px"><span class="selo ${p.fase === 'encerrado' ? '' : 'azul'}">${esc(p.fase_nome)}</span>
+      ${p.origem === 'oficio' ? '<span class="selo">De ofício</span>' : ''}${p.resultado ? `<span class="selo ${p.resultado === 'procedente' ? 'vermelho' : 'verde'}">${p.resultado === 'procedente' ? 'Procedente' : 'Improcedente'}</span>` : ''}</div>
+    <div class="cartao">
+      <h2 style="margin-top:0">${esc(p.assunto)}</h2>
+      <div class="duas">
+        ${pessoa('Reclamante', [['Nome', p.reclamante_nome], ['CPF/CNPJ', p.reclamante_doc], ['Contato', p.reclamante_contato]])}
+        ${pessoa('Reclamado', [['Nome', p.reclamado_nome], ['CPF/CNPJ', p.reclamado_doc], ['SUSEP', p.reclamado_susep], ['Contato', p.reclamado_contato]])}
+      </div>
+      <dl class="dados" style="margin-top:12px"><dt>Recebido</dt><dd>${quando(p.recebido_em)} · ${esc(p.forma)} · ${esc(p.recebido_por)}</dd>
+        <dt>Relator</dt><dd>${esc(p.relator || 'A designar')}</dd>${p.revisor ? `<dt>Revisor</dt><dd>${esc(p.revisor)}</dd>` : ''}</dl>
+      ${p.relato ? `<details><summary>Relato</summary><p class="pre">${esc(p.relato)}</p></details>` : ''}
+    </div>
+    ${abas([['andamentos', 'Andamentos'], ['documentos', `Documentos (${p.documentos.length})`], ['prazos', 'Prazos'], ['acesso', 'Quem acessa']], abaDoProcesso.get(p.id))}
+    ${p.pode.excluir ? '<p style="margin-top:22px"><button type="button" class="botao perigo mini" id="excluir">Apagar registro feito por engano</button></p>' : ''}`;
+  const aba = $('#aba');
+  ligarAbas({
+    andamentos() {
+      // Do mais recente para o mais antigo, pela data do ato.
+      const emOrdem = [...p.atos].sort((x, y) => y.data.localeCompare(x.data) || y.id - x.id);
+      aba.innerHTML = p.atos.length ? `<ol class="regua">${emOrdem.map((a, i) => `<li class="etapa feita"><span class="marcador">${p.atos.length - i}</span>
+        <div class="cartao"><div class="linha entre"><b>${esc(a.nome)}</b><span class="pequeno suave">${dia(a.data)}</span></div>
+          ${detalhesDoAto(a, p.escolhas.penalidades)}${a.texto ? `<p class="pre">${esc(a.texto)}</p>` : ''}
+          <div class="pequeno suave">Registrado por ${esc(a.autor_nome)} em ${fmtHora(a.criado_em)}${a.artigo ? ` · ${esc(a.artigo)}` : ''}</div></div></li>`).join('')}</ol>`
+        : vazio('Nenhum andamento. O primeiro passo é a autuação.');
+    },
+    documentos() {
+      aba.innerHTML = blocoDocumentos(p.documentos, p.pode.anexar);
+      ligarEnvio(`processo=${p.id}`, recarregar);
+    },
+    prazos() {
+      aba.innerHTML = p.prazos.length ? `<ul class="lista-simples cartao">${p.prazos.map((x) => linhaPrazo(x)).join('')}</ul><p class="pequeno suave">Contagem em dias corridos.</p>` : vazio('Nenhum prazo aberto neste processo.');
+    },
+    acesso() { abaAcesso(p, aba, recarregar); },
+  }, abaDoProcesso.get(p.id), (k) => abaDoProcesso.set(p.id, k));
+  $('#registrar')?.addEventListener('click', () => registrarAto(p, recarregar));
+  $('#excluir')?.addEventListener('click', () => formulario('Apagar registro', `
+    <p>Só vale para registro feito por engano, sem atos nem documentos.</p>
+    <label>Escreva <b>${esc(p.numero)}</b> para confirmar <input type="text" name="numero" required autocomplete="off"></label>`,
+  'Apagar', async (v) => {
+    await api(`/api/comite/processos/${p.id}`, { method: 'DELETE', body: v });
+    location.hash = '#/processos';
+  }, { perigo: true }));
+}
+
+function detalhesDoAto(a, penalidades) {
+  const d = a.dados;
+  const linhas = [
+    d.membro && ['Membro', d.membro], d.meio && ['Meio', d.meio], d.recebida_em && ['Recebida em', dia(d.recebida_em)],
+    d.forma && ['Forma', { escrita: 'Escrita', oral: 'Oral', revelia: 'Revelia' }[d.forma]], d.especie && ['Termo', d.especie === 'ajustamento' ? 'Ajustamento de conduta' : 'Comparecimento'],
+    d.dias && ['Prorrogação', plural(d.dias, 'dia', 'dias')], d.reuniao && ['Reunião', quando(d.reuniao)],
+    d.votos && ['Votos', `${d.votos.procedente} pela procedência, ${d.votos.improcedente} pela improcedência, ${plural(d.votos.abstencao, 'abstenção', 'abstenções')} (${d.votantes} em condições de votar)`],
+    d.qualidade && ['Desempate', 'Voto de qualidade do presidente'], d.resultado && ['Resultado', d.resultado === 'procedente' ? 'Procedente' : 'Improcedente'],
+    d.penalidades?.length && ['Sugestão à Diretoria', d.penalidades.map((x) => `${penalidades[x]}${x === 'multa' ? ` (${d.multa})` : ''}${x === 'afastamento' ? ` (${d.anos} anos)` : ''}`).join('; ')],
+    d.ciencia_em && ['Ciência em', dia(d.ciencia_em)], d.orgao && ['Julga o recurso', `${d.orgao}. Sem efeito suspensivo (art. 25, § 2º)`],
+    d.vence && ['Prazo', `até ${dia(d.vence)}`], d.parecer && ['Sentido', d.parecer], d.responsavel && ['Responsável', d.responsavel], d.prazo && ['Prazo', dia(d.prazo)],
+  ].filter(Boolean);
+  return `${d.fora_do_prazo ? '<div class="aviso atencao">Apresentado depois do prazo.</div>' : ''}${linhas.length ? `<dl class="dados">${linhas.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}`;
+}
+
+function registrarAto(p, recarregar) {
+  const e = p.escolhas;
+  const efetivos = (marcado) => opcoes(e.efetivos.map((m) => [m.id, `${m.nome} (${m.funcao})${m.id === marcado ? ' · sugerido pelo rodízio' : ''}`]), marcado);
+  const data = (rotulo = 'Data') => `<label>${rotulo} <input type="date" name="data" value="${hoje()}" max="${hoje()}" required></label>`;
+  const area = (rotulo, obrigatorio = true) => `<label>${rotulo} <textarea name="texto" rows="5" maxlength="8000" ${obrigatorio ? 'required' : ''}></textarea></label>`;
+  const campos = {
+    autuacao: () => `${data()}${area('Observação (folhas, pasta)', false)}`,
+    distribuicao: () => `<label>Relator <select name="membro_id" required><option value="">Escolha</option>${efetivos(e.rodizio)}</select></label>${data('Entregue ao relator em')}${area('Observação', false)}<p class="pequeno suave">O prazo de 15 dias começa nesta data.</p>`,
+    prorrogacao: () => `${data()}<label>Mais quantos dias <input type="number" name="dias" min="1" max="60" required></label>${area('Justificativa')}`,
+    notificacao: () => `<label>Meio <select name="meio"><option>Correio com aviso de recebimento</option><option>E-mail</option><option>Entrega pessoal</option><option>Outro meio</option></select></label>
+      ${data('Enviada em')}<label>Recebida em <span class="opcional">(se já souber)</span><input type="date" name="recebida_em" max="${hoje()}"></label>${area('Observação', false)}<p class="pequeno suave">O prazo de defesa, de 15 dias, começa no recebimento.</p>`,
+    recebimento: () => `${data('Recebida em')}${area('Observação (número do AR)', false)}`,
+    defesa: () => `<label>Como foi <select name="forma"><option value="escrita">Defesa escrita</option><option value="oral">Defesa oral em reunião</option><option value="revelia">Revelia (prazo encerrado sem defesa)</option></select></label>${data()}${area('Observação', false)}`,
+    termo: () => `<label>Termo <select name="especie"><option value="comparecimento">Comparecimento</option><option value="ajustamento">Ajustamento de conduta</option></select></label>${data()}${area('O que ficou registrado')}`,
+    parecer_relator: () => `${data()}${area('Parecer fundamentado')}<p class="pequeno suave">Anexe o arquivo na aba Documentos, se houver.</p>`,
+    revisor: () => `<label>Revisor <select name="membro_id" required><option value="">Escolha</option>${efetivos()}</select></label>${data()}<label>Prazo concedido <input type="date" name="vence" min="${hoje()}" required></label>${area('Observação', false)}`,
+    parecer_revisor: () => `${data()}${area('Análise do revisor')}`,
+    deliberacao: () => (e.reunioes.length ? `
+      <label>Reunião <select name="reuniao_id" required>${opcoes(e.reunioes.map((r) => [r.id, `${tipoReuniao(r.tipo)} de ${quando(r.quando)}`]))}</select></label>
+      ${data('Data da deliberação')}
+      <fieldset class="bloco"><legend>Votação aberta</legend><div class="grade">
+        <label>Procedente <input type="number" name="procedente" min="0" value="0" required></label>
+        <label>Improcedente <input type="number" name="improcedente" min="0" value="0" required></label>
+        <label>Abstenção <input type="number" name="abstencao" min="0" value="0" required></label></div>
+        <label>Voto de qualidade, só se empatar <select name="qualidade"><option value="">Não houve empate</option><option value="procedente">Procedente</option><option value="improcedente">Improcedente</option></select></label></fieldset>
+      <fieldset class="bloco"><legend>Penalidades sugeridas, se procedente (art. 22)</legend>
+        ${Object.entries(e.penalidades).map(([k, n]) => `<label class="marcar"><input type="checkbox" name="penalidades" value="${k}"> ${esc(n)}</label>`).join('')}
+        <div class="grade"><label>Multa: quantas contribuições <input type="number" name="multa" min="1" max="12"></label><label>Afastamento: anos <input type="number" name="anos" min="2" max="20"></label></div></fieldset>
+      ${area('Fundamentação')}` : '<div class="aviso atencao">Faça antes a chamada de uma reunião com quórum, na Agenda.</div>'),
+    remessa: () => `${data('Enviado à Diretoria em')}${area('Observação (protocolo)', false)}`,
+    decisao: () => `${data('Data da decisão')}${area('O que a Diretoria decidiu')}<label>Ciência da parte em <input type="date" name="ciencia_em" max="${hoje()}" required></label><p class="pequeno suave">O prazo de recurso, de 30 dias, começa na ciência.</p>`,
+    recurso: () => `${data('Recebido em')}${area('Observação', false)}`,
+    julgamento: () => `${data()}${area('Resultado do recurso')}`,
+    encerramento: () => `${data()}${area('Motivo (arquivado, penalidade aplicada, acordo)')}`,
+    anotacao: () => `${data()}${area('Andamento')}`,
+  };
+  const primeiro = p.permitidos[0].tipo;
+  const form = formulario('Registrar ato', `
+    <label>Ato <select name="tipo">${opcoes(p.permitidos.map((x) => [x.tipo, `${x.nome}${x.artigo ? ` · ${x.artigo}` : ''}`]), primeiro)}</select></label>
+    <div id="campos-ato">${campos[primeiro]()}</div>
+    <p class="pequeno suave">Ato registrado não se edita nem se apaga: para corrigir, registre um novo andamento.</p>`,
+  'Registrar', async (v, dadosBrutos) => {
+    await api(`/api/comite/processos/${p.id}/atos`, { body: { ...v, penalidades: dadosBrutos.getAll('penalidades') } });
+    abaDoProcesso.set(p.id, 'andamentos');
+    await recarregar();
+  });
+  form.closest('dialog').classList.add('larga');
+  form.tipo.addEventListener('change', () => { $('#campos-ato').innerHTML = campos[form.tipo.value](); });
+}
+
+function abaAcesso(p, aba, recarregar) {
+  const impedidos = new Set(p.impedimentos.map((i) => i.membro_id));
+  const convocados = new Set(p.convocados.map((c) => c.membro_id));
+  aba.innerHTML = `
+    <div class="cartao"><ul class="lista-simples">${p.escolhas.membros.map((m) => {
+      const imp = p.impedimentos.find((i) => i.membro_id === m.id);
+      const estado = imp ? ['vermelho', 'Impedido'] : m.titular ? ['verde', 'Efetivo'] : m.apoio ? ['verde', 'Apoio'] : convocados.has(m.id) || m.nome === p.relator || m.nome === p.revisor ? ['verde', 'Incluído'] : ['', 'Sem acesso'];
+      return `<li><span><b>${esc(m.nome)}</b><br><span class="pequeno suave">${esc(m.funcao)}${imp ? ` · ${esc(imp.motivo)}` : ''}</span></span>
+        <span class="linha">${selo(estado)}${p.pode.preside ? `${!m.titular && !m.apoio && !impedidos.has(m.id) ? `<button type="button" class="botao claro mini" data-incluir="${m.id}" data-retirar="${convocados.has(m.id)}">${convocados.has(m.id) ? 'Retirar' : 'Dar acesso'}</button>` : ''}
+        <button type="button" class="botao claro mini" data-impedir="${m.id}" data-retirar="${Boolean(imp)}">${imp ? 'Retirar impedimento' : 'Impedir'}</button>` : ''}</span></li>`;
+    }).join('')}</ul></div>
+    <p class="pequeno suave">Efetivos e quem apoia a secretaria acessam todos os processos. Suplente e consultor jurídico, só quando incluídos. Suplente que substitui só vota neste processo depois de incluído. Impedido não vê o processo, a pauta nem a ata que o cite (art. 23).</p>
+    ${p.pode.secretaria ? '<details class="cartao" id="registro-acesso"><summary>Registro de quem acessou</summary><div></div></details>' : ''}`;
+  aba.querySelectorAll('[data-incluir]').forEach((b) => b.addEventListener('click', async () => {
+    try { await api(`/api/comite/processos/${p.id}/convocados`, { body: { membro_id: b.dataset.incluir, retirar: b.dataset.retirar === 'true' } }); await recarregar(); } catch (e) { erroNaTela(e); }
+  }));
+  aba.querySelectorAll('[data-impedir]').forEach((b) => b.addEventListener('click', () => {
+    const retirar = b.dataset.retirar === 'true';
+    formulario(retirar ? 'Retirar impedimento' : 'Registrar impedimento',
+      retirar ? '<p>A pessoa volta a ter o acesso que a função dela dá.</p>' : '<label>Motivo (impedimento ou suspeição) <input type="text" name="motivo" required minlength="5" maxlength="300"></label>',
+      'Confirmar', async (v) => {
+        await api(`/api/comite/processos/${p.id}/impedimentos`, { body: { ...v, membro_id: b.dataset.impedir, retirar } });
+        await recarregar();
+      });
+  }));
+  $('#registro-acesso')?.addEventListener('toggle', async (ev) => {
+    if (!ev.target.open) return;
+    const linhas = await api(`/api/comite/registro?alvo=${encodeURIComponent(p.numero)}`);
+    ev.target.querySelector('div').innerHTML = `<ul class="lista-simples">${linhas.map((l) => `<li><span>${esc(l.nome)} ${esc(l.acao)}</span><span class="pequeno suave">${fmtHora(l.criado_em)}</span></li>`).join('')}</ul>`;
+  });
+}
+
+// ---------- Demandas ----------
+export async function telaDemandas() {
+  const d = await api('/api/comite/demandas');
+  ui.tela.innerHTML = `
+    <div class="linha entre"><h1>Demandas</h1>${d.pode_criar ? '<button class="botao" id="nova">Nova demanda</button>' : ''}</div>
+    <p class="suave">Filiação, renovação, seguro de responsabilidade civil do corretor, orientação preventiva e consultas.</p>
+    ${d.demandas.length ? d.demandas.map((x) => `<a class="cartao processo" href="#/demanda/${x.id}">
+      <div class="linha entre"><b class="numero-processo">${esc(x.numero)}</b><span class="linha"><span class="selo ${SITUACAO_DEMANDA[x.situacao]}">${esc(x.situacao_nome)}</span>${x.atrasada ? '<span class="selo vermelho">Atrasada</span>' : ''}${x.parecer_nome ? `<span class="selo">${esc(x.parecer_nome)}</span>` : ''}</span></div>
+      <div class="assunto">${esc(x.assunto)}</div>
+      <div class="pequeno suave">${esc([x.tipo_nome, x.solicitante, x.responsavel && `Com ${x.responsavel}`, x.prazo && `Prazo ${dia(x.prazo)}`].filter(Boolean).join(' · '))}</div></a>`).join('') : vazio('Nenhuma demanda.')}`;
+  $('#nova')?.addEventListener('click', () => {
+    const form = formulario('Nova demanda', `
+      <label>Tipo <select name="tipo" required><option value="">Escolha</option>${opcoes(Object.entries(d.tipos))}</select></label>
+      <label>Quem pediu <input type="text" name="solicitante" required maxlength="160"></label>
+      <label>Assunto <input type="text" name="assunto" required maxlength="160"></label>
+      <div class="grade"><label>Recebida em <input type="date" name="recebida_em" value="${hoje()}" max="${hoje()}" required></label>
+        <label>Prazo <span class="opcional">(opcional)</span><input type="date" name="prazo"></label></div>
+      <label>Responsável <select name="responsavel_id"><option value="">A definir</option>${opcoes(d.efetivos.map((m) => [m.id, m.nome]))}</select></label>
+      <label>Descrição <textarea name="descricao" rows="4" maxlength="8000"></textarea></label>`,
+    'Abrir demanda', async (v) => {
+      const nova = await api('/api/comite/demandas', { body: v });
+      location.hash = `#/demanda/${nova.id}`;
+    });
+    form.closest('dialog').classList.add('larga');
+  });
+  atenderPedido('demanda', '#nova');
+}
+
+export async function telaDemanda(id) {
+  const d = await api(`/api/comite/demandas/${Number(id)}`);
+  const recarregar = () => telaDemanda(id);
+  const aberta = !['concluida', 'cancelada'].includes(d.situacao);
+  ui.tela.innerHTML = `
+    <p class="pequeno"><a href="#/demandas">← Demandas</a></p>
+    <h1>${esc(d.numero)}</h1>
+    <div class="linha" style="margin-bottom:10px"><span class="selo ${SITUACAO_DEMANDA[d.situacao]}">${esc(d.situacao_nome)}</span>${d.atrasada ? '<span class="selo vermelho">Atrasada</span>' : ''}</div>
+    <div class="cartao"><h2 style="margin-top:0">${esc(d.assunto)}</h2>
+      <dl class="dados"><dt>Tipo</dt><dd>${esc(d.tipo_nome)}</dd><dt>Pedido por</dt><dd>${esc(d.solicitante)}</dd><dt>Recebida</dt><dd>${dia(d.recebida_em)}</dd>
+        <dt>Responsável</dt><dd>${esc(d.responsavel || 'A definir')}</dd>${d.prazo ? `<dt>Prazo</dt><dd>${dia(d.prazo)}</dd>` : ''}</dl>
+      ${d.descricao ? `<p class="pre">${esc(d.descricao)}</p>` : ''}</div>
+    ${d.parecer ? `<div class="aviso ${d.parecer === 'desfavoravel' ? 'atencao' : 'ok'}"><b>Parecer ${esc(d.parecer_nome.toLowerCase())}</b> em ${dia(d.concluida_em)}<p class="pre">${esc(d.parecer_texto)}</p></div>` : ''}
+    <div class="linha" style="margin:14px 0">
+      ${d.pode.anotar ? '<button class="botao claro" data-fazer="anotacao">Registrar andamento</button>' : ''}
+      ${aberta && d.pode.secretaria ? '<button class="botao claro" data-fazer="atribuicao">Responsável e prazo</button>' : ''}
+      ${aberta && d.pode.parecer ? '<button class="botao" data-fazer="parecer">Dar parecer</button>' : ''}
+      ${aberta && d.pode.secretaria ? '<button class="botao perigo" data-fazer="cancelamento">Cancelar demanda</button>' : ''}
+    </div>
+    <h2>Andamentos</h2>
+    ${d.atos.length ? [...d.atos].reverse().map((a) => `<div class="cartao"><div class="linha entre"><b>${esc(a.nome)}</b><span class="pequeno suave">${fmtHora(a.criado_em)}</span></div>
+      ${detalhesDoAto(a, {})}${a.texto ? `<p class="pre">${esc(a.texto)}</p>` : ''}<div class="pequeno suave">${esc(a.autor_nome)}</div></div>`).join('') : vazio('Nenhum andamento.')}
+    <h2>Documentos</h2>${blocoDocumentos(d.documentos, d.pode.anotar)}`;
+  ligarEnvio(`demanda=${d.id}`, recarregar);
+  const area = (rotulo) => `<label>${rotulo} <textarea name="texto" rows="5" required maxlength="8000"></textarea></label>`;
+  const FAZER = {
+    anotacao: ['Registrar andamento', area('Andamento'), 'Registrar'],
+    atribuicao: ['Responsável e prazo', `<label>Responsável <select name="responsavel_id" required>${opcoes(d.efetivos.map((m) => [m.id, m.nome]), d.responsavel_id)}</select></label><label>Prazo <span class="opcional">(opcional)</span><input type="date" name="prazo" value="${d.prazo || ''}"></label>`, 'Salvar'],
+    parecer: ['Dar parecer', `<label>Sentido <select name="parecer" required><option value="">Escolha</option><option value="favoravel">Favorável</option><option value="desfavoravel">Desfavorável</option><option value="orientacao">Orientação</option></select></label>${area('Justificativa')}<p class="pequeno suave">O parecer conclui a demanda.</p>`, 'Registrar parecer'],
+    cancelamento: ['Cancelar demanda', area('Motivo'), 'Cancelar demanda'],
+  };
+  ligar('[data-fazer]', (b) => {
+    const [titulo, campos, botao] = FAZER[b.dataset.fazer];
+    formulario(titulo, campos, botao, async (v) => {
+      await api(`/api/comite/demandas/${d.id}/atos`, { body: { ...v, tipo: b.dataset.fazer } });
+      await recarregar();
+    }, { perigo: b.dataset.fazer === 'cancelamento' });
+  });
+}
+
+// ---------- Agenda ----------
+let mesNaTela = null;
+let diaEscolhido = null;
+export async function telaAgenda() {
+  const d = await api('/api/comite/agenda');
+  mesNaTela ||= hoje().slice(0, 7);
+  ui.tela.innerHTML = `
+    <div class="linha entre"><h1>Agenda</h1>${d.pode_criar ? '<button class="botao" id="convocar">Convocar reunião</button>' : ''}</div>
+    <div class="cartao" id="calendario"></div>
+    <div id="itens"></div>`;
+  const doDia = (iso) => ({
+    reunioes: d.reunioes.filter((r) => r.quando.slice(0, 10) === iso && r.situacao !== 'cancelada'),
+    prazos: d.prazos.filter((p) => p.vence === iso),
+  });
+  const cartaoReuniao = (r) => `<a class="cartao reuniao" href="#/reuniao/${r.id}">${cartaoData(r.quando)}<span><b>Reunião ${tipoReuniao(r.tipo).toLowerCase()}</b> ${selo(SITUACAO_REUNIAO[r.situacao])}<br>
+    <span class="pequeno suave">${quando(r.quando)} · ${esc(r.local)}${r.ata ? ` · ${esc(r.ata.numero)}` : ''}</span></span></a>`;
+  const listar = () => {
+    if (diaEscolhido) {
+      const x = doDia(diaEscolhido);
+      $('#itens').innerHTML = `<div class="linha entre"><h2>${dia(diaEscolhido)}</h2><button type="button" class="botao claro mini" id="limpar">Ver tudo</button></div>
+        ${x.reunioes.map(cartaoReuniao).join('')}${x.prazos.length ? `<ul class="lista-simples cartao">${x.prazos.map((p) => linhaPrazo(p, true)).join('')}</ul>` : ''}
+        ${x.reunioes.length || x.prazos.length ? '' : vazio('Nada neste dia.')}`;
+      $('#limpar').addEventListener('click', () => { diaEscolhido = null; desenhar(); listar(); });
+      if (d.pode_criar && diaEscolhido >= hoje()) {
+        $('#itens').insertAdjacentHTML('beforeend', '<p><button type="button" class="botao" id="neste-dia">Convocar reunião neste dia</button></p>');
+        $('#neste-dia').addEventListener('click', () => formularioReuniao(null, d.membros, null, `${diaEscolhido}T09:00`));
+      }
+      return;
+    }
+    const futuras = d.reunioes.filter((r) => r.situacao === 'convocada').reverse();
+    const feitas = d.reunioes.filter((r) => r.situacao !== 'convocada');
+    $('#itens').innerHTML = `
+      <h2>Reuniões convocadas</h2>${futuras.map(cartaoReuniao).join('') || vazio('Nenhuma reunião convocada. A ordinária é mensal (art. 4º).')}
+      <h2>Prazos</h2>${d.prazos.length ? `<ul class="lista-simples cartao">${d.prazos.map((p) => linhaPrazo(p, true)).join('')}</ul>` : vazio('Nenhum prazo em aberto.')}
+      ${feitas.length ? `<h2>Anteriores</h2>${feitas.map(cartaoReuniao).join('')}` : ''}`;
+  };
+  const desenhar = () => {
+    const [a, m] = mesNaTela.split('-').map(Number);
+    const primeiro = new Date(Date.UTC(a, m - 1, 1)).getUTCDay();
+    const total = new Date(Date.UTC(a, m, 0)).getUTCDate();
+    const casas = Array.from({ length: primeiro }, () => '<span></span>');
+    for (let n = 1; n <= total; n++) {
+      const iso = `${mesNaTela}-${String(n).padStart(2, '0')}`;
+      const x = doDia(iso);
+      const rotulo = [x.reunioes.length && plural(x.reunioes.length, 'reunião', 'reuniões'), x.prazos.length && plural(x.prazos.length, 'prazo', 'prazos')].filter(Boolean).join(' e ');
+      casas.push(`<button type="button" data-dia="${iso}" class="${iso === hoje() ? 'hoje' : ''} ${iso === diaEscolhido ? 'escolhido' : ''}" aria-label="${n}${rotulo ? `: ${rotulo}` : ''}">${n}
+        <i>${x.reunioes.length ? '<em class="r"></em>' : ''}${x.prazos.length ? `<em class="${x.prazos.some((p) => p.situacao === 'vencido') ? 'v' : 'p'}"></em>` : ''}</i></button>`);
+    }
+    $('#calendario').innerHTML = `<div class="linha entre"><button type="button" class="botao claro mini" data-mes="-1" aria-label="Mês anterior">‹</button>
+        <b>${MESES[m - 1][0].toUpperCase()}${MESES[m - 1].slice(1)} de ${a}</b><button type="button" class="botao claro mini" data-mes="1" aria-label="Próximo mês">›</button></div>
+      <div class="calendario">${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'].map((s) => `<small>${s}</small>`).join('')}${casas.join('')}</div>
+      <div class="legenda-agenda pequeno suave"><span><em class="r"></em>Reunião</span><span><em class="p"></em>Prazo</span><span><em class="v"></em>Prazo vencido</span></div>`;
+    $('#calendario').querySelectorAll('[data-mes]').forEach((b) => b.addEventListener('click', () => {
+      mesNaTela = new Date(Date.UTC(a, m - 1 + Number(b.dataset.mes), 1)).toISOString().slice(0, 7);
+      desenhar();
+    }));
+    $('#calendario').querySelectorAll('[data-dia]').forEach((b) => b.addEventListener('click', () => {
+      diaEscolhido = diaEscolhido === b.dataset.dia ? null : b.dataset.dia;
+      desenhar(); listar();
+    }));
+  };
+  desenhar();
+  listar();
+  $('#convocar')?.addEventListener('click', () => formularioReuniao(null, d.membros));
+  atenderPedido('reuniao', '#convocar');
+}
+
+function formularioReuniao(r, membros, depois, sugerido = '') {
+  const extras = membros.filter((m) => !m.titular);
+  const form = formulario(r ? 'Alterar reunião' : 'Convocar reunião', `
+    <div class="grade"><label>Tipo <select name="tipo">${opcoes([['ordinaria', 'Ordinária'], ['extraordinaria', 'Extraordinária']], r?.tipo)}</select></label>
+      <label>Dia e hora <input type="datetime-local" name="quando" value="${esc(r?.quando || sugerido)}" required></label></div>
+    <label>Local <input type="text" name="local" value="${esc(r?.local || 'Sede do SINCOR-GO')}" required maxlength="160"></label>
+    ${r && r.pauta_texto === null ? '' : `<label>Pauta, um item por linha <textarea name="pauta" rows="5">${esc(r?.pauta_texto || '')}</textarea></label>
+    <p class="pequeno suave">Cite o processo pelo número (PED-001/2026): quem não pode vê-lo lê "Assunto reservado".</p>`}
+    <label>Convidados <span class="opcional">(opcional)</span><input type="text" name="convidados" value="${esc(r?.convidados || '')}" maxlength="300"></label>
+    ${!r && extras.length ? `<fieldset class="bloco"><legend>Convocar também (efetivos e apoio já vão)</legend>${extras.map((m) => `<label class="marcar"><input type="checkbox" name="extras" value="${m.id}"> ${esc(m.nome)} (${esc(m.funcao)})</label>`).join('')}</fieldset>` : ''}`,
+  r ? 'Salvar' : 'Convocar', async (v, brutos) => {
+    if (r) {
+      await api(`/api/comite/reunioes/${r.id}`, { body: v });
+      await depois();
+    } else {
+      const nova = await api('/api/comite/reunioes', { body: { ...v, extras: brutos.getAll('extras') } });
+      location.hash = `#/reuniao/${nova.id}`;
+    }
+  });
+  form.closest('dialog').classList.add('larga');
+}
+
+export async function telaReuniao(id) {
+  const r = await api(`/api/comite/reunioes/${Number(id)}`);
+  const recarregar = () => telaReuniao(id);
+  ui.tela.innerHTML = `
+    <p class="pequeno"><a href="#/agenda">← Agenda</a></p>
+    <h1>Reunião ${tipoReuniao(r.tipo).toLowerCase()}</h1>
+    <div class="linha" style="margin-bottom:10px">${selo(SITUACAO_REUNIAO[r.situacao])}</div>
+    <div class="cartao"><dl class="dados"><dt>Quando</dt><dd>${quando(r.quando)}</dd><dt>Local</dt><dd>${esc(r.local)}</dd>${r.convidados ? `<dt>Convidados</dt><dd>${esc(r.convidados)}</dd>` : ''}</dl>
+      <div class="linha" style="margin-top:12px"><a class="botao claro mini" href="/api/comite/reunioes/${r.id}/agenda.ics" download>Pôr na minha agenda</a>
+        ${r.pode.editar ? '<button type="button" class="botao claro mini" id="alterar">Alterar</button><button type="button" class="botao perigo mini" id="cancelar-reuniao">Cancelar reunião</button>' : ''}
+        ${r.ata ? `<a class="botao mini" href="#/ata/${r.ata.id}">Abrir ${esc(r.ata.numero)}</a>` : ''}
+        ${!r.ata && r.situacao === 'realizada' && r.pode.secretaria ? '<button type="button" class="botao mini" id="abrir-ata">Lavrar a ata</button>' : ''}</div></div>
+    ${r.chamar ? chamarHtml(r.chamar) : ''}
+    <h2>Pauta</h2>
+    ${r.pauta === null ? vazio('A pauta é mostrada a quem foi convocado.') : r.pauta.length ? `<ol class="cartao pauta">${r.pauta.map((i) => `<li>${esc(i)}</li>`).join('')}</ol>` : vazio('Sem itens na pauta.')}
+    <h2>${r.pode.chamada ? 'Chamada' : 'Convocados'}</h2>
+    ${r.situacao === 'sem_quorum' ? `<div class="aviso atencao">Sem quórum: ${plural(r.efetivos, 'membro efetivo presente', 'membros efetivos presentes')}, e são necessários ${r.quorum} (art. 4º, § 2º). Convoque nova data.</div>` : ''}
+    ${r.situacao === 'realizada' ? `<div class="aviso ok">Com quórum: ${r.efetivos} membros efetivos presentes.</div>` : ''}
+    ${r.pode.chamada ? chamadaHtml(r) : `<ul class="lista-simples cartao">${r.presencas.map((c) => `<li><span><b>${esc(c.nome)}</b><br><span class="pequeno suave">${esc(c.funcao_nome)}${c.substituindo ? ' · em substituição' : ''}</span></span>
+      ${selo({ presente: ['verde', 'Presente'], justificado: ['ouro', 'Justificou'], ausente: ['vermelho', 'Faltou'], convocado: ['', 'Convocado'] }[c.situacao])}</li>`).join('')}</ul>`}`;
+  $('#alterar')?.addEventListener('click', () => formularioReuniao(r, [], recarregar));
+  $('#copiar-convocacao')?.addEventListener('click', async (ev) => {
+    try {
+      await navigator.clipboard.writeText(r.chamar.mensagem);
+      ev.target.textContent = 'Convocação copiada';
+    } catch {
+      $('#texto-convocacao').hidden = false;
+    }
+  });
+  $('#cancelar-reuniao')?.addEventListener('click', () => formulario('Cancelar reunião', '<p>Os convocados que ativaram os avisos serão avisados.</p>', 'Cancelar reunião', async () => {
+    await api(`/api/comite/reunioes/${r.id}`, { body: { cancelar: true } });
+    await recarregar();
+  }, { perigo: true }));
+  $('#abrir-ata')?.addEventListener('click', async () => {
+    try { const a = await api('/api/comite/atas', { body: { reuniao_id: r.id } }); location.hash = `#/ata/${a.id}`; } catch (e) { erroNaTela(e); }
+  });
+  const form = $('#f-chamada');
+  if (form) {
+    ui.aoEnviar(form, async () => {
+      const dados = new FormData(form);
+      const ids = [...form.querySelectorAll('[data-membro]')].map((el) => el.dataset.membro);
+      const presencas = ids.map((m) => ({ membro_id: Number(m), situacao: dados.get(`s-${m}`), substituindo: dados.get(`sub-${m}`) === 'on' })).filter((x) => x.situacao);
+      if (!presencas.length) throw new Error('Marque a presença de cada convocado.');
+      await api(`/api/comite/reunioes/${r.id}/chamada`, { body: { presencas } });
+      await recarregar();
+    });
+  }
+}
+
+// Chamar os membros: o convite abre no Google Agenda da própria pessoa, que salva e envia.
+const chamarHtml = (c) => `
+  <h2>Chamar os membros</h2>
+  <div class="cartao">
+    <div class="linha"><a class="botao" href="${esc(c.google)}" target="_blank" rel="noopener noreferrer">Convidar pelo Google Agenda</a>
+      <button type="button" class="botao claro" id="copiar-convocacao">Copiar convocação</button></div>
+    <p class="pequeno suave">${c.com_email ? `O convite abre com ${plural(c.com_email, 'e-mail já preenchido', 'e-mails já preenchidos')}. Confira a conta, clique em Salvar e aceite enviar.` : 'Ninguém tem e-mail cadastrado: o evento abre sem convidados.'} Vai só dia, hora e local; a pauta fica no portal.</p>
+    ${c.sem_email.length ? `<p class="pequeno">Sem e-mail: ${esc(c.sem_email.join(', '))}. <a href="#/comite-membros">Cadastrar contatos</a></p>` : ''}
+    <pre class="pre" id="texto-convocacao" hidden>${esc(c.mensagem)}</pre>
+    <ul class="lista-simples">${c.pessoas.map((p) => `<li><span>${esc(p.nome)}</span>${p.whatsapp ? `<a class="botao claro mini" href="${esc(p.whatsapp)}" target="_blank" rel="noopener noreferrer">WhatsApp</a>` : '<span class="pequeno suave">sem WhatsApp</span>'}</li>`).join('')}</ul>
+  </div>`;
+
+function chamadaHtml(r) {
+  const linha = (c, convocado) => `<li data-membro="${c.membro_id ?? c.id}"><span><b>${esc(c.nome)}</b><br><span class="pequeno suave">${esc(c.funcao_nome ?? c.funcao)}${convocado ? '' : ' · não convocado'}</span></span>
+    <span class="escolha-presenca" role="radiogroup" aria-label="Presença de ${esc(c.nome)}">${[['presente', 'Presente'], ['justificado', 'Justificou'], ['ausente', 'Faltou']].map(([v, n]) => `<label><input type="radio" name="s-${c.membro_id ?? c.id}" value="${v}" ${c.situacao === v ? 'checked' : ''}><span>${n}</span></label>`).join('')}</span>
+    ${(c.funcao_nome ?? c.funcao) === 'Suplente' ? `<label class="marcar"><input type="checkbox" name="sub-${c.membro_id ?? c.id}" ${c.substituindo ? 'checked' : ''}> Substitui um efetivo</label>` : ''}</li>`;
+  return `<form class="cartao" id="f-chamada"><ul class="lista-simples">${r.presencas.map((c) => linha(c, true)).join('')}${r.fora.map((m) => linha(m, false)).join('')}</ul>
+    <div class="aviso erro aviso-form" hidden></div><button class="botao" type="submit">${r.situacao === 'convocada' ? 'Registrar presença' : 'Corrigir presença'}</button></form>`;
+}
+
+// ---------- Atas ----------
+export async function telaAtas() {
+  const d = await api('/api/comite/atas');
+  ui.tela.innerHTML = `
+    <div class="linha entre"><h1>Atas</h1>${d.pode_inserir ? '<button class="botao" id="inserir-ata">Inserir ata pronta</button>' : ''}</div>
+    <p class="suave">Ata nova nasce de uma reunião da Agenda, depois da chamada. Ata que já existe em arquivo entra por "Inserir ata pronta".</p>
+    ${d.sem_ata.map((r) => `<div class="cartao linha entre"><span>Reunião de ${quando(r.quando)} ainda sem ata</span><button type="button" class="botao mini" data-lavrar="${r.id}">Lavrar a ata</button></div>`).join('')}
+    ${d.atas.length ? d.atas.map((a) => `<a class="cartao reuniao ${a.falta_eu ? 'minha-vez' : ''}" href="#/ata/${a.id}">${cartaoData(a.quando)}<span><b>${esc(a.numero)}</b> ${selo(SITUACAO_ATA[a.situacao])}${a.falta_eu ? ' <span class="selo vermelho">Falta a sua assinatura</span>' : ''}<br>
+      <span class="pequeno suave">Reunião ${tipoReuniao(a.tipo).toLowerCase()} de ${dia(a.quando)}${a.situacao === 'rascunho' ? '' : ` · ${a.assinadas} de ${plural(a.total, 'assinatura', 'assinaturas')}`}</span></span></a>`).join('')
+      : vazio('Nenhuma ata ainda.')}`;
+  $('#inserir-ata')?.addEventListener('click', () => formulario('Inserir ata pronta', `
+    <div class="grade"><label>Dia e hora da reunião <input type="datetime-local" name="quando" max="${hoje()}T23:59" required></label>
+      <label>Tipo <select name="tipo"><option value="ordinaria">Ordinária</option><option value="extraordinaria">Extraordinária</option></select></label></div>
+    <label>Local <input type="text" name="local" value="Sede do SINCOR-GO" maxlength="160"></label>
+    <label>Arquivo da ata (PDF, imagem ou Word, até 20 MB) <input type="file" name="arquivo" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.odt,.p7s" required></label>`,
+  'Inserir', async (v, brutos) => {
+    const arquivo = brutos.get('arquivo');
+    if (!arquivo?.size) throw new Error('Escolha o arquivo.');
+    if (arquivo.size > 20 * 1024 * 1024) throw new Error('Arquivo acima de 20 MB.');
+    const consulta = new URLSearchParams({ quando: v.quando, tipo: v.tipo, local: v.local, nome: arquivo.name });
+    const nova = await api(`/api/comite/atas/pronta?${consulta}`, { raw: arquivo });
+    location.hash = `#/ata/${nova.id}`;
+  }));
+  atenderPedido('ata', '#inserir-ata');
+  ligar('[data-lavrar]', async (b) => {
+    try { const a = await api('/api/comite/atas', { body: { reuniao_id: b.dataset.lavrar } }); location.hash = `#/ata/${a.id}`; } catch (e) { erroNaTela(e); }
+  });
+}
+
+export async function telaAta(id) {
+  const a = await api(`/api/comite/atas/${Number(id)}`);
+  const recarregar = () => telaAta(id);
+  const editando = a.situacao === 'rascunho' && a.pode.secretaria;
+  const assinadas = a.signatarios.filter((s) => s.assinado_em).length;
+  const arquivada = a.situacao === 'arquivada';
+  ui.tela.innerHTML = `
+    <p class="pequeno"><a href="#/atas">← Atas</a></p>
+    <div class="linha entre"><h1>${esc(a.numero)}</h1>${arquivada ? '' : `<a class="botao claro" href="/api/comite/atas/${a.id}/pdf" target="_blank" rel="noopener">PDF</a>`}</div>
+    <div class="linha" style="margin-bottom:10px">${selo(SITUACAO_ATA[a.situacao])}<a class="pequeno" href="#/reuniao/${a.reuniao.id}">Reunião de ${quando(a.reuniao.quando)}</a>
+      ${a.integra === true ? '<span class="selo verde">Conteúdo íntegro</span>' : ''}</div>
+    ${a.integra === false ? '<div class="aviso erro">O texto guardado não confere com o que foi assinado. Não use esta ata e avise quem cuida do portal.</div>' : ''}
+    ${a.pode.assinar ? '<div class="destaque"><span class="pequeno">Aguardando você</span><div class="linha entre"><h2>Leia a ata e assine</h2><button type="button" class="botao claro" id="assinar">Assinar</button></div></div>' : ''}
+    ${editando ? `<form id="f-ata" class="cartao">
+        <label>Texto da ata <textarea name="texto" id="texto-ata" rows="22" required>${esc(a.texto)}</textarea></label>
+        <fieldset class="bloco"><legend>Quem assina</legend>${a.candidatos.map((c) => `<label class="marcar"><input type="checkbox" name="signatarios" value="${c.membro_id}" ${c.assina ? 'checked' : ''}> ${esc(c.nome)} (${esc(c.funcao_nome)})${c.acesso ? '' : ' · sem acesso para assinar'}</label>`).join('')}</fieldset>
+        <div class="aviso erro aviso-form" hidden></div>
+        <div class="linha"><button class="botao claro" type="submit">Salvar rascunho</button><button class="botao" type="button" id="enviar-ata">Salvar e enviar para assinatura</button><span class="pequeno" id="salvo"></span></div></form>`
+      : arquivada ? '' : `<article class="papel-ata">${esc(a.texto)}</article>`}
+    ${arquivada ? `<h2>Arquivo da ata</h2>${blocoDocumentos(a.documentos, a.pode.secretaria, 'Anexar outro arquivo')}` : `<h2>Assinaturas${a.situacao === 'rascunho' ? '' : ` (${assinadas} de ${a.signatarios.length})`}</h2>
+    ${a.signatarios.length ? `<ul class="lista-simples cartao">${a.signatarios.map((s) => `<li><span><b>${esc(s.nome)}</b><br><span class="pequeno suave">${esc(s.funcao_nome)}</span></span>
+      ${s.assinado_em ? `<span class="selo verde">Assinou ${fmtHora(s.assinado_em)}</span>` : `<span class="selo ${a.situacao === 'assinatura' ? 'ouro' : ''}">${a.situacao === 'assinatura' ? 'Pendente' : 'A assinar'}</span>`}</li>`).join('')}</ul>` : vazio('Marque quem assina.')}
+    ${a.hash ? `<p class="pequeno suave">Código de conferência: <span class="codigo">${esc(a.hash)}</span></p>` : ''}
+    ${a.situacao === 'assinatura' && a.pode.secretaria ? '<p><button type="button" class="botao claro mini" id="reabrir">Reabrir para corrigir</button></p>' : ''}
+    ${a.situacao !== 'rascunho' && (a.documentos.length || a.pode.secretaria) ? `<h2>Versão assinada por fora</h2><p class="pequeno suave">Se a ata também for assinada no gov.br ou com certificado digital, guarde o arquivo aqui.</p>${blocoDocumentos(a.documentos, a.pode.secretaria, 'Anexar arquivo assinado')}` : ''}`}`;
+  ligarEnvio(`ata=${a.id}`, recarregar);
+  const form = $('#f-ata');
+  if (form) {
+    const salvar = () => api(`/api/comite/atas/${a.id}`, { body: { texto: form.texto.value, signatarios: new FormData(form).getAll('signatarios') } });
+    ui.aoEnviar(form, async () => { await salvar(); $('#salvo').textContent = 'Salvo.'; });
+    form.addEventListener('input', () => { $('#salvo').textContent = ''; });
+    $('#enviar-ata').addEventListener('click', async (ev) => {
+      const aviso = form.querySelector('.aviso-form');
+      aviso.hidden = true;
+      ev.target.disabled = true;
+      try {
+        await salvar();
+        await api(`/api/comite/atas/${a.id}/enviar`, { method: 'POST' });
+        await recarregar();
+      } catch (e) {
+        aviso.textContent = e.message;
+        aviso.hidden = false;
+        ev.target.disabled = false;
+      }
+    });
+  }
+  $('#assinar')?.addEventListener('click', () => formulario(`Assinar ${a.numero}`, `
+    <label class="marcar"><input type="checkbox" name="li" required> Li a ata por inteiro e concordo em assiná-la</label>
+    <label>Sua senha do portal <input type="password" name="senha" autocomplete="current-password" required></label>
+    <p class="pequeno suave">Ficam registrados seu nome, data, hora e o código do texto. É assinatura eletrônica do portal, sem certificado ICP-Brasil.</p>`,
+  'Assinar', async (v) => {
+    await api(`/api/comite/atas/${a.id}/assinar`, { body: { senha: v.senha, li: v.li === 'on' } });
+    await recarregar();
+  }));
+  $('#reabrir')?.addEventListener('click', () => formulario('Reabrir a ata', `
+    <p>As assinaturas já colhidas são anuladas e o motivo fica registrado.</p>
+    <label>Motivo <input type="text" name="motivo" required minlength="5" maxlength="300"></label>`,
+  'Reabrir', async (v) => { await api(`/api/comite/atas/${a.id}/reabrir`, { body: v }); await recarregar(); }, { perigo: true }));
+}
+
+// ---------- Membros ----------
+export async function telaMembros(aoMudar) {
+  const d = await api('/api/comite/membros');
+  const ativos = d.membros.filter((m) => m.ativo);
+  const inativos = d.membros.filter((m) => !m.ativo);
+  const semAcesso = ativos.filter((m) => !m.acesso).length;
+  const dirigenteSemAcesso = ativos.some((m) => ['presidente', 'secretario'].includes(m.funcao) && !m.acesso);
+  const linha = (m) => `<li><span><b>${esc(m.nome)}</b>${m.eu ? ' <span class="selo">você</span>' : ''}${m.apoio ? ' <span class="selo azul">Apoio</span>' : ''}${m.ativo && !m.acesso ? ' <span class="selo ouro">Sem acesso</span>' : ''}<br>
+    <span class="pequeno suave">${esc([m.funcao_nome, m.email || m.contato_email, m.telefone && fmtTel(m.telefone)].filter(Boolean).join(' · '))}</span></span>
+    ${d.pode_gerir ? `<span class="linha">${m.ativo && !m.acesso ? `<button type="button" class="botao mini" data-acesso="${m.id}">Liberar acesso</button>` : ''}
+      <button type="button" class="botao claro mini" data-contato="${m.id}">Contato</button>
+      ${d.pode_apoio && m.ativo ? `<button type="button" class="botao claro mini" data-apoio="${m.id}" data-tem="${m.apoio}">${m.apoio ? 'Retirar apoio' : 'Dar apoio'}</button>` : ''}
+      ${m.eu ? '' : `<button type="button" class="botao claro mini" data-editar="${m.id}">Mudar função</button>
+      <button type="button" class="botao claro mini" data-ligar="${m.id}" data-ativo="${m.ativo}">${m.ativo ? 'Desligar' : 'Reativar'}</button>`}</span>` : ''}</li>`;
+  const campoPleno = '<label class="marcar" id="campo-pleno" hidden><input type="checkbox" name="pleno"> É corretor habilitado em todos os ramos (art. 8º, parágrafo único)</label>';
+  ui.tela.innerHTML = `
+    <h1>Membros do Comitê</h1>
+    <p class="suave">Seis efetivos (Presidente, Vice, Secretário e três conselheiros) e seis suplentes.${d.pode_gerir && semAcesso ? ` ${plural(semAcesso, 'membro ainda não entra', 'membros ainda não entram')} no portal.` : ''}</p>
+    ${d.montando && dirigenteSemAcesso ? '<div class="aviso atencao">Libere o Presidente e o Secretário por último: depois que um deles tiver acesso, só o Comitê cuida dos membros.</div>' : ''}
+    ${ativos.length ? `<ul class="lista-simples cartao">${ativos.map(linha).join('')}</ul>` : vazio('Nenhum membro ativo.')}
+    ${inativos.length ? `<h2>Desligados</h2><ul class="lista-simples cartao">${inativos.map(linha).join('')}</ul>` : ''}
+    ${d.pode_gerir ? `<details class="cartao" id="outro-membro"><summary><b>Incluir outra pessoa</b></summary><form id="f-membro" style="margin-top:12px">
+      <div class="grade">
+        <label>Nome <input type="text" name="nome" required maxlength="120"></label>
+        <label>Função <select name="funcao" required><option value="">Escolha</option>${opcoes(Object.entries(d.funcoes))}</select></label>
+        <label>E-mail <span class="opcional">(libera o acesso)</span><input type="email" name="email" maxlength="160"></label>
+        <label>Senha provisória <input type="text" name="senha" minlength="8" autocomplete="off"></label>
+      </div>${campoPleno}
+      <div class="aviso erro aviso-form" hidden></div><button class="botao" type="submit">Incluir</button></form></details>` : ''}`;
+  const depois = async () => { await aoMudar(); };
+  const form = $('#f-membro');
+  if (form) {
+    form.funcao.addEventListener('change', () => { $('#campo-pleno').hidden = form.funcao.value !== 'presidente'; });
+    ui.aoEnviar(form, async (v) => {
+      await api('/api/comite/membros', { body: v });
+      await depois();
+    });
+  }
+  const doBotao = (b, chave) => d.membros.find((x) => String(x.id) === b.dataset[chave]);
+  ligar('[data-acesso]', (b) => {
+    const m = doBotao(b, 'acesso');
+    formulario(`Liberar acesso de ${m.nome}`, `
+      <label>E-mail <input type="email" name="email" required maxlength="160" autocomplete="off"></label>
+      <label>Senha provisória (mínimo 8 caracteres) <input type="text" name="senha" minlength="8" autocomplete="off"></label>
+      <p class="pequeno suave">A pessoa cria a própria senha no primeiro acesso. Se o e-mail já tem usuário no portal, a senha provisória não é usada, e a pessoa troca a atual no próximo acesso.</p>`,
+    'Liberar acesso', async (v) => { await api(`/api/comite/membros/${m.id}/acesso`, { body: v }); await depois(); });
+  });
+  ligar('[data-contato]', (b) => {
+    const m = doBotao(b, 'contato');
+    formulario(`Contato de ${m.nome}`, `
+      <label>E-mail para convocação <span class="opcional">(se for diferente do de acesso)</span><input type="email" name="email" maxlength="160" value="${esc(m.contato_email || '')}"></label>
+      <label>WhatsApp com DDD <input type="tel" name="telefone" inputmode="numeric" maxlength="16" value="${esc(m.telefone ? fmtTel(m.telefone) : '')}"></label>`,
+    'Salvar', async (v) => { await api(`/api/comite/membros/${m.id}/contato`, { body: v }); await depois(); });
+  });
+  ligar('[data-apoio]', (b) => {
+    const m = doBotao(b, 'apoio');
+    const tem = b.dataset.tem === 'true';
+    formulario(tem ? 'Retirar apoio' : 'Dar apoio à secretaria', `<p>${tem ? `${esc(m.nome)} volta a ver e fazer só o que a função dá.` : `${esc(m.nome)} passa a ver todos os processos (menos onde estiver impedido) e a lançar tudo do Comitê. Não vota nem conta no quórum por causa disso.`}</p>`,
+      'Confirmar', async () => { await api(`/api/comite/membros/${m.id}/apoio`, { body: { apoio: !tem } }); await depois(); }, { perigo: tem });
+  });
+  ligar('[data-ligar]', (b) => {
+    const ativo = b.dataset.ativo === 'true';
+    formulario(ativo ? 'Desligar do Comitê' : 'Reativar no Comitê', `<p>${ativo ? 'A pessoa perde o acesso ao Comitê. O que ela registrou e assinou continua.' : 'A pessoa volta à função que tinha.'}</p>`,
+      'Confirmar', async () => { await api(`/api/comite/membros/${b.dataset.ligar}`, { body: { ativo: !ativo } }); await depois(); }, { perigo: ativo });
+  });
+  ligar('[data-editar]', (b) => {
+    const m = doBotao(b, 'editar');
+    formulario(`Função de ${m.nome}`, `<label>Função <select name="funcao">${opcoes(Object.entries(d.funcoes), m.funcao)}</select></label>
+      <label class="marcar"><input type="checkbox" name="pleno"> Para Presidente: é corretor habilitado em todos os ramos</label>`,
+    'Salvar', async (v) => { await api(`/api/comite/membros/${m.id}`, { body: { funcao: v.funcao, pleno: v.pleno === 'on' } }); await depois(); });
+  });
+}
+
+// ---------- Arquivo geral ----------
+export async function telaDocumentos() {
+  const d = await api('/api/comite/arquivo');
+  ui.tela.innerHTML = `
+    <h1>Documentos</h1>
+    <p class="suave">Regimento, ofícios, modelos e o que for do Comitê. <b>Todos os membros veem.</b> Peça de um caso vai dentro do processo, da demanda ou da ata.</p>
+    ${blocoDocumentos(d.documentos, d.pode_anexar, 'Enviar documento', { geral: true })}`;
+  ligarEnvio('geral=1', telaDocumentos);
+  ligar('[data-retirar-doc]', (b) => formulario('Retirar do arquivo', '<p>O documento sai do arquivo geral. A retirada fica registrada.</p>', 'Retirar', async () => {
+    await api(`/api/comite/arquivo/${b.dataset.retirarDoc}`, { method: 'DELETE' });
+    await telaDocumentos();
+  }, { perigo: true }));
+}

@@ -2,6 +2,29 @@
 // Sem DATABASE_URL usa o PGlite, um Postgres embutido que grava na pasta ./dados
 // (bom para testar no computador sem instalar nada).
 import pg from 'pg';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+const vivo = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+// O banco local aceita um programa por vez: dois ao mesmo tempo podem estragar os dados.
+// Um arquivo ao lado da pasta guarda quem está usando; se o programa caiu, a vaga é retomada.
+function reservar(pasta) {
+  const trava = `${pasta.replace(/\/+$/, '')}.em-uso`;
+  mkdirSync(path.dirname(trava), { recursive: true });
+  for (;;) {
+    try {
+      writeFileSync(trava, String(process.pid), { flag: 'wx' });
+      process.once('exit', () => rmSync(trava, { force: true }));
+      return;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      const dono = Number(readFileSync(trava, 'utf8'));
+      if (dono === process.pid) return;
+      if (dono > 0 && vivo(dono)) throw new Error(`O banco local já está aberto por outro programa (processo ${dono}). Desligue o portal ou feche a outra janela antes.`);
+      rmSync(trava, { force: true });
+    }
+  }
+}
 
 const ESQUEMA = `
 create table if not exists usuarios (
@@ -284,10 +307,174 @@ create table if not exists avisos_enviados (
   pedido_por text,
   criado_em timestamptz not null default now()
 );
+-- ---------- Comitê de Ética (Regimento Interno de 18/08/2007) ----------
+alter table usuarios add column if not exists trocar_senha boolean not null default false;
+alter table usuarios drop constraint if exists usuarios_papel_check;
+alter table usuarios add constraint usuarios_papel_check check (papel in ('admin','portaria','comite'));
+create table if not exists comite_membros (
+  id integer generated always as identity primary key,
+  usuario_id integer not null unique references usuarios(id) on delete cascade,
+  funcao text not null check (funcao in ('presidente','vice','secretario','conselheiro','suplente','juridico')),
+  ativo boolean not null default true,
+  criado_em timestamptz not null default now()
+);
+-- A composição do Comitê existe antes do acesso: o membro pode ainda não ter usuário.
+alter table comite_membros alter column usuario_id drop not null;
+alter table comite_membros add column if not exists nome text;
+update comite_membros m set nome = u.nome from usuarios u where u.id = m.usuario_id and m.nome is null;
+-- Apoio: quem ajuda na secretaria e na presidência, com acesso a tudo (menos onde estiver impedido).
+-- Contato: para convocar mesmo quem ainda não entra no portal.
+alter table comite_membros add column if not exists apoio boolean not null default false;
+alter table comite_membros add column if not exists contato_email text;
+alter table comite_membros add column if not exists telefone text;
+create table if not exists comite_processos (
+  id integer generated always as identity primary key,
+  numero text not null unique,
+  ano integer not null,
+  seq integer not null,
+  origem text not null check (origem in ('denuncia','oficio')),
+  recebido_em text not null,
+  recebido_por text not null,
+  forma text not null,
+  reclamante_nome text,
+  reclamante_doc text,
+  reclamante_contato text,
+  reclamado_nome text not null,
+  reclamado_doc text,
+  reclamado_susep text,
+  reclamado_contato text,
+  assunto text not null,
+  relato text,
+  fase text not null default 'recebido',
+  relator_id integer references comite_membros(id),
+  revisor_id integer references comite_membros(id),
+  resultado text,
+  criado_por integer references usuarios(id),
+  criado_em timestamptz not null default now()
+);
+create table if not exists comite_demandas (
+  id integer generated always as identity primary key,
+  numero text not null unique,
+  ano integer not null,
+  seq integer not null,
+  tipo text not null,
+  solicitante text not null,
+  assunto text not null,
+  descricao text,
+  recebida_em text not null,
+  prazo text,
+  responsavel_id integer references comite_membros(id),
+  situacao text not null default 'aberta' check (situacao in ('aberta','analise','concluida','cancelada')),
+  parecer text check (parecer in ('favoravel','desfavoravel','orientacao')),
+  parecer_texto text,
+  concluida_em text,
+  criado_por integer references usuarios(id),
+  criado_em timestamptz not null default now()
+);
+create table if not exists comite_reunioes (
+  id integer generated always as identity primary key,
+  tipo text not null check (tipo in ('ordinaria','extraordinaria')),
+  quando text not null,
+  local text not null,
+  pauta text not null default '[]',
+  convidados text,
+  situacao text not null default 'convocada' check (situacao in ('convocada','realizada','sem_quorum','cancelada')),
+  criado_por integer references usuarios(id),
+  criado_em timestamptz not null default now()
+);
+create table if not exists comite_presencas (
+  reuniao_id integer not null references comite_reunioes(id) on delete cascade,
+  membro_id integer not null references comite_membros(id) on delete cascade,
+  situacao text not null default 'convocado' check (situacao in ('convocado','presente','justificado','ausente')),
+  substituindo boolean not null default false,
+  primary key (reuniao_id, membro_id)
+);
+create table if not exists comite_atas (
+  id integer generated always as identity primary key,
+  numero text not null unique,
+  ano integer not null,
+  seq integer not null,
+  reuniao_id integer not null unique references comite_reunioes(id),
+  texto text not null,
+  situacao text not null default 'rascunho' check (situacao in ('rascunho','assinatura','assinada')),
+  hash text,
+  fechada_em timestamptz,
+  criado_por integer references usuarios(id),
+  criado_em timestamptz not null default now()
+);
+alter table comite_atas drop constraint if exists comite_atas_situacao_check;
+alter table comite_atas add constraint comite_atas_situacao_check check (situacao in ('rascunho','assinatura','assinada','arquivada'));
+create table if not exists comite_signatarios (
+  ata_id integer not null references comite_atas(id) on delete cascade,
+  membro_id integer not null references comite_membros(id),
+  nome text not null,
+  funcao text not null,
+  assinado_em timestamptz,
+  hash text,
+  ip text,
+  aparelho text,
+  primary key (ata_id, membro_id)
+);
+create table if not exists comite_atos (
+  id integer generated always as identity primary key,
+  processo_id integer references comite_processos(id) on delete cascade,
+  demanda_id integer references comite_demandas(id) on delete cascade,
+  tipo text not null,
+  data text not null,
+  texto text,
+  dados text,
+  autor_id integer references usuarios(id),
+  autor_nome text not null,
+  criado_em timestamptz not null default now()
+);
+create table if not exists comite_prazos (
+  id integer generated always as identity primary key,
+  processo_id integer not null references comite_processos(id) on delete cascade,
+  tipo text not null,
+  vence text not null,
+  membro_id integer references comite_membros(id),
+  cumprido_em text
+);
+create table if not exists comite_impedimentos (
+  processo_id integer not null references comite_processos(id) on delete cascade,
+  membro_id integer not null references comite_membros(id) on delete cascade,
+  motivo text not null,
+  registrado_por text not null,
+  criado_em timestamptz not null default now(),
+  primary key (processo_id, membro_id)
+);
+create table if not exists comite_convocados (
+  processo_id integer not null references comite_processos(id) on delete cascade,
+  membro_id integer not null references comite_membros(id) on delete cascade,
+  primary key (processo_id, membro_id)
+);
+create table if not exists comite_documentos (
+  id integer generated always as identity primary key,
+  processo_id integer references comite_processos(id) on delete cascade,
+  demanda_id integer references comite_demandas(id) on delete cascade,
+  ata_id integer references comite_atas(id) on delete cascade,
+  peca integer not null,
+  nome text not null,
+  tipo text not null,
+  tamanho integer not null,
+  sha256 text not null,
+  conteudo bytea not null,
+  autor_nome text not null,
+  criado_em timestamptz not null default now()
+);
+create table if not exists comite_registro (
+  id integer generated always as identity primary key,
+  usuario_id integer references usuarios(id) on delete set null,
+  nome text not null,
+  acao text not null,
+  alvo text,
+  criado_em timestamptz not null default now()
+);
 `;
 
 let consultar; // (sql, params) => linhas
 let transacionar; // (fn) => resultado
+let encerrar = async () => {};
 
 export async function iniciar() {
   const url = process.env.DATABASE_URL;
@@ -314,17 +501,22 @@ export async function iniciar() {
       }
     };
     await pool.query(ESQUEMA);
+    encerrar = () => pool.end();
     return 'postgres';
   }
   const { PGlite } = await import('@electric-sql/pglite');
   const pasta = process.env.DADOS === 'memoria' ? undefined : process.env.DADOS || './dados';
+  if (pasta) reservar(pasta);
   const db = new PGlite(pasta);
   consultar = async (sql, params = []) => (await db.query(sql, params)).rows;
   transacionar = (fn) =>
     db.transaction((t) => fn({ q: async (sql, params = []) => (await t.query(sql, params)).rows }));
   await db.exec(ESQUEMA);
+  encerrar = () => db.close();
   return pasta ? `pglite (${pasta})` : 'pglite (memória)';
 }
 
 export const q = (sql, params) => consultar(sql, params);
 export const tx = (fn) => transacionar(fn);
+// Para os programas de linha de comando fecharem o banco com tudo gravado.
+export const fechar = () => encerrar();

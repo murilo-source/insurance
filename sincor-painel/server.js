@@ -16,6 +16,8 @@ import { rotasDoEvento, programacaoDe, avaliacaoDoConvite } from './evento-extra
 import { rotasVisitas } from './visitas.js';
 import { rotasExclusao } from './exclusoes.js';
 import { rotasPosEvento } from './pos-evento.js';
+import { rotasComite, comiteDoUsuario, semearComite } from './comite.js';
+import { hashSenha, senhaConfere } from './senhas.js';
 import { chavesAvisos, guardarAssinatura, avisarUsuario, avisarAdministradores, avisarParticipantes, avisarParticipacao } from './avisos.js';
 import { Erro, soDigitos, cpfValido, cnpjValido, mascararCpf, validarPessoa, texto, celulaCsv } from './validar.js';
 
@@ -41,18 +43,6 @@ const VERSAO = JSON.parse(await readFile(path.join(RAIZ, 'package.json'), 'utf8'
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const novoToken = () => crypto.randomBytes(16).toString('base64url');
-
-function hashSenha(senha) {
-  const sal = crypto.randomBytes(16).toString('hex');
-  return `${sal}:${crypto.scryptSync(senha, sal, 64).toString('hex')}`;
-}
-function senhaConfere(senha, guardada) {
-  const [sal, hash] = String(guardada).split(':');
-  if (!sal || !hash) return false;
-  const calculado = crypto.scryptSync(senha, sal, 64);
-  const esperado = Buffer.from(hash, 'hex');
-  return esperado.length === calculado.length && crypto.timingSafeEqual(calculado, esperado);
-}
 
 const app = express();
 app.set('trust proxy', 1);
@@ -110,18 +100,23 @@ function logado(papeis) {
     const c = cookie(req, 'sessao');
     const [u] = c
       ? await q(
-          `select u.id, u.nome, u.email, u.papel from sessoes s join usuarios u on u.id = s.usuario_id
+          `select u.id, u.nome, u.email, u.papel, u.trocar_senha from sessoes s join usuarios u on u.id = s.usuario_id
            where s.token_hash = $1 and s.expira > now() and u.ativo`,
           [sha(c)],
         )
       : [];
     if (!u) throw new Erro(401, 'Faça login para continuar.');
+    // Senha entregue por outra pessoa vale só para o primeiro acesso: antes de qualquer coisa, o dono cria a dele.
+    if (u.trocar_senha && !SEM_TROCA.has(req.path)) throw new Erro(403, 'Crie a sua senha antes de continuar.');
     if (papeis && !papeis.includes(u.papel)) throw new Erro(403, 'Seu usuário não tem permissão para isso.');
     req.usuario = u;
     next();
   };
 }
-const equipe = logado();
+// "qualquer" é todo usuário logado; "equipe" é quem trabalha nos eventos. Quem é só do Comitê de Ética não entra neles.
+const SEM_TROCA = new Set(['/api/eu', '/api/minha-senha']);
+const qualquer = logado();
+const equipe = logado(['admin', 'portaria']);
 const admin = logado(['admin']);
 
 app.post('/api/login', limite(10), async (req, res) => {
@@ -140,7 +135,19 @@ app.post('/api/logout', async (req, res) => {
   res.clearCookie('sessao', { path: '/' });
   res.json({ ok: true });
 });
-app.get('/api/eu', equipe, (req, res) => res.json(req.usuario));
+app.get('/api/eu', qualquer, async (req, res) => res.json({ ...req.usuario, ...(await comiteDoUsuario(req.usuario)) }));
+app.post('/api/minha-senha', qualquer, limite(10), async (req, res) => {
+  const atual = String(req.body?.atual ?? '');
+  const nova = String(req.body?.nova ?? '');
+  const [u] = await q('select senha from usuarios where id = $1', [req.usuario.id]);
+  if (!senhaConfere(atual, u.senha)) throw new Erro(422, 'A senha atual não confere.');
+  if (nova.length < 8) throw new Erro(422, 'A senha nova precisa de pelo menos 8 caracteres.');
+  if (nova === atual) throw new Erro(422, 'Escolha uma senha diferente da atual.');
+  await q('update usuarios set senha = $2, trocar_senha = false where id = $1', [req.usuario.id, hashSenha(nova)]);
+  // Os outros aparelhos que estavam abertos com a senha antiga saem.
+  await q('delete from sessoes where usuario_id = $1 and token_hash <> $2', [req.usuario.id, sha(cookie(req, 'sessao'))]);
+  res.json({ ok: true });
+});
 app.get('/api/versao', (req, res) => res.json({ versao: VERSAO }));
 
 // ---------- Área pública ----------
@@ -1210,7 +1217,7 @@ app.post('/api/votacoes/:id/lacrar', admin, async (req, res) => {
 
 // ---------- Avisos no celular ----------
 app.get('/api/avisos/chave', async (req, res) => res.json({ chave: (await chavesAvisos()).publicKey }));
-app.post('/api/avisos/assinar', equipe, async (req, res) => {
+app.post('/api/avisos/assinar', qualquer, async (req, res) => {
   await guardarAssinatura(req.body?.assinatura, { usuario: req.usuario.id });
   res.json({ ok: true });
 });
@@ -1221,11 +1228,11 @@ app.post('/api/publico/convite/:token/avisos', limite(120), async (req, res) => 
   res.json({ ok: true });
 });
 // Ao sair do painel, o aparelho deixa de receber os avisos da equipe.
-app.post('/api/avisos/sair', equipe, async (req, res) => {
+app.post('/api/avisos/sair', qualquer, async (req, res) => {
   await q('delete from push_assinaturas where usuario_id = $1 and endpoint = $2', [req.usuario.id, String(req.body?.endpoint ?? '')]);
   res.json({ ok: true });
 });
-app.post('/api/avisos/teste', equipe, limite(10), async (req, res) => {
+app.post('/api/avisos/teste', qualquer, limite(10), async (req, res) => {
   res.json(await avisarUsuario(req.usuario.id, { titulo: 'Sincor-GO Eventos', mensagem: 'Os avisos estão funcionando neste aparelho.' }));
 });
 app.get('/api/eventos/:id/aviso', admin, async (req, res) => {
@@ -1295,6 +1302,9 @@ rotasResultados(app, { admin, associado: ASSOC });
 rotasDoEvento(app, { admin, equipe, eventoPorId, conviteDe, limite });
 rotasVisitas(app, { admin, equipe });
 rotasExclusao(app, { admin });
+
+// ---------- Comitê de Ética ----------
+rotasComite(app, { logado: qualquer, limite, senhaConfere, hashSenha });
 
 // ---------- WhatsApp ----------
 // Mensagem pronta para a equipe copiar ou abrir no WhatsApp (funciona mesmo sem o envio automático).
@@ -1429,6 +1439,7 @@ async function garantirAdmin() {
 export async function subir(porta = Number(process.env.PORT) || 3000) {
   const banco = await iniciar();
   await garantirAdmin();
+  await semearComite();
   iniciarEmails();
   await whats.iniciarWhats();
   return new Promise((resolve) => {

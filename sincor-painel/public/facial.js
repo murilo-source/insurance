@@ -437,7 +437,7 @@ window.addEventListener('pagehide', desligarCamera);
 (async () => {
   const eu = await api('/api/eu').catch(() => null);
   if (eu?.papel !== 'admin') { location.href = '/admin'; return; }
-  montarMenu($('#menu'), true);
+  montarMenu($('#menu'), { admin: true, comite: Boolean(eu.comite), montar: eu.montar_comite });
   marcarMenu($('#menu'), 'facial');
   $('#usuario').textContent = eu.nome;
   $('#sair').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); location.href = '/admin'; });

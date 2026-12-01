@@ -140,7 +140,7 @@ npm run backup
 npm run restaurar -- backups/sincor-AAAA-MM-DD-HHMM.json.gz
 ```
 
-A restauração só funciona em banco vazio. Com o banco local (`dados/`), pare o painel antes. O arquivo tem dados pessoais: guarde em local protegido. Cópias feitas antes do lacre de uma votação guardam o vínculo entre eleitor e cédula; apague-as depois de lacrar. No `docker compose`, rode `docker compose exec painel npm run backup` e traga o arquivo com `docker compose cp painel:/app/backups .`.
+A cópia leva também os processos sigilosos do Comitê de Ética. A restauração só funciona em banco vazio. Com o banco local (`dados/`), pare o painel antes. O arquivo tem dados pessoais: guarde em local protegido. Cópias feitas antes do lacre de uma votação guardam o vínculo entre eleitor e cédula; apague-as depois de lacrar. No `docker compose`, rode `docker compose exec painel npm run backup` e traga o arquivo com `docker compose cp painel:/app/backups .`.
 
 ## Votações
 
@@ -153,6 +153,55 @@ Para prêmios como o Bandeirante. No menu Votações a equipe cria a votação, 
 - **Sinais na conferência:** a lista destaca quando o mesmo celular aparece em três votos ou mais e quando o celular do voto é diferente do que aquele CPF/CNPJ usou nos eventos.
 - **Limite conhecido:** o painel não envia código por SMS ou e-mail, então não prova quem digitou o voto. A conferência valida o registro; a identidade depende dos sinais acima e do aviso da própria pessoa.
 - A consulta à SUSEP não é automática: é feita pela equipe.
+
+## Comitê de Ética
+
+Processos, andamentos, demandas, agenda e atas com assinatura, no rito do Regimento Interno de 18/08/2007 (`comite-regras.js` guarda os prazos, o quórum e as penalidades; o artigo aparece junto de cada ato).
+
+### Primeiro acesso
+O portal nasce com a composição publicada pelo sindicato (`comite-composicao.js`, seis efetivos e seis suplentes), **sem acesso para ninguém**; o Regimento de 2007 fala em cinco e cinco, ponto a conferir. No menu **Membros**, o administrador toca em **Liberar acesso** e informa o e-mail e uma senha provisória. Quando o Presidente ou o Secretário passa a ter acesso, só o Comitê cuida dos membros, e o administrador deixa de ver o Comitê (a menos que seja membro). Quem recebe uma senha provisória, ou já tinha usuário no portal e foi incluído por outra pessoa, cria uma senha nova no próximo acesso.
+
+Membro sem acesso entra na agenda, na chamada e na distribuição, mas não assina: a ata só sai para assinatura quando todos os marcados já entram no portal.
+
+### Quem vê o quê
+| Quem | Vê |
+| --- | --- |
+| Presidente, Vice, Secretário e conselheiros | Todos os processos e demandas, menos aqueles em que estiver impedido |
+| Suplente e consultor jurídico | Só o que lhes for passado; a agenda mostra a pauta das reuniões em que foram convocados. O suplente que substitui um efetivo só conta no quórum e no voto de um processo depois de ter acesso a ele |
+| Membro impedido (art. 23) | Nada daquele processo; na pauta lê "Assunto reservado" e não abre a ata que o cite |
+| Apoio à secretaria | Tudo o que um efetivo vê e tudo o que presidência e secretaria lançam. Não vota nem conta no quórum. Quem dá ou retira: Presidente, Vice ou Secretário (ou o administrador, antes de eles terem acesso) |
+| Quem é só do Comitê | Nada de eventos, visitas ou associados |
+
+A pauta e a ata são protegidas pelo **número do processo** (ex.: `PED-001/2026`) escrito na pauta: cite sempre pelo número, sem nomes.
+
+### Onde lançar
+O painel do Comitê tem os botões **Nova demanda ou filiação**, **Registrar processo**, **Convocar reunião**, **Inserir ata pronta** e **Enviar documento** para quem é da secretaria, da presidência ou do apoio.
+
+- **Chamar os membros:** na reunião convocada, **Convidar pelo Google Agenda** abre o evento na conta Google de quem clicou, com os e-mails preenchidos; salvar e enviar é com a pessoa. Há também o texto para copiar e um link de WhatsApp por membro. Vai só dia, hora e local. Cadastre e-mail e WhatsApp em **Membros › Contato**.
+- **Ata pronta:** guarda a ata antiga ou assinada em papel como arquivo, sem assinaturas do portal.
+- **Documentos:** arquivo geral do Comitê, visto por todos os membros; é o único lugar de onde um documento pode ser retirado.
+
+### O que não se apaga
+Atos do processo, documentos e ata assinada por todos não têm edição nem exclusão: corrige-se com novo andamento ou na ata seguinte. Só um processo registrado por engano, sem ato e sem documento, pode ser apagado pelo Presidente. Cada abertura de processo, download e assinatura fica registrada.
+
+### Assinatura das atas
+O signatário entra com o próprio usuário, marca que leu e digita a senha de novo. Ficam gravados nome, função, data, hora, endereço de rede, aparelho e o código SHA-256 do conteúdo; o painel avisa se o texto guardado deixar de conferir. **Não é assinatura ICP-Brasil nem gov.br.** Para isso, baixe o PDF, assine por fora e anexe o arquivo na própria ata.
+
+### Limites
+- Quem administra o servidor ou guarda a cópia de segurança alcança o banco de dados, inclusive o Comitê: os arquivos não são cifrados dentro do banco.
+- Prazos contados em dias corridos; o Regimento não fala em dias úteis.
+- Os avisos no celular não levam nome, número nem assunto de processo.
+- A notificação ao reclamado é feita fora do portal (art. 20); aqui se registram o envio e o recebimento.
+
+## Esqueceu a senha
+
+O portal ainda não tem "esqueci a senha". Quem cuida do computador desliga o portal e roda:
+
+```bash
+npm run senha -- pessoa@exemplo.com
+```
+
+A senha nova é digitada ali e não aparece na tela. Os aparelhos já conectados dessa pessoa saem. Se ela for membro do Comitê de Ética, o portal pede outra senha no próximo acesso, e a troca fica registrada.
 
 ## Colocar no ar
 
