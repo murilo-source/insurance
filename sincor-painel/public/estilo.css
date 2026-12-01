@@ -391,7 +391,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 @media screen and (min-width: 1024px) {
   body:has(#menu a) { padding-left: 232px; }
   .topo.painel { position: fixed; top: 0; bottom: 0; left: 0; z-index: 20; width: 232px; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 4px; padding: 18px 12px 14px; overflow-y: auto; }
-  .topo.painel .marca { padding: 0 10px 8px; }
+  .topo.painel .marca { flex-direction: column; align-items: flex-start; gap: 12px; padding: 2px 10px 14px; border-bottom: 1px solid rgba(255, 255, 255, .14); }
   .topo.painel nav { flex: 1 0 auto; flex-direction: column; flex-wrap: nowrap; gap: 2px; }
   .topo.painel nav .grupo { display: block; padding: 16px 12px 4px; color: #8fb0d6; font-size: .66rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
   .topo.painel nav a { display: flex; gap: 10px; padding: 9px 12px; font-size: .92rem; }
@@ -412,7 +412,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 /* Celular e tablet: marca em cima e barra embaixo. */
 @media screen and (max-width: 1023px) {
   .topo.painel { flex-wrap: nowrap; position: sticky; top: 0; z-index: 20; padding: calc(10px + env(safe-area-inset-top)) 12px 10px 16px; gap: 8px; }
-  .topo.painel .marca { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; }
+  .topo.painel .marca { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; align-items: center; gap: 12px; }
   .topo.painel .quem { display: none; }
   .topo.painel nav {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; flex: none;
@@ -499,3 +499,23 @@ label textarea, #texto-ata { font-weight: 400; }
 }
 .lancar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 10px; margin: 0 0 16px; }
 .lancar .botao { text-align: center; }
+
+/* ---------- Módulos do portal ---------- */
+.voltar-portal { display: inline-flex; align-items: center; gap: 7px; flex: none; color: #dbe6f3; text-decoration: none; font-size: .8rem; font-weight: 600; padding: 5px 14px 5px 11px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .3); }
+.voltar-portal i { font-style: normal; font-size: 1.1rem; line-height: 1; color: var(--ouro); }
+.voltar-portal:hover { border-color: var(--ouro); color: #fff; }
+#modulo-nome { color: #fff; font-size: 1.05rem; font-weight: 700; line-height: 1.25; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.portal { width: min(760px, 100%); text-align: center; color: #fff; animation: entrar .7s cubic-bezier(.32, .72, 0, 1) both; }
+.portal .login-logo { margin: 0 auto; }
+.portal h1 { color: #fff; font-size: 1.5rem; margin: 30px 0 18px; }
+.modulos { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+.modulo { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; text-align: left; text-decoration: none; color: #fff; padding: 28px; border-radius: 24px; background: linear-gradient(155deg, rgba(255, 255, 255, .17), rgba(255, 255, 255, .05)); border: 1.5px solid rgba(255, 255, 255, .2); box-shadow: 0 24px 50px rgba(0, 8, 24, .35); transition: transform .2s, border-color .2s; }
+.modulo:hover, .modulo:focus-visible { border-color: var(--ouro); transform: translateY(-3px); }
+.modulo svg { width: 38px; height: 38px; color: var(--ouro); margin-bottom: 10px; }
+.modulo b { font-size: 1.35rem; }
+.modulo span { color: #c4d6ee; font-size: .92rem; line-height: 1.5; }
+.modulo em { font-style: normal; font-size: .78rem; font-weight: 700; background: var(--ouro); color: #14213d; border-radius: 999px; padding: 4px 12px; margin-top: 8px; }
+.portal-aviso { color: #c4d6ee; }
+.portal-sair { margin-top: 28px; background: none; border: 1px solid rgba(255, 255, 255, .3); color: #dbe6f3; font: inherit; font-weight: 600; padding: 9px 26px; border-radius: 999px; cursor: pointer; }
+.portal-sair:hover { border-color: var(--ouro); color: #fff; }
+@media (prefers-reduced-motion: reduce) { .portal { animation: none; } .modulo { transition: none; } }

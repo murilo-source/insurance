@@ -3,7 +3,7 @@ import { telaComunicacao, cabecalhoComunicacao, previaDeEmail } from '/comunicac
 import { telaInicio, telaResultados, telaPessoas } from '/resultados.js';
 import { abaProgramacao, abaAvaliacoes, abaFinanceiro } from '/evento-extras.js';
 import { telaVisitas } from '/visitas.js';
-import { montarMenu, marcarMenu, paginaMais } from '/menu.js';
+import { montarMenu, marcarMenu, paginaMais, GLIFO } from '/menu.js';
 import {
   prepararComite, telaComite, telaProcessos, telaProcesso, telaDemandas, telaDemanda, telaAgenda, telaReuniao, telaAtas, telaAta, telaMembros, telaDocumentos,
   CAMPOS_SENHA, salvarSenha,
@@ -52,6 +52,7 @@ const SETA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 function telaLogin() {
   $('#topo').hidden = true;
   $('#menu').innerHTML = '';
+  tela.classList.remove('comite');
   document.body.classList.add('entrada');
   tela.innerHTML = `
     <div class="login">
@@ -99,6 +100,42 @@ function telaTrocarSenha() {
     <div class="aviso erro aviso-form" hidden></div>
     <button class="botao" type="submit">Salvar e entrar</button></form>`;
   aoEnviar($('#f-senha'), async (d) => { await salvarSenha(d); await iniciar(); });
+}
+
+// ---------- Início do portal: escolha do módulo ----------
+// Cada um vê só os módulos a que tem acesso.
+function telaPortal() {
+  const p = perfil();
+  const modulos = [
+    (p.admin || p.portaria) && { id: 'eventos', href: p.admin ? '#/inicio' : '#/eventos', icone: GLIFO.eventos, nome: 'Eventos',
+      texto: p.admin ? 'Inscrições, portaria, sorteios, votações e resultados' : 'Portaria e visitas à sede' },
+    (p.comite || p.montar) && { id: 'comite', href: p.comite ? '#/comite' : '#/comite-membros', icone: GLIFO.comite, nome: 'Comitê de Ética',
+      texto: p.comite ? 'Processos, demandas, agenda, atas e documentos' : 'Liberar o acesso dos membros' },
+  ].filter(Boolean);
+  $('#topo').hidden = true;
+  $('#menu').innerHTML = '';
+  tela.classList.remove('comite');
+  document.body.classList.add('entrada');
+  tela.innerHTML = `
+    <div class="portal">
+      <img class="login-logo" src="/marca/sincor-go-40-anos.png" alt="Sincor-GO 40 anos" width="1280" height="344">
+      <div class="login-sub">Portal</div>
+      <h1>Olá, ${esc(eu.nome.split(' ')[0])}</h1>
+      ${modulos.length ? `<div class="modulos">${modulos.map((m) => `<a class="modulo" href="${m.href}" data-modulo="${m.id}">${m.icone}<b>${m.nome}</b><span>${m.texto}</span><em hidden></em></a>`).join('')}</div>`
+        : '<p class="portal-aviso">O seu usuário ainda não tem acesso a nenhum módulo. Procure o Sincor-GO.</p>'}
+      <button type="button" class="portal-sair" id="sair-portal">Sair</button>
+    </div>`;
+  $('#sair-portal').addEventListener('click', sair);
+  // Avisa no cartão o que está esperando a pessoa.
+  if (p.comite) {
+    api('/api/comite/painel').then(({ numeros: n }) => {
+      const aviso = $('[data-modulo="comite"] em');
+      if (!aviso) return;
+      const partes = [n.assinar && `${n.assinar} ${n.assinar === 1 ? 'ata' : 'atas'} para assinar`, n.vencidos && `${n.vencidos} ${n.vencidos === 1 ? 'prazo vencido' : 'prazos vencidos'}`].filter(Boolean);
+      aviso.textContent = partes.join(' · ');
+      aviso.hidden = !partes.length;
+    }).catch(() => {});
+  }
 }
 
 // ---------- Avisos neste aparelho ----------
@@ -1479,6 +1516,7 @@ async function rota() {
   if (janela.open) janela.close();
   const [, secao, id, ...resto] = location.hash.split('/');
   const telas = {
+    portal: telaPortal, 'comite-mais': () => { tela.innerHTML = paginaMais(); },
     inicio: () => telaInicio(tela, eu).then(() => cartaoAvisos().catch(() => {})),
     eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id),
     associados: telaAssociados, parceiros: telaParceiros, comunicacao: () => telaComunicacao(tela, id, ...resto), whatsapp: telaWhatsApp,
@@ -1489,19 +1527,23 @@ async function rota() {
     'comite-documentos': telaDocumentos, 'comite-membros': () => telaMembros(atualizarEu),
   };
   const p = perfil();
-  const pode = (s) => {
-    if (DO_COMITE.includes(s)) return p.comite || (p.montar && s === 'comite-membros');
-    if (s === 'mais') return true;
-    return p.admin || (p.portaria && ['eventos', 'evento', 'visitas'].includes(s));
+  const doComite = (x) => x === 'comite-mais' || DO_COMITE.includes(x);
+  const pode = (x) => {
+    if (x === 'portal') return true;
+    if (doComite(x)) return p.comite || (p.montar && x === 'comite-membros');
+    return p.admin || (p.portaria && ['eventos', 'evento', 'visitas'].includes(x));
   };
-  const padrao = p.admin ? 'inicio' : p.portaria ? 'eventos' : 'comite';
-  const atual = telas[secao] && pode(secao) ? secao : padrao;
-  if (!pode(atual)) {
-    tela.innerHTML = '<div class="aviso atencao">O seu acesso ao Comitê de Ética foi encerrado.</div>';
-    return;
+  const atual = telas[secao] && pode(secao) ? secao : 'portal';
+  if (atual !== 'portal') {
+    // Dentro de um módulo, o menu lateral é só dele.
+    const modulo = doComite(atual) ? 'comite' : 'eventos';
+    document.body.classList.remove('entrada');
+    $('#topo').hidden = false;
+    $('#modulo-nome').textContent = modulo === 'comite' ? 'Comitê de Ética' : 'Eventos';
+    montarMenu($('#menu'), p, modulo);
+    marcarMenu($('#menu'), PAI[atual] || atual);
+    tela.classList.toggle('comite', modulo === 'comite');
   }
-  marcarMenu($('#menu'), PAI[atual] || atual);
-  tela.classList.toggle('comite', DO_COMITE.includes(atual));
   try {
     await telas[atual]();
   } catch (e) {
@@ -1510,15 +1552,9 @@ async function rota() {
   }
 }
 
-function vestir() {
-  $('#quem').textContent = eu.nome;
-  $('#topo .marca span').textContent = eu.papel === 'comite' ? 'Comitê' : 'Eventos';
-  montarMenu($('#menu'), perfil());
-}
 // Depois de mexer nos membros, o menu pode mudar (o próprio usuário entrou ou saiu).
 async function atualizarEu() {
   eu = await api('/api/eu');
-  vestir();
   await rota();
 }
 async function iniciar() {
@@ -1528,19 +1564,18 @@ async function iniciar() {
     return telaLogin();
   }
   if (eu.trocar_senha) return telaTrocarSenha();
-  $('#topo').hidden = false;
-  document.body.classList.remove('entrada');
-  vestir();
+  $('#quem').textContent = eu.nome;
   rota();
 }
 prepararComite({ tela, janela, abrirJanela, aoEnviar, cartaoAvisos });
-$('#sair').addEventListener('click', async () => {
+async function sair() {
   const assinatura = await assinaturaAtual().catch(() => null);
   if (assinatura) await api('/api/avisos/sair', { body: { endpoint: assinatura.endpoint } }).catch(() => {});
   await api('/api/logout', { method: 'POST' });
   eu = null;
   location.hash = '';
   telaLogin();
-});
+}
+$('#sair').addEventListener('click', sair);
 window.addEventListener('hashchange', () => { if (eu && !eu.trocar_senha) rota(); });
 iniciar();

@@ -24,7 +24,7 @@ export const GLIFO = {
   mais: glifo('<circle cx="5.500" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="18.500" cy="12" r="1.500"/>'),
 };
 
-// [tela, nome, na barra do celular?]
+// O portal tem dois módulos, cada um com o seu menu. [tela, nome, na barra do celular?]
 export const GRUPOS = [
   { titulo: 'Dia a dia', itens: [['inicio', 'Início', true], ['eventos', 'Eventos', true], ['visitas', 'Visitas'], ['votacoes', 'Votações']] },
   { titulo: 'Acompanhamento', itens: [['comunicacao', 'Comunicação', true], ['resultados', 'Resultados', true]] },
@@ -33,38 +33,38 @@ export const GRUPOS = [
 ];
 // A portaria vê só o que usa.
 const PORTARIA = [{ titulo: 'Dia a dia', itens: [['eventos', 'Eventos', true], ['visitas', 'Visitas', true]] }];
-// Comitê de Ética: só para os membros. Para quem é só do Comitê, é o menu inteiro.
-const COMITE = [['comite', 'Comitê'], ['processos', 'Processos'], ['demandas', 'Demandas'], ['agenda', 'Agenda'], ['atas', 'Atas'], ['comite-documentos', 'Documentos'], ['comite-membros', 'Membros']];
-const NA_BARRA_DO_COMITE = ['comite', 'processos', 'agenda', 'atas'];
+const COMITE = [
+  { titulo: 'Dia a dia', itens: [['comite', 'Painel', true], ['processos', 'Processos', true], ['demandas', 'Demandas'], ['agenda', 'Agenda', true], ['atas', 'Atas', true]] },
+  { titulo: 'Cadastros', itens: [['comite-documentos', 'Documentos'], ['comite-membros', 'Membros']] },
+];
 
 // perfil: { admin, portaria, comite, montar }. "montar" é o administrador antes de os dirigentes terem acesso.
-export function gruposDe({ admin, portaria, comite, montar }) {
-  const soComite = !admin && !portaria;
-  const doComite = comite || montar ? [{
-    titulo: 'Comitê de Ética',
-    itens: (comite ? COMITE : [['comite-membros', 'Membros']]).map(([t, n]) => [t, n, soComite && NA_BARRA_DO_COMITE.includes(t)]),
-  }] : [];
-  const base = admin ? GRUPOS : portaria ? PORTARIA : [];
-  return admin ? [...base.slice(0, 2), ...doComite, ...base.slice(2)] : [...base, ...doComite];
+export function gruposDe({ admin, portaria, comite, montar }, modulo = 'eventos') {
+  if (modulo !== 'comite') return admin ? GRUPOS : portaria ? PORTARIA : [];
+  if (comite) return COMITE;
+  return montar ? [{ titulo: 'Cadastros', itens: [['comite-membros', 'Membros', true]] }] : [];
 }
 let atuais = GRUPOS;
+const TELA_MAIS = { eventos: 'mais', comite: 'comite-mais' };
 
 const endereco = (tela) => (tela === 'facial' ? '/admin/facial' : `/admin#/${tela}`);
 const link = ([tela, nome, naBarra], classe = '') =>
   `<a href="${endereco(tela)}" data-secao="${tela}" class="${naBarra ? '' : 'extra'} ${classe}">${GLIFO[tela]}<span>${nome}</span></a>`;
 
-export function montarMenu(nav, perfil) {
-  atuais = gruposDe(perfil);
+export function montarMenu(nav, perfil, modulo = 'eventos') {
+  atuais = gruposDe(perfil, modulo);
   const sobra = atuais.some((g) => g.itens.some(([, , naBarra]) => !naBarra));
+  const mais = TELA_MAIS[modulo];
   nav.innerHTML = atuais.map((g) => `<span class="grupo">${g.titulo}</span>${g.itens.map((i) => link(i)).join('')}`).join('')
-    + (sobra ? `<a href="/admin#/mais" data-secao="mais" class="so-celular">${GLIFO.mais}<span>Mais</span></a>` : '');
+    + (sobra ? `<a href="/admin#/${mais}" data-secao="${mais}" class="so-celular">${GLIFO.mais}<span>Mais</span></a>` : '');
 }
 
 // Acende o item da tela; no celular, o que está dentro de "Mais" acende "Mais".
 export function marcarMenu(nav, tela) {
-  const fora = tela === 'mais' || atuais.some((g) => g.itens.some(([t, , naBarra]) => t === tela && !naBarra));
+  const eMais = Object.values(TELA_MAIS);
+  const fora = eMais.includes(tela) || atuais.some((g) => g.itens.some(([t, , naBarra]) => t === tela && !naBarra));
   nav.querySelectorAll('a').forEach((a) => {
-    const ativo = a.dataset.secao === tela || (a.dataset.secao === 'mais' && fora);
+    const ativo = a.dataset.secao === tela || (eMais.includes(a.dataset.secao) && fora);
     a.classList.toggle('ativo', ativo);
     if (a.dataset.secao === tela) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });

@@ -1,7 +1,7 @@
 {
-  "name": "Sincor-GO Eventos",
-  "short_name": "Sincor Eventos",
-  "description": "Painel de eventos do Sincor-GO: inscritos, portaria, sorteios e votações.",
+  "name": "Portal Sincor-GO",
+  "short_name": "Sincor-GO",
+  "description": "Portal do Sincor-GO: eventos e Comitê de Ética.",
   "lang": "pt-BR",
   "start_url": "/admin",
   "scope": "/",

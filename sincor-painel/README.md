@@ -37,6 +37,10 @@ A versão do `package.json` aparece no canto de todas as telas. Ao publicar uma 
 
 `/admin` e a portaria podem ser instalados na tela de início (no iPhone: Compartilhar › Adicionar à Tela de Início). No celular o menu vira uma barra na parte de baixo. A instalação e a câmera exigem https, então isso vale para o painel hospedado.
 
+## Módulos do portal
+
+Ao entrar, a tela inicial mostra os módulos a que o usuário tem acesso: **Eventos** (administrador e portaria) e **Comitê de Ética** (membros). Dentro de cada um, o menu lateral é só dele, com **‹ Portal** para voltar. Os grupos de cada menu ficam em `public/menu.js`.
+
 ## Telas
 
 | Endereço | Quem usa | Para quê |
