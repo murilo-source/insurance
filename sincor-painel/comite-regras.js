@@ -119,7 +119,7 @@ export function minutaDaAta({ reuniao, pauta, presentes, justificados, ausentes 
   return [
     `Ata da Reunião ${tipo} do Comitê de Ética do SINCOR-GO`,
     '',
-    `Em ${dataLonga(reuniao.quando)}${hora ? `, às ${hora}` : ''}, reuniu-se o Comitê de Ética do SINCOR-GO, em sessão fechada e confidencial. Local: ${reuniao.local}.`,
+    `Em ${dataLonga(reuniao.quando)}${hora ? `, às ${hora}` : ''}, reuniu-se o Comitê de Ética do SINCOR-GO, em sessão fechada e confidencial. Local: ${reuniao.local}${reuniao.hibrida ? ', com participação também a distância, pelo Google Meet' : ''}.`,
     '',
     `Presentes: ${nomes(presentes) || 'nenhum membro'}.`,
     justificados.length ? `Ausências justificadas: ${nomes(justificados)}.` : null,

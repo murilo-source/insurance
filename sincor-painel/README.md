@@ -181,9 +181,21 @@ A pauta e a ata são protegidas pelo **número do processo** (ex.: `PED-001/2026
 ### Onde lançar
 O painel do Comitê tem os botões **Nova demanda ou filiação**, **Registrar processo**, **Convocar reunião**, **Inserir ata pronta** e **Enviar documento** para quem é da secretaria, da presidência ou do apoio.
 
+- **Convocação:** vai sempre para todos os membros ativos, efetivos e suplentes. Suplente convocado lê a pauta, com os processos que não pode ver como "Assunto reservado".
+- **Reunião híbrida:** marcando a opção na convocação, a reunião ganha uma sala do Google Meet. Com a agenda do Google ligada, o próprio Google cria a sala e envia o convite (com Sim, Não ou Talvez) a cada membro com e-mail cadastrado; mudar dia, hora ou local atualiza o convite, e cancelar a reunião avisa o cancelamento. Sem a ligação, a tela da reunião abre o Google Agenda preenchido e guarda o link do Meet colado à mão.
+- **Relatório para a Diretoria:** encerrada a votação de uma filiação, a secretaria ou a presidência baixa o PDF com o pedido, os documentos analisados, cada voto, quem não votou, o parecer (se já dado), espaço para as assinaturas e o recibo da Diretoria.
 - **Chamar os membros:** na reunião convocada, **Convidar pelo Google Agenda** abre o evento na conta Google de quem clicou, com os e-mails preenchidos; salvar e enviar é com a pessoa. Há também o texto para copiar e um link de WhatsApp por membro. Vai só dia, hora e local. Cadastre e-mail e WhatsApp em **Membros › Contato**.
+- **Filiação:** cada documento anexado é marcado como certo ou com pendência. Com todos analisados, a secretaria ou a presidência abre a votação; todos os membros veem o pedido e votam com o próprio acesso (aprovo, não aprovo com motivo, ou abstenção). A votação é aberta, o consultor jurídico não vota e o parecer só sai depois de encerrada. As outras demandas, como a renovação de associado, não vão a voto.
 - **Ata pronta:** guarda a ata antiga ou assinada em papel como arquivo, sem assinaturas do portal.
 - **Documentos:** arquivo geral do Comitê, visto por todos os membros; é o único lugar de onde um documento pode ser retirado.
+- **Leitor no próprio portal:** o botão **Abrir** mostra PDF, Word (.docx), Excel (.xlsx e .xls) e imagem com zoom, toca áudio (MP3, M4A, AAC, WAV, OGG e Opus) com pulo de 15 s e velocidade, e passa de um documento da lista para o outro. A ata abre no mesmo leitor. Word antigo (.doc), ODT, e-mail salvo e P7S só se baixam. O arquivo não vai a serviço de fora: os leitores (pdf.js, docx-preview, JSZip e SheetJS) ficam na pasta `vendor`, com as licenças. Abrir e baixar entram no registro.
+
+### Ligar o convite pelo Google Agenda (uma vez)
+1. Entre em [script.google.com](https://script.google.com) com a conta que vai aparecer como organizadora e crie um projeto novo.
+2. Cole o conteúdo de `google-agenda/Codigo.gs` e, em **Serviços**, adicione **Google Calendar API**.
+3. No editor, rode `autorizar` (aceite o acesso à agenda) e depois `criarChave`; a chave aparece no registro de execução.
+4. **Implantar › Nova implantação › App da Web**: executar como **Eu**, acesso **Qualquer pessoa**. Copie o endereço que termina em `/exec`. Quem protege o script é a chave: não a envie a ninguém.
+5. No computador do portal: `node ligar-agenda.mjs <endereço>`, cole a chave quando pedir e reinicie o portal.
 
 ### O que não se apaga
 Atos do processo, documentos e ata assinada por todos não têm edição nem exclusão: corrige-se com novo andamento ou na ata seguinte. Só um processo registrado por engano, sem ato e sem documento, pode ser apagado pelo Presidente. Cada abertura de processo, download e assinatura fica registrada.

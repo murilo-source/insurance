@@ -1,8 +1,18 @@
 // Telas do Comitê de Ética. O servidor decide o que cada membro vê; aqui só se mostra.
 import { api, esc, $, fmtHora, fmtTel, dadosForm } from '/comum.js';
+import { abrirVisor, podeAbrir } from '/visor.js';
 
 let ui; // { tela, abrirJanela, aoEnviar, janela, cartaoAvisos }
-export const prepararComite = (u) => { ui = u; };
+export function prepararComite(u) {
+  ui = u;
+  // "Abrir" de qualquer tela: o leitor recebe todos os documentos da mesma lista, para passar de um ao outro.
+  ui.tela.addEventListener('click', (ev) => {
+    const botao = ev.target.closest('[data-abrir]');
+    if (!botao) return;
+    const lista = [...(botao.closest('ul') || botao.parentElement).querySelectorAll('[data-abrir]')];
+    abrirVisor(lista.map((b) => ({ nome: b.dataset.nome, ver: b.dataset.abrir, baixar: b.dataset.baixar })), lista.indexOf(botao));
+  });
+}
 
 const dia = (v) => (v ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : '');
 const quando = (v) => (v ? `${dia(v)}${v.length > 10 ? ` às ${v.slice(11, 16)}` : ''}` : '');
@@ -59,13 +69,16 @@ const LANCAR = [['demanda', 'demandas', 'Nova demanda ou filiação'], ['process
   ['ata', 'atas', 'Inserir ata pronta'], ['documento', 'comite-documentos', 'Enviar documento']];
 
 // ---------- Documentos (processo, demanda ou ata) ----------
+const ACEITOS = '.pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx,.odt,.eml,.mp3,.m4a,.aac,.wav,.ogg,.opus,.p7s';
+const verEBaixar = (x) => `${podeAbrir(x.nome) ? `<button type="button" class="botao mini" data-abrir="/api/comite/documentos/${x.id}?ver=1" data-baixar="/api/comite/documentos/${x.id}" data-nome="${esc(x.nome)}">Abrir</button>` : ''}
+  <a class="botao claro mini" href="/api/comite/documentos/${x.id}" download>Baixar</a>`;
 const tamanho = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const blocoDocumentos = (docs, anexar, rotulo = 'Anexar documento', { geral = false } = {}) => `
   ${docs.length ? `<ul class="lista-simples cartao">${docs.map((d) => `<li>
     <span><b>${geral ? '' : `Peça ${d.peca} · `}${esc(d.nome)}</b><br><span class="pequeno suave">${tamanho(d.tamanho)} · ${esc(d.autor_nome)} · ${fmtHora(d.criado_em)}</span>
     <br><span class="pequeno suave codigo" title="Impressão digital do arquivo">${esc(d.sha256.slice(0, 16))}</span></span>
-    <span class="linha"><a class="botao claro mini" href="/api/comite/documentos/${d.id}" download>Baixar</a>${geral && anexar ? `<button type="button" class="botao perigo mini" data-retirar-doc="${d.id}">Retirar</button>` : ''}</span></li>`).join('')}</ul>` : vazio('Nenhum documento anexado.')}
-  ${anexar ? `<div class="linha"><label class="botao claro">${esc(rotulo)}<input type="file" id="arquivo-comite" hidden accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx,.odt,.eml,.mp3,.m4a,.p7s"></label>
+    <span class="linha">${verEBaixar(d)}${geral && anexar ? `<button type="button" class="botao perigo mini" data-retirar-doc="${d.id}">Retirar</button>` : ''}</span></li>`).join('')}</ul>` : vazio('Nenhum documento anexado.')}
+  ${anexar ? `<div class="linha"><label class="botao claro">${esc(rotulo)}<input type="file" id="arquivo-comite" hidden accept="${ACEITOS}"></label>
     <span class="pequeno suave" id="envio-estado">PDF, imagem, Word, Excel, áudio ou e-mail salvo, até 20 MB.</span></div>` : ''}`;
 function ligarEnvio(alvo, depois) {
   $('#arquivo-comite')?.addEventListener('change', async (ev) => {
@@ -111,6 +124,8 @@ export async function telaComite() {
     </div>
     ${d.assinar.length ? `<div class="destaque" style="margin-top:16px"><span class="pequeno">Aguardando você</span>
       ${d.assinar.map((a) => `<div class="linha entre"><h2>${esc(a.numero)} · reunião de ${dia(a.quando)}</h2><a class="botao claro" href="#/ata/${a.id}">Ler e assinar</a></div>`).join('')}</div>` : ''}
+    ${d.votar.length ? `<div class="destaque" style="margin-top:16px"><span class="pequeno">Aguardando o seu voto</span>
+      ${d.votar.map((v) => `<div class="linha entre"><h2>${esc(v.numero)} · ${esc(v.assunto)}</h2><a class="botao claro" href="#/demanda/${v.id}">Analisar e votar</a></div>`).join('')}</div>` : ''}
     ${d.faltas.map((f) => `<div class="aviso atencao">${esc(f.nome)} tem ${f.faltas} faltas seguidas sem justificativa. O Regimento (art. 9º, § 2º) prevê pedido de destituição à Diretoria.</div>`).join('')}
     <h2>Prazos em aberto</h2>
     ${d.prazos.length ? `<ul class="lista-simples cartao">${d.prazos.map((p) => linhaPrazo(p, true)).join('')}</ul>` : vazio('Nenhum prazo em aberto.')}
@@ -348,7 +363,7 @@ export async function telaDemandas() {
     <div class="linha entre"><h1>Demandas</h1>${d.pode_criar ? '<button class="botao" id="nova">Nova demanda</button>' : ''}</div>
     <p class="suave">Filiação, renovação, seguro de responsabilidade civil do corretor, orientação preventiva e consultas.</p>
     ${d.demandas.length ? d.demandas.map((x) => `<a class="cartao processo" href="#/demanda/${x.id}">
-      <div class="linha entre"><b class="numero-processo">${esc(x.numero)}</b><span class="linha"><span class="selo ${SITUACAO_DEMANDA[x.situacao]}">${esc(x.situacao_nome)}</span>${x.atrasada ? '<span class="selo vermelho">Atrasada</span>' : ''}${x.parecer_nome ? `<span class="selo">${esc(x.parecer_nome)}</span>` : ''}</span></div>
+      <div class="linha entre"><b class="numero-processo">${esc(x.numero)}</b><span class="linha"><span class="selo ${SITUACAO_DEMANDA[x.situacao]}">${esc(x.situacao_nome)}</span>${x.atrasada ? '<span class="selo vermelho">Atrasada</span>' : ''}${x.parecer_nome ? `<span class="selo">${esc(x.parecer_nome)}</span>` : ''}${x.votacao === 'aberta' ? '<span class="selo azul">Em votação</span>' : ''}${x.falta_eu ? '<span class="selo vermelho">Falta o seu voto</span>' : ''}</span></div>
       <div class="assunto">${esc(x.assunto)}</div>
       <div class="pequeno suave">${esc([x.tipo_nome, x.solicitante, x.responsavel && `Com ${x.responsavel}`, x.prazo && `Prazo ${dia(x.prazo)}`].filter(Boolean).join(' · '))}</div></a>`).join('') : vazio('Nenhuma demanda.')}`;
   $('#nova')?.addEventListener('click', () => {
@@ -382,17 +397,44 @@ export async function telaDemanda(id) {
         <dt>Responsável</dt><dd>${esc(d.responsavel || 'A definir')}</dd>${d.prazo ? `<dt>Prazo</dt><dd>${dia(d.prazo)}</dd>` : ''}</dl>
       ${d.descricao ? `<p class="pre">${esc(d.descricao)}</p>` : ''}</div>
     ${d.parecer ? `<div class="aviso ${d.parecer === 'desfavoravel' ? 'atencao' : 'ok'}"><b>Parecer ${esc(d.parecer_nome.toLowerCase())}</b> em ${dia(d.concluida_em)}<p class="pre">${esc(d.parecer_texto)}</p></div>` : ''}
-    <div class="linha" style="margin:14px 0">
+    <h2>${d.voto ? '1 · ' : ''}Documentos${d.documentos.length ? ' e análise' : ''}</h2>
+    ${documentosDaDemanda(d)}
+    ${d.voto ? votacaoHtml(d) : ''}
+    <div class="linha" style="margin:18px 0">
       ${d.pode.anotar ? '<button class="botao claro" data-fazer="anotacao">Registrar andamento</button>' : ''}
       ${aberta && d.pode.secretaria ? '<button class="botao claro" data-fazer="atribuicao">Responsável e prazo</button>' : ''}
-      ${aberta && d.pode.parecer ? '<button class="botao" data-fazer="parecer">Dar parecer</button>' : ''}
+      ${aberta && d.pode.parecer && (!d.voto || d.voto.situacao === 'encerrada') ? '<button class="botao" data-fazer="parecer">Dar parecer</button>' : ''}
       ${aberta && d.pode.secretaria ? '<button class="botao perigo" data-fazer="cancelamento">Cancelar demanda</button>' : ''}
     </div>
     <h2>Andamentos</h2>
     ${d.atos.length ? [...d.atos].reverse().map((a) => `<div class="cartao"><div class="linha entre"><b>${esc(a.nome)}</b><span class="pequeno suave">${fmtHora(a.criado_em)}</span></div>
-      ${detalhesDoAto(a, {})}${a.texto ? `<p class="pre">${esc(a.texto)}</p>` : ''}<div class="pequeno suave">${esc(a.autor_nome)}</div></div>`).join('') : vazio('Nenhum andamento.')}
-    <h2>Documentos</h2>${blocoDocumentos(d.documentos, d.pode.anotar)}`;
+      ${detalhesDoAto(a, {})}${a.texto ? `<p class="pre">${esc(a.texto)}</p>` : ''}<div class="pequeno suave">${esc(a.autor_nome)}</div></div>`).join('') : vazio('Nenhum andamento.')}`;
   ligarEnvio(`demanda=${d.id}`, recarregar);
+  ligar('[data-analise]', async (b) => {
+    const doc = d.documentos.find((x) => String(x.id) === b.dataset.analise);
+    const enviar = (corpo) => api(`/api/comite/documentos/${doc.id}/analise`, { body: corpo });
+    if (b.dataset.valor === 'ok') {
+      try { await enviar({ situacao: 'ok' }); await recarregar(); } catch (e) { erroNaTela(e); }
+      return;
+    }
+    formulario('Documento com pendência', `<p><b>${esc(doc.nome)}</b></p><label>Qual é a pendência <textarea name="obs" rows="3" required minlength="5" maxlength="500">${esc(doc.analise_obs || '')}</textarea></label>`,
+      'Registrar pendência', async (v) => { await enviar({ situacao: 'pendencia', obs: v.obs }); await recarregar(); });
+  });
+  ligar('[data-votacao]', (b) => {
+    const abrir = b.dataset.votacao === 'abrir';
+    const pend = d.voto.pendencias;
+    formulario(abrir ? 'Abrir votação' : 'Encerrar votação',
+      abrir ? `<p>Todos os membros poderão votar.${pend ? ` <b>Atenção: há ${plural(pend, 'documento com pendência', 'documentos com pendência')}.</b>` : ''}</p>`
+        : `<p>${plural(d.voto.votos.length, 'voto registrado', 'votos registrados')} de ${d.voto.apuracao.total}. Depois de encerrar, ninguém mais vota${d.voto.apuracao.efetivos < 3 ? `. <b>Só ${plural(d.voto.apuracao.efetivos, 'membro efetivo votou', 'membros efetivos votaram')}</b>` : ''}.</p>`,
+      abrir ? 'Abrir votação' : 'Encerrar votação', async () => { await api(`/api/comite/demandas/${d.id}/votacao`, { body: { abrir } }); await recarregar(); });
+  });
+  ligar('[data-voto]', (b) => {
+    const voto = b.dataset.voto;
+    formulario(`Seu voto: ${d.voto.opcoes[voto]}`, `
+      <label>${voto === 'nao' ? 'Motivo' : 'Observação <span class="opcional">(opcional)</span>'} <textarea name="comentario" rows="3" maxlength="1000" ${voto === 'nao' ? 'required minlength="5"' : ''}>${esc(d.voto.meu?.voto === voto ? d.voto.meu.comentario || '' : '')}</textarea></label>
+      <p class="pequeno suave">A votação é aberta: os membros veem o seu nome e o seu voto. Dá para mudar enquanto ela estiver aberta.</p>`,
+    'Confirmar voto', async (v) => { await api(`/api/comite/demandas/${d.id}/voto`, { body: { voto, comentario: v.comentario } }); await recarregar(); });
+  });
   const area = (rotulo) => `<label>${rotulo} <textarea name="texto" rows="5" required maxlength="8000"></textarea></label>`;
   const FAZER = {
     anotacao: ['Registrar andamento', area('Andamento'), 'Registrar'],
@@ -409,11 +451,57 @@ export async function telaDemanda(id) {
   });
 }
 
+const SELO_ANALISE = { ok: ['verde', 'Documento certo'], pendencia: ['vermelho', 'Com pendência'] };
+function documentosDaDemanda(d) {
+  const lista = d.documentos.length ? `<ul class="lista-simples cartao">${d.documentos.map((x) => `<li class="documento">
+    <span><b>${esc(x.nome)}</b> ${selo(SELO_ANALISE[x.analise] || ['ouro', 'A analisar'])}<br>
+      <span class="pequeno suave">${tamanho(x.tamanho)} · anexado por ${esc(x.autor_nome)} em ${fmtHora(x.criado_em)}${x.analisado_por ? ` · analisado por ${esc(x.analisado_por)} em ${fmtHora(x.analisado_em)}` : ''}</span>
+      ${x.analise_obs ? `<br><span class="pequeno">${esc(x.analise_obs)}</span>` : ''}</span>
+    <span class="linha">${verEBaixar(x)}
+      ${d.pode.analisar ? `<button type="button" class="botao mini ${x.analise === 'ok' ? 'escolhido sim' : 'claro'}" data-analise="${x.id}" data-valor="ok" aria-pressed="${x.analise === 'ok'}">Está certo</button>
+      <button type="button" class="botao mini ${x.analise === 'pendencia' ? 'escolhido nao' : 'claro'}" data-analise="${x.id}" data-valor="pendencia" aria-pressed="${x.analise === 'pendencia'}">Tem pendência</button>` : ''}</span></li>`).join('')}</ul>` : vazio('Nenhum documento anexado.');
+  return `${lista}${d.pode.anotar ? `<div class="linha anexar"><label class="botao claro">Anexar documento<input type="file" id="arquivo-comite" hidden accept="${ACEITOS}"></label>
+    <span class="pequeno suave" id="envio-estado">PDF, imagem, Word, Excel, áudio ou e-mail salvo, até 20 MB.</span></div>` : ''}`;
+}
+
+// Depois de encerrada a votação: o PDF que vai à Diretoria.
+function relatorioHtml(d) {
+  const url = `/api/comite/demandas/${d.id}/relatorio.pdf`;
+  return `<div class="cartao relatorio-voto"><div><b>Relatório para a Diretoria</b><br>
+      <span class="pequeno suave">O pedido, os documentos analisados e os votos, para anexar ao processo de filiação.${d.parecer ? ' Já sai com o parecer.' : ' Se der o parecer antes de baixar, ele sai no relatório.'}</span></div>
+    <span class="linha"><button type="button" class="botao" data-abrir="${url}" data-baixar="${url}?baixar=1" data-nome="Relatorio-${esc(d.numero.replace('/', '-'))}.pdf">Ver relatório</button>
+      <a class="botao claro" href="${url}?baixar=1" download>Baixar PDF</a></span></div>`;
+}
+
+function votacaoHtml(d) {
+  const v = d.voto;
+  const a = v.apuracao;
+  const COR = { sim: 'verde', nao: 'vermelho', abstencao: '' };
+  const titulo = `<h2>2 · Votação dos membros ${selo(v.situacao === 'aberta' ? ['azul', 'Aberta'] : v.situacao === 'encerrada' ? ['verde', 'Encerrada'] : ['', 'Ainda não aberta'])}</h2>`;
+  if (v.situacao === 'fechada') {
+    return `${titulo}<div class="cartao">${v.impede ? `<p>${esc(v.impede)} Depois a votação pode ser aberta.</p>` : '<p>Documentos analisados. A votação pode ser aberta.</p>'}
+      ${v.pode.conduzir ? `<button type="button" class="botao" data-votacao="abrir" ${v.impede ? 'disabled' : ''}>Abrir votação</button>` : ''}</div>`;
+  }
+  const placar = `<div class="numeros placar"><div class="numero"><b class="sim">${a.sim}</b><span>aprovam</span></div><div class="numero"><b class="nao">${a.nao}</b><span>não aprovam</span></div>
+    <div class="numero"><b>${a.abstencao}</b><span>abstenções</span></div><div class="numero"><b>${v.votos.length}/${a.total}</b><span>votaram</span></div></div>`;
+  return `${titulo}
+    ${v.pode.votar ? `<div class="cartao"><b>${v.meu ? `Você votou: ${esc(v.opcoes[v.meu.voto])}. Pode mudar enquanto a votação estiver aberta.` : 'Qual é o seu voto?'}</b>
+      <div class="votar">${Object.entries(v.opcoes).map(([k, n]) => `<button type="button" class="botao ${v.meu?.voto === k ? `escolhido ${k}` : 'claro'}" data-voto="${k}">${esc(n)}</button>`).join('')}</div></div>` : ''}
+    ${v.situacao === 'encerrada' ? `<div class="aviso ${a.sim > a.nao ? 'ok' : 'atencao'}">${a.sim > a.nao ? 'A maioria aprova o pedido.' : a.nao > a.sim ? 'A maioria não aprova o pedido.' : 'Empate: a presidência decide no parecer.'}${a.efetivos < 3 ? ` Atenção: só ${plural(a.efetivos, 'membro efetivo votou', 'membros efetivos votaram')}.` : ''}</div>` : ''}
+    ${v.pode.relatorio ? relatorioHtml(d) : ''}
+    ${placar}
+    ${v.votos.length ? `<ul class="lista-simples cartao">${v.votos.map((x) => `<li><span><b>${esc(x.nome)}</b><br><span class="pequeno suave">${esc(x.funcao_nome)} · ${fmtHora(x.votado_em)}${x.comentario ? ` · ${esc(x.comentario)}` : ''}</span></span>${selo([COR[x.voto], v.opcoes[x.voto]])}</li>`).join('')}</ul>` : ''}
+    ${v.situacao === 'aberta' && v.faltam.length ? `<details class="cartao"><summary>Faltam votar: ${v.faltam.length}</summary><ul class="lista-simples">${v.faltam.map((x) => `<li><span>${esc(x.nome)} <span class="pequeno suave">${esc(x.funcao_nome)}</span></span>${x.acesso ? '' : '<span class="selo ouro">Sem acesso ao portal</span>'}</li>`).join('')}</ul></details>` : ''}
+    ${v.pode.conduzir ? `<p class="linha">${v.situacao === 'aberta' ? '<button type="button" class="botao" data-votacao="encerrar">Encerrar votação</button>' : '<button type="button" class="botao claro mini" data-votacao="abrir">Reabrir votação</button>'}</p>` : ''}`;
+}
+
 // ---------- Agenda ----------
 let mesNaTela = null;
 let diaEscolhido = null;
+let convitesGoogle = null; // se o envio automático está ligado e quem tem e-mail
 export async function telaAgenda() {
   const d = await api('/api/comite/agenda');
+  convitesGoogle = d.google;
   mesNaTela ||= hoje().slice(0, 7);
   ui.tela.innerHTML = `
     <div class="linha entre"><h1>Agenda</h1>${d.pode_criar ? '<button class="botao" id="convocar">Convocar reunião</button>' : ''}</div>
@@ -424,7 +512,7 @@ export async function telaAgenda() {
     prazos: d.prazos.filter((p) => p.vence === iso),
   });
   const cartaoReuniao = (r) => `<a class="cartao reuniao" href="#/reuniao/${r.id}">${cartaoData(r.quando)}<span><b>Reunião ${tipoReuniao(r.tipo).toLowerCase()}</b> ${selo(SITUACAO_REUNIAO[r.situacao])}<br>
-    <span class="pequeno suave">${quando(r.quando)} · ${esc(r.local)}${r.ata ? ` · ${esc(r.ata.numero)}` : ''}</span></span></a>`;
+    <span class="pequeno suave">${quando(r.quando)} · ${esc(r.local)}${r.hibrida ? ' · Híbrida (Google Meet)' : ''}${r.ata ? ` · ${esc(r.ata.numero)}` : ''}</span></span></a>`;
   const listar = () => {
     if (diaEscolhido) {
       const x = doDia(diaEscolhido);
@@ -434,7 +522,7 @@ export async function telaAgenda() {
       $('#limpar').addEventListener('click', () => { diaEscolhido = null; desenhar(); listar(); });
       if (d.pode_criar && diaEscolhido >= hoje()) {
         $('#itens').insertAdjacentHTML('beforeend', '<p><button type="button" class="botao" id="neste-dia">Convocar reunião neste dia</button></p>');
-        $('#neste-dia').addEventListener('click', () => formularioReuniao(null, d.membros, null, `${diaEscolhido}T09:00`));
+        $('#neste-dia').addEventListener('click', () => formularioReuniao(null, null, `${diaEscolhido}T09:00`));
       }
       return;
     }
@@ -472,12 +560,11 @@ export async function telaAgenda() {
   };
   desenhar();
   listar();
-  $('#convocar')?.addEventListener('click', () => formularioReuniao(null, d.membros));
+  $('#convocar')?.addEventListener('click', () => formularioReuniao(null));
   atenderPedido('reuniao', '#convocar');
 }
 
-function formularioReuniao(r, membros, depois, sugerido = '') {
-  const extras = membros.filter((m) => !m.titular);
+function formularioReuniao(r, depois, sugerido = '') {
   const form = formulario(r ? 'Alterar reunião' : 'Convocar reunião', `
     <div class="grade"><label>Tipo <select name="tipo">${opcoes([['ordinaria', 'Ordinária'], ['extraordinaria', 'Extraordinária']], r?.tipo)}</select></label>
       <label>Dia e hora <input type="datetime-local" name="quando" value="${esc(r?.quando || sugerido)}" required></label></div>
@@ -485,32 +572,51 @@ function formularioReuniao(r, membros, depois, sugerido = '') {
     ${r && r.pauta_texto === null ? '' : `<label>Pauta, um item por linha <textarea name="pauta" rows="5">${esc(r?.pauta_texto || '')}</textarea></label>
     <p class="pequeno suave">Cite o processo pelo número (PED-001/2026): quem não pode vê-lo lê "Assunto reservado".</p>`}
     <label>Convidados <span class="opcional">(opcional)</span><input type="text" name="convidados" value="${esc(r?.convidados || '')}" maxlength="300"></label>
-    ${!r && extras.length ? `<fieldset class="bloco"><legend>Convocar também (efetivos e apoio já vão)</legend>${extras.map((m) => `<label class="marcar"><input type="checkbox" name="extras" value="${m.id}"> ${esc(m.nome)} (${esc(m.funcao)})</label>`).join('')}</fieldset>` : ''}`,
-  r ? 'Salvar' : 'Convocar', async (v, brutos) => {
+    <label class="marcar"><input type="checkbox" name="hibrida" id="hibrida" ${r?.hibrida ? 'checked' : ''}> <span><b>Reunião híbrida</b>: presencial e pelo Google Meet</span></label>
+    <div id="bloco-hibrida" hidden>${blocoHibrida(r)}</div>
+    ${r ? '' : '<p class="pequeno"><b>A convocação vai para todos os membros</b>, efetivos e suplentes.</p>'}`,
+  r ? 'Salvar' : 'Convocar todos', async (v) => {
     if (r) {
       await api(`/api/comite/reunioes/${r.id}`, { body: v });
       await depois();
     } else {
-      const nova = await api('/api/comite/reunioes', { body: { ...v, extras: brutos.getAll('extras') } });
+      const nova = await api('/api/comite/reunioes', { body: v });
       location.hash = `#/reuniao/${nova.id}`;
     }
   });
   form.closest('dialog').classList.add('larga');
+  const caixa = $('#hibrida');
+  const mostrar = () => {
+    $('#bloco-hibrida').hidden = !caixa.checked;
+    if (!r) form.querySelector('button[type=submit]').textContent = caixa.checked && convitesGoogle?.ligada ? 'Convocar e enviar convite' : 'Convocar todos';
+  };
+  caixa.addEventListener('change', mostrar);
+  mostrar();
+}
+function blocoHibrida(r) {
+  const g = convitesGoogle;
+  if (!g?.ligada) {
+    return `<label>Link da sala do Meet <span class="opcional">(se já tiver)</span><input type="url" name="meet_link" value="${esc(r?.meet_link || '')}" maxlength="120" placeholder="https://meet.google.com/…"></label>
+      <p class="pequeno suave">O envio automático pelo Google ainda não está ligado. Depois de ${r ? 'salvar' : 'convocar'}, a tela da reunião leva ao convite no Google Agenda.</p>`;
+  }
+  return `<p class="pequeno">Ao ${r ? 'salvar' : 'convocar'}, o Google cria a sala do Meet e envia o convite para ${plural(g.com_email, 'membro com e-mail cadastrado', 'membros com e-mail cadastrado')}.</p>
+    ${g.sem_email.length ? `<div class="aviso atencao pequeno">Não recebem, por falta de e-mail: ${esc(g.sem_email.join(', '))}. <a href="#/comite-membros">Cadastrar contatos</a></div>` : ''}`;
 }
 
 export async function telaReuniao(id) {
   const r = await api(`/api/comite/reunioes/${Number(id)}`);
+  convitesGoogle = r.google;
   const recarregar = () => telaReuniao(id);
   ui.tela.innerHTML = `
     <p class="pequeno"><a href="#/agenda">← Agenda</a></p>
     <h1>Reunião ${tipoReuniao(r.tipo).toLowerCase()}</h1>
-    <div class="linha" style="margin-bottom:10px">${selo(SITUACAO_REUNIAO[r.situacao])}</div>
-    <div class="cartao"><dl class="dados"><dt>Quando</dt><dd>${quando(r.quando)}</dd><dt>Local</dt><dd>${esc(r.local)}</dd>${r.convidados ? `<dt>Convidados</dt><dd>${esc(r.convidados)}</dd>` : ''}</dl>
+    <div class="linha" style="margin-bottom:10px">${selo(SITUACAO_REUNIAO[r.situacao])}${r.hibrida ? selo(['azul', 'Híbrida']) : ''}</div>
+    <div class="cartao"><dl class="dados"><dt>Quando</dt><dd>${quando(r.quando)}</dd><dt>Local</dt><dd>${esc(r.local)}</dd>${r.hibrida ? `<dt>Google Meet</dt><dd>${r.meet_link && r.situacao !== 'cancelada' ? `<a class="botao mini" href="${esc(r.meet_link)}" target="_blank" rel="noopener noreferrer">Entrar na sala</a>` : r.situacao === 'convocada' ? 'Sala ainda não criada' : '—'}</dd>` : ''}${r.convidados ? `<dt>Convidados</dt><dd>${esc(r.convidados)}</dd>` : ''}</dl>
       <div class="linha" style="margin-top:12px"><a class="botao claro mini" href="/api/comite/reunioes/${r.id}/agenda.ics" download>Pôr na minha agenda</a>
         ${r.pode.editar ? '<button type="button" class="botao claro mini" id="alterar">Alterar</button><button type="button" class="botao perigo mini" id="cancelar-reuniao">Cancelar reunião</button>' : ''}
         ${r.ata ? `<a class="botao mini" href="#/ata/${r.ata.id}">Abrir ${esc(r.ata.numero)}</a>` : ''}
         ${!r.ata && r.situacao === 'realizada' && r.pode.secretaria ? '<button type="button" class="botao mini" id="abrir-ata">Lavrar a ata</button>' : ''}</div></div>
-    ${r.chamar ? chamarHtml(r.chamar) : ''}
+    ${r.chamar ? chamarHtml(r.chamar, r.hibrida) : ''}
     <h2>Pauta</h2>
     ${r.pauta === null ? vazio('A pauta é mostrada a quem foi convocado.') : r.pauta.length ? `<ol class="cartao pauta">${r.pauta.map((i) => `<li>${esc(i)}</li>`).join('')}</ol>` : vazio('Sem itens na pauta.')}
     <h2>${r.pode.chamada ? 'Chamada' : 'Convocados'}</h2>
@@ -518,7 +624,7 @@ export async function telaReuniao(id) {
     ${r.situacao === 'realizada' ? `<div class="aviso ok">Com quórum: ${r.efetivos} membros efetivos presentes.</div>` : ''}
     ${r.pode.chamada ? chamadaHtml(r) : `<ul class="lista-simples cartao">${r.presencas.map((c) => `<li><span><b>${esc(c.nome)}</b><br><span class="pequeno suave">${esc(c.funcao_nome)}${c.substituindo ? ' · em substituição' : ''}</span></span>
       ${selo({ presente: ['verde', 'Presente'], justificado: ['ouro', 'Justificou'], ausente: ['vermelho', 'Faltou'], convocado: ['', 'Convocado'] }[c.situacao])}</li>`).join('')}</ul>`}`;
-  $('#alterar')?.addEventListener('click', () => formularioReuniao(r, [], recarregar));
+  $('#alterar')?.addEventListener('click', () => formularioReuniao(r, recarregar));
   $('#copiar-convocacao')?.addEventListener('click', async (ev) => {
     try {
       await navigator.clipboard.writeText(r.chamar.mensagem);
@@ -527,7 +633,14 @@ export async function telaReuniao(id) {
       $('#texto-convocacao').hidden = false;
     }
   });
-  $('#cancelar-reuniao')?.addEventListener('click', () => formulario('Cancelar reunião', '<p>Os convocados que ativaram os avisos serão avisados.</p>', 'Cancelar reunião', async () => {
+  $('#enviar-convite')?.addEventListener('click', async (ev) => {
+    ev.target.disabled = true;
+    ev.target.textContent = 'Enviando pelo Google…';
+    try { await api(`/api/comite/reunioes/${r.id}/convite`, { body: {} }); await recarregar(); } catch (e) { erroNaTela(e); ev.target.disabled = false; ev.target.textContent = 'Tentar de novo'; }
+  });
+  $('#informar-sala')?.addEventListener('click', () => formulario('Sala do Google Meet', `<label>Link da sala <input type="url" name="meet_link" required maxlength="120" value="${esc(r.meet_link || '')}" placeholder="https://meet.google.com/…"></label>
+    <p class="pequeno suave">O link aparece para os membros e entra na mensagem de convocação.</p>`, 'Guardar link', async (v) => { await api(`/api/comite/reunioes/${r.id}/sala`, { body: v }); await recarregar(); }));
+  $('#cancelar-reuniao')?.addEventListener('click', () => formulario('Cancelar reunião', `<p>Os convocados que ativaram os avisos serão avisados.${r.chamar?.enviado_em ? ' O Google também avisa o cancelamento a quem recebeu o convite.' : ''}</p>`, 'Cancelar reunião', async () => {
     await api(`/api/comite/reunioes/${r.id}`, { body: { cancelar: true } });
     await recarregar();
   }, { perigo: true }));
@@ -547,17 +660,32 @@ export async function telaReuniao(id) {
   }
 }
 
-// Chamar os membros: o convite abre no Google Agenda da própria pessoa, que salva e envia.
-const chamarHtml = (c) => `
+// Chamar os membros. Híbrida com a agenda ligada: o Google envia o convite com o Meet. Nos outros casos o
+// convite abre no Google Agenda da própria pessoa, que salva e envia.
+function chamarHtml(c, hibrida) {
+  const falhou = c.erro ? `<div class="aviso erro">${esc(c.erro)}</div>` : '';
+  const semEmail = c.sem_email.length ? `<p class="pequeno">Sem e-mail: ${esc(c.sem_email.join(', '))}. <a href="#/comite-membros">Cadastrar contatos</a></p>` : '';
+  const copiar = '<button type="button" class="botao claro" id="copiar-convocacao">Copiar convocação</button>';
+  const agenda = (rotulo) => `<a class="botao" href="${esc(c.google)}" target="_blank" rel="noopener noreferrer">${rotulo}</a>`;
+  let convite;
+  if (c.automatico) {
+    convite = `${falhou}${c.enviado_em ? `<div class="aviso ok">Convite com Google Meet enviado em ${fmtHora(c.enviado_em)}. Cada um responde na própria agenda.</div>` : c.erro ? '' : '<div class="aviso atencao">O convite com o Meet ainda não foi enviado.</div>'}
+      <div class="linha"><button type="button" class="botao ${c.enviado_em ? 'claro' : ''}" id="enviar-convite">${c.enviado_em ? 'Reenviar convite' : 'Enviar convite com Meet'}</button>${copiar}</div>
+      <p class="pequeno suave">Vai dia, hora, local e a sala; a pauta fica no portal.</p>`;
+  } else {
+    convite = `${falhou}<div class="linha">${agenda('Convidar pelo Google Agenda')}${hibrida ? '<button type="button" class="botao claro" id="informar-sala">Informar link do Meet</button>' : ''}${copiar}</div>
+      ${hibrida ? '<ol class="pequeno passos"><li>No Google Agenda, toque em <b>Adicionar videoconferência do Google Meet</b>.</li><li>Clique em <b>Salvar</b> e aceite <b>enviar</b> aos convidados.</li><li>Copie o link da sala e guarde aqui em <b>Informar link do Meet</b>.</li></ol>' : ''}
+      <p class="pequeno suave">${c.com_email ? `O convite abre com ${plural(c.com_email, 'e-mail já preenchido', 'e-mails já preenchidos')}. Confira a conta antes de salvar.` : 'Ninguém tem e-mail cadastrado: o evento abre sem convidados.'} A pauta fica no portal.</p>`;
+  }
+  return `
   <h2>Chamar os membros</h2>
   <div class="cartao">
-    <div class="linha"><a class="botao" href="${esc(c.google)}" target="_blank" rel="noopener noreferrer">Convidar pelo Google Agenda</a>
-      <button type="button" class="botao claro" id="copiar-convocacao">Copiar convocação</button></div>
-    <p class="pequeno suave">${c.com_email ? `O convite abre com ${plural(c.com_email, 'e-mail já preenchido', 'e-mails já preenchidos')}. Confira a conta, clique em Salvar e aceite enviar.` : 'Ninguém tem e-mail cadastrado: o evento abre sem convidados.'} Vai só dia, hora e local; a pauta fica no portal.</p>
-    ${c.sem_email.length ? `<p class="pequeno">Sem e-mail: ${esc(c.sem_email.join(', '))}. <a href="#/comite-membros">Cadastrar contatos</a></p>` : ''}
+    ${convite}
+    ${semEmail}
     <pre class="pre" id="texto-convocacao" hidden>${esc(c.mensagem)}</pre>
     <ul class="lista-simples">${c.pessoas.map((p) => `<li><span>${esc(p.nome)}</span>${p.whatsapp ? `<a class="botao claro mini" href="${esc(p.whatsapp)}" target="_blank" rel="noopener noreferrer">WhatsApp</a>` : '<span class="pequeno suave">sem WhatsApp</span>'}</li>`).join('')}</ul>
   </div>`;
+}
 
 function chamadaHtml(r) {
   const linha = (c, convocado) => `<li data-membro="${c.membro_id ?? c.id}"><span><b>${esc(c.nome)}</b><br><span class="pequeno suave">${esc(c.funcao_nome ?? c.funcao)}${convocado ? '' : ' · não convocado'}</span></span>
@@ -604,7 +732,7 @@ export async function telaAta(id) {
   const arquivada = a.situacao === 'arquivada';
   ui.tela.innerHTML = `
     <p class="pequeno"><a href="#/atas">← Atas</a></p>
-    <div class="linha entre"><h1>${esc(a.numero)}</h1>${arquivada ? '' : `<a class="botao claro" href="/api/comite/atas/${a.id}/pdf" target="_blank" rel="noopener">PDF</a>`}</div>
+    <div class="linha entre"><h1>${esc(a.numero)}</h1>${arquivada ? '' : `<button type="button" class="botao claro" data-abrir="/api/comite/atas/${a.id}/pdf" data-baixar="/api/comite/atas/${a.id}/pdf" data-nome="${esc(a.numero.replace('/', '-'))}.pdf">Ver PDF</button>`}</div>
     <div class="linha" style="margin-bottom:10px">${selo(SITUACAO_ATA[a.situacao])}<a class="pequeno" href="#/reuniao/${a.reuniao.id}">Reunião de ${quando(a.reuniao.quando)}</a>
       ${a.integra === true ? '<span class="selo verde">Conteúdo íntegro</span>' : ''}</div>
     ${a.integra === false ? '<div class="aviso erro">O texto guardado não confere com o que foi assinado. Não use esta ata e avise quem cuida do portal.</div>' : ''}

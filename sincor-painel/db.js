@@ -470,6 +470,28 @@ create table if not exists comite_registro (
   alvo text,
   criado_em timestamptz not null default now()
 );
+-- Análise dos documentos anexados e votação dos membros nas demandas de filiação.
+alter table comite_documentos add column if not exists analise text check (analise in ('ok','pendencia'));
+alter table comite_documentos add column if not exists analise_obs text;
+alter table comite_documentos add column if not exists analisado_por text;
+alter table comite_documentos add column if not exists analisado_em timestamptz;
+alter table comite_demandas add column if not exists votacao text not null default 'fechada' check (votacao in ('fechada','aberta','encerrada'));
+create table if not exists comite_demanda_votos (
+  demanda_id integer not null references comite_demandas(id) on delete cascade,
+  membro_id integer not null references comite_membros(id),
+  voto text not null check (voto in ('sim','nao','abstencao')),
+  comentario text,
+  nome text not null,
+  funcao text not null,
+  votado_em timestamptz not null default now(),
+  primary key (demanda_id, membro_id)
+);
+-- Reunião híbrida: sala do Google Meet e o convite enviado pelo Google Agenda.
+alter table comite_reunioes add column if not exists hibrida boolean not null default false;
+alter table comite_reunioes add column if not exists meet_link text;
+alter table comite_reunioes add column if not exists google_chave text;
+alter table comite_reunioes add column if not exists google_em timestamptz;
+alter table comite_reunioes add column if not exists google_erro text;
 `;
 
 let consultar; // (sql, params) => linhas

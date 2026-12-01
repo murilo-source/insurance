@@ -8,6 +8,8 @@ import { Erro, texto, soDigitos } from './validar.js';
 import { diaEm, agoraLocal } from './datas.js';
 import { avisarUsuario } from './avisos.js';
 import { desenharAta } from './comite-ata.js';
+import { desenharRelatorio } from './comite-relatorio.js';
+import { agendaLigada, pedirAgenda, MEET } from './agenda-google.js';
 import { COMPOSICAO } from './comite-composicao.js';
 import {
   FUNCOES, VAGAS, TITULARES, PRESIDE, SECRETARIA, PRAZOS, QUORUM, FALTAS_SEGUIDAS, FASES, PENALIDADES, ATOS,
@@ -23,8 +25,11 @@ const ARQUIVOS = {
   pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
   doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  odt: 'application/vnd.oasis.opendocument.text', eml: 'message/rfc822', mp3: 'audio/mpeg', m4a: 'audio/mp4', p7s: 'application/pkcs7-signature',
+  odt: 'application/vnd.oasis.opendocument.text', eml: 'message/rfc822', p7s: 'application/pkcs7-signature',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg',
 };
+// O que o leitor do portal abre na tela. O resto só se baixa.
+const LEGIVEIS = new Set(['pdf', 'jpg', 'jpeg', 'png', 'docx', 'xls', 'xlsx', 'mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus']);
 const ARQUIVO_MAXIMO = 20 * 1024 * 1024;
 
 const hoje = () => diaEm(new Date());
@@ -134,7 +139,7 @@ async function impedidoNaReuniao(membroId, reuniao) {
   return Boolean(r);
 }
 
-const DOCS = 'select id, peca, nome, tipo, tamanho, sha256, autor_nome, criado_em from comite_documentos';
+const DOCS = 'select id, peca, nome, tipo, tamanho, sha256, autor_nome, criado_em, analise, analise_obs, analisado_por, analisado_em from comite_documentos';
 const atosDe = async (campo, id) => (await q(`select * from comite_atos where ${campo} = $1 order by id`, [id]))
   .map((a) => ({ ...a, dados: json(a.dados, {}), nome: ATOS[a.tipo]?.nome || a.tipo, artigo: ATOS[a.tipo]?.artigo || null }));
 
@@ -331,8 +336,13 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
       [m.id],
     );
     const demandas = await q(
-      `select count(*)::int as n from comite_demandas where situacao in ('aberta','analise') and ($2 or responsavel_id = $1)`,
+      `select count(*)::int as n from comite_demandas where situacao in ('aberta','analise') and ($2 or responsavel_id = $1 or tipo = 'filiacao')`,
       [m.id, veTudo(m)],
+    );
+    const votar = m.funcao === 'juridico' ? [] : await q(
+      `select d.id, d.numero, d.assunto from comite_demandas d where d.votacao = 'aberta' and d.situacao in ('aberta','analise')
+         and not exists(select 1 from comite_demanda_votos v where v.demanda_id = d.id and v.membro_id = $1) order by d.id`,
+      [m.id],
     );
     let faltas = [];
     if (secretaria(m)) {
@@ -348,7 +358,8 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     res.json({
       eu: { nome: m.nome, funcao: `${FUNCOES[m.funcao]}${m.apoio ? ' · apoio à secretaria' : ''}` },
       pode: { lancar: secretaria(m) },
-      numeros: { em_andamento: processos.filter((p) => p.fase !== 'encerrado').length, vencidos: prazos.filter((p) => p.situacao === 'vencido').length, demandas: demandas[0].n, assinar: assinar.length },
+      numeros: { em_andamento: processos.filter((p) => p.fase !== 'encerrado').length, vencidos: prazos.filter((p) => p.situacao === 'vencido').length, demandas: demandas[0].n, assinar: assinar.length, votar: votar.length },
+      votar,
       fases: Object.entries(FASES).filter(([k]) => fases[k]).map(([k, nome]) => ({ fase: k, nome, n: fases[k] })),
       prazos: prazos.slice(0, 12).map((p) => ({ ...p, processo: numero.get(p.processo_id), responsavel: nomes.get(p.membro_id) || null })),
       assinar, faltas, quorum: QUORUM,
@@ -657,8 +668,13 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
   // ---------- Demandas ----------
   const SITUACOES = { aberta: 'Aberta', analise: 'Em análise', concluida: 'Concluída', cancelada: 'Cancelada' };
   const PARECERES = { favoravel: 'Favorável', desfavoravel: 'Desfavorável', orientacao: 'Orientação' };
+  // Só o pedido de filiação vai a voto (decisão do sindicato), e por isso todos os membros o enxergam.
+  const VOTAVEIS = ['filiacao'];
+  const VOTOS = { sim: 'Aprovo', nao: 'Não aprovo', abstencao: 'Abstenção' };
+  const encerradaDemanda = (d) => ['concluida', 'cancelada'].includes(d.situacao);
+  const podeAnalisar = (m, d) => secretaria(m) || preside(m) || d.responsavel_id === m.id;
   async function demandaDe(id, m) {
-    const [d] = await q('select * from comite_demandas where id = $1 and ($3 or responsavel_id = $2)', [idDe(id), m.id, veTudo(m)]);
+    const [d] = await q('select * from comite_demandas where id = $1 and ($3 or responsavel_id = $2 or tipo = any($4))', [idDe(id), m.id, veTudo(m), VOTAVEIS]);
     if (!d) throw new Erro(404, 'Demanda não encontrada.');
     return d;
   }
@@ -669,8 +685,9 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
   });
   app.get('/api/comite/demandas', membro(), async (req, res) => {
     const todos = await membros();
-    const linhas = await q(`select * from comite_demandas where $2 or responsavel_id = $1
-      order by (situacao in ('aberta','analise')) desc, prazo nulls last, id desc`, [req.membro.id, veTudo(req.membro)]);
+    const linhas = await q(`select d.*, (d.votacao = 'aberta' and not exists(select 1 from comite_demanda_votos v where v.demanda_id = d.id and v.membro_id = $1)) as falta_eu
+      from comite_demandas d where $2 or d.responsavel_id = $1 or d.tipo = any($3)
+      order by (d.situacao in ('aberta','analise')) desc, d.prazo nulls last, d.id desc`, [req.membro.id, veTudo(req.membro), VOTAVEIS]);
     res.json({
       pode_criar: secretaria(req.membro), tipos: TIPOS_DE_DEMANDA,
       efetivos: todos.filter((x) => x.ativo && x.usuario_ativo).map((x) => ({ id: x.id, nome: x.nome })),
@@ -707,12 +724,14 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     const d = await demandaDe(req.params.id, m);
     const todos = await membros();
     await anotar(req, 'abriu a demanda', d.numero);
+    const NOMES = { anotacao: 'Andamento', atribuicao: 'Responsável e prazo', parecer: 'Parecer', cancelamento: 'Cancelamento', analise: 'Análise de documento', votacao: 'Votação' };
     res.json({
       ...demandaPronta(d, todos),
-      atos: (await atosDe('demanda_id', d.id)).map((a) => ({ ...a, nome: { anotacao: 'Andamento', atribuicao: 'Responsável e prazo', parecer: 'Parecer', cancelamento: 'Cancelamento' }[a.tipo] || a.nome })),
+      ...(VOTAVEIS.includes(d.tipo) ? { voto: await quadroDeVotos(d, m) } : {}),
+      atos: (await atosDe('demanda_id', d.id)).map((a) => ({ ...a, nome: NOMES[a.tipo] || a.nome })),
       documentos: await q(`${DOCS} where demanda_id = $1 order by peca`, [d.id]),
       efetivos: todos.filter((x) => x.ativo && x.usuario_ativo).map((x) => ({ id: x.id, nome: x.nome })),
-      pode: { secretaria: secretaria(m), parecer: preside(m), anotar: veTudo(m) || d.responsavel_id === m.id },
+      pode: { secretaria: secretaria(m), parecer: preside(m), anotar: veTudo(m) || d.responsavel_id === m.id, analisar: !encerradaDemanda(d) && podeAnalisar(m, d) },
     });
   });
   app.post('/api/comite/demandas/:id/atos', membro(), async (req, res) => {
@@ -741,6 +760,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
       avisar = alvo.id;
     }
     if (tipo === 'parecer') {
+      if (VOTAVEIS.includes(d.tipo) && d.votacao !== 'encerrada') throw new Erro(409, 'Este pedido vai a voto: encerre a votação antes do parecer.');
       if (!PARECERES[b.parecer]) throw new Erro(422, 'Escolha o sentido do parecer.');
       dados.parecer = PARECERES[b.parecer];
       mudar = [`update comite_demandas set parecer = $2, parecer_texto = $3, situacao = 'concluida', concluida_em = $4 where id = $1`, [d.id, b.parecer, obs, hoje()]];
@@ -753,6 +773,126 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
       await anotar(req, `registrou: ${tipo}`, d.numero, db);
     });
     if (avisar) await avisarMembros([avisar], 'Uma demanda foi passada a você.', `/admin#/demanda/${d.id}`);
+    res.json({ ok: true });
+  });
+
+  // ---------- Votação da demanda ----------
+  async function quadroDeVotos(d, m) {
+    const votos = await q(
+      `select membro_id, voto, comentario, nome, funcao, votado_em from comite_demanda_votos where demanda_id = $1
+       order by array_position(array['presidente','vice','secretario','conselheiro','suplente','juridico'], funcao), nome`,
+      [d.id],
+    );
+    // O consultor jurídico não vota (art. 4º, § 1º).
+    const eleitores = (await ativos()).filter((x) => x.funcao !== 'juridico');
+    const contar = (v) => votos.filter((x) => x.voto === v).length;
+    const analises = await q('select analise from comite_documentos where demanda_id = $1', [d.id]);
+    const semAnalise = analises.filter((x) => !x.analise).length;
+    const impede = !analises.length ? 'Anexe os documentos do pedido.' : semAnalise ? `Falta analisar ${semAnalise === 1 ? '1 documento' : `${semAnalise} documentos`}.` : null;
+    return {
+      situacao: d.votacao, opcoes: VOTOS, impede,
+      pendencias: analises.filter((x) => x.analise === 'pendencia').length,
+      apuracao: { sim: contar('sim'), nao: contar('nao'), abstencao: contar('abstencao'), efetivos: votos.filter((x) => TITULARES.includes(x.funcao)).length, total: eleitores.length },
+      votos: votos.map((x) => ({ ...x, funcao_nome: FUNCOES[x.funcao] })),
+      faltam: eleitores.filter((x) => !votos.some((v) => v.membro_id === x.id)).map((x) => ({ nome: x.nome, funcao_nome: FUNCOES[x.funcao], acesso: Boolean(x.usuario_id) })),
+      meu: votos.find((x) => x.membro_id === m.id) || null,
+      pode: {
+        votar: d.votacao === 'aberta' && !encerradaDemanda(d) && m.funcao !== 'juridico', conduzir: !encerradaDemanda(d) && (secretaria(m) || preside(m)),
+        relatorio: d.votacao === 'encerrada' && (secretaria(m) || preside(m)),
+      },
+    };
+  }
+  const registrarNaDemanda = (db, req, demandaId, tipo, texto_, dados = {}) =>
+    db.q('insert into comite_atos (demanda_id, tipo, data, texto, dados, autor_id, autor_nome) values ($1,$2,$3,$4,$5,$6,$7)',
+      [demandaId, tipo, hoje(), texto_, JSON.stringify(dados), req.usuario.id, req.usuario.nome]);
+
+  app.post('/api/comite/demandas/:id/votacao', membro(), async (req, res) => {
+    const m = req.membro;
+    const d = await demandaDe(req.params.id, m);
+    if (!VOTAVEIS.includes(d.tipo)) throw new Erro(409, 'Só pedido de filiação vai a voto.');
+    if (!(secretaria(m) || preside(m))) throw new Erro(403, 'Quem abre e encerra a votação é a secretaria ou a presidência.');
+    if (encerradaDemanda(d)) throw new Erro(409, 'A demanda já foi encerrada.');
+    const quadro = await quadroDeVotos(d, m);
+    const abrir = req.body?.abrir === true;
+    if (abrir && d.votacao === 'aberta') throw new Erro(409, 'A votação já está aberta.');
+    if (abrir && quadro.impede) throw new Erro(409, quadro.impede);
+    if (!abrir && d.votacao !== 'aberta') throw new Erro(409, 'Não há votação aberta.');
+    const { sim, nao, abstencao } = quadro.apuracao;
+    await tx(async (db) => {
+      await db.q(`update comite_demandas set votacao = $2, situacao = 'analise' where id = $1`, [d.id, abrir ? 'aberta' : 'encerrada']);
+      // Ao encerrar, fica guardado quem tinha direito a voto e não votou (o relatório não muda se a composição mudar).
+      await registrarNaDemanda(db, req, d.id, 'votacao', abrir ? 'Votação aberta aos membros.' : `Votação encerrada: ${sim} pela aprovação, ${nao} contra, ${abstencao} em abstenção.`,
+        abrir ? {} : { naoVotaram: quadro.faltam.map(({ nome, funcao_nome }) => ({ nome, funcao_nome })) });
+      await anotar(req, abrir ? 'abriu a votação' : 'encerrou a votação', d.numero, db);
+    });
+    if (abrir) await avisarMembros((await ativos()).map((x) => x.id), 'Há uma votação aguardando o seu voto.', `/admin#/demanda/${d.id}`);
+    res.json({ ok: true });
+  });
+  // Cada um vota com o próprio acesso; a votação é aberta (todos veem quem votou em quê).
+  app.post('/api/comite/demandas/:id/voto', membro(), async (req, res) => {
+    const m = req.membro;
+    const d = await demandaDe(req.params.id, m);
+    if (d.votacao !== 'aberta' || encerradaDemanda(d)) throw new Erro(409, 'Esta votação não está aberta.');
+    if (m.funcao === 'juridico') throw new Erro(403, 'O consultor jurídico não vota.');
+    const voto = String(req.body?.voto ?? '');
+    if (!VOTOS[voto]) throw new Erro(422, 'Escolha o seu voto.');
+    const comentario = longo(req.body?.comentario, 1000) || null;
+    if (voto === 'nao' && (!comentario || comentario.length < 5)) throw new Erro(422, 'Ao não aprovar, escreva o motivo.');
+    await tx(async (db) => {
+      await db.q(
+        `insert into comite_demanda_votos (demanda_id, membro_id, voto, comentario, nome, funcao) values ($1,$2,$3,$4,$5,$6)
+         on conflict (demanda_id, membro_id) do update set voto = excluded.voto, comentario = excluded.comentario, votado_em = now()`,
+        [d.id, m.id, voto, comentario, m.nome, m.funcao],
+      );
+      await anotar(req, `votou (${VOTOS[voto]})`, d.numero, db);
+    });
+    res.json({ ok: true });
+  });
+  // Relatório da votação, para a Diretoria anexar ao processo do pedido.
+  app.get('/api/comite/demandas/:id/relatorio.pdf', membro(), async (req, res) => {
+    const m = req.membro;
+    const d = await demandaDe(req.params.id, m);
+    if (!VOTAVEIS.includes(d.tipo)) throw new Erro(409, 'Só pedido de filiação tem relatório de votação.');
+    if (!(secretaria(m) || preside(m))) throw new Erro(403, 'O relatório é gerado pela secretaria ou pela presidência.');
+    if (d.votacao !== 'encerrada') throw new Erro(409, 'O relatório sai depois de encerrada a votação.');
+    const todos = await membros();
+    const atos = await atosDe('demanda_id', d.id);
+    const ultimo = (filtro) => atos.filter(filtro).pop();
+    const abertura = ultimo((a) => a.tipo === 'votacao' && a.texto.startsWith('Votação aberta'));
+    const fim = ultimo((a) => a.tipo === 'votacao' && a.texto.startsWith('Votação encerrada'));
+    const quadro = await quadroDeVotos(d, m);
+    const documentos = (await q(`${DOCS} where demanda_id = $1 order by peca`, [d.id]))
+      .map((x) => ({ ...x, depois: new Date(x.criado_em) > new Date(fim.criado_em) }));
+    const assinam = ['presidente', 'secretario'].map((funcao) => ({ funcao_nome: FUNCOES[funcao], nome: todos.find((x) => x.ativo && x.funcao === funcao)?.nome || null }));
+    const pdf = await desenharRelatorio({
+      demanda: { ...demandaPronta(d, todos), parecer_por: ultimo((a) => a.tipo === 'parecer')?.autor_nome || null },
+      documentos,
+      votos: quadro.votos.map((v) => ({ ...v, voto_nome: VOTOS[v.voto] })),
+      naoVotaram: fim.dados.naoVotaram || quadro.faltam,
+      votacao: { aberta: abertura?.criado_em, encerrada: fim.criado_em, apuracao: quadro.apuracao, hoje: hoje() },
+      efetivos: quadro.apuracao.efetivos, assinam, geradoPor: req.usuario.nome,
+    });
+    await anotar(req, 'gerou o relatório para a Diretoria', d.numero);
+    const nome = `Relatorio-${d.numero.replace('/', '-')}.pdf`;
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `${req.query.baixar === '1' ? 'attachment' : 'inline'}; filename="${nome}"` });
+    res.send(pdf);
+  });
+  // Conferência de cada documento anexado ao pedido.
+  app.post('/api/comite/documentos/:id/analise', membro(), async (req, res) => {
+    const [doc] = await q('select id, nome, demanda_id from comite_documentos where id = $1', [idDe(req.params.id)]);
+    if (!doc?.demanda_id) throw new Erro(404, 'Documento de demanda não encontrado.');
+    const d = await demandaDe(doc.demanda_id, req.membro);
+    if (encerradaDemanda(d)) throw new Erro(409, 'A demanda já foi encerrada.');
+    if (!podeAnalisar(req.membro, d)) throw new Erro(403, 'A análise é da secretaria, da presidência ou do responsável pela demanda.');
+    const situacao = ['ok', 'pendencia'].includes(req.body?.situacao) ? req.body.situacao : null;
+    if (!situacao) throw new Erro(422, 'Diga se o documento está certo ou tem pendência.');
+    const obs = longo(req.body?.obs, 500) || null;
+    if (situacao === 'pendencia' && (!obs || obs.length < 5)) throw new Erro(422, 'Escreva qual é a pendência.');
+    await tx(async (db) => {
+      await db.q('update comite_documentos set analise = $2, analise_obs = $3, analisado_por = $4, analisado_em = now() where id = $1', [doc.id, situacao, obs, req.membro.nome]);
+      await registrarNaDemanda(db, req, d.id, 'analise', `${doc.nome}: ${situacao === 'ok' ? 'está certo' : 'com pendência'}${obs ? `. ${obs}` : '.'}`);
+      await anotar(req, `analisou documento (${situacao === 'ok' ? 'certo' : 'pendência'})`, d.numero, db);
+    });
     res.json({ ok: true });
   });
 
@@ -806,16 +946,35 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     });
     res.json({ ok: true });
   });
+  // Com ?ver=1 o arquivo abre no leitor do portal; sem isso, é baixado. As duas coisas ficam no registro.
+  // O áudio chega em pedaços (o iPhone exige), por isso a abertura entra no registro uma vez a cada 10 minutos.
+  const abertos = new Map();
   app.get('/api/comite/documentos/:id', membro(), async (req, res) => {
-    const [doc] = await q('select * from comite_documentos where id = $1', [idDe(req.params.id)]);
+    const [doc] = await q('select id, peca, nome, tipo, tamanho, processo_id, demanda_id, ata_id from comite_documentos where id = $1', [idDe(req.params.id)]);
     if (!doc) throw new Erro(404, 'Documento não encontrado.');
     const d = await dono(req.membro, { processo: doc.processo_id, demanda: doc.demanda_id, ata: doc.ata_id });
-    await anotar(req, `baixou a peça ${doc.peca}`, d.alvo);
+    const ler = req.query.ver === '1' && LEGIVEIS.has(doc.nome.toLowerCase().split('.').pop());
+    if (!ler) await anotar(req, `baixou a peça ${doc.peca}`, d.alvo);
+    else {
+      const chave = `${req.usuario.id}|${doc.id}`;
+      if (!(Date.now() - abertos.get(chave) < 10 * 60_000)) {
+        abertos.set(chave, Date.now());
+        await anotar(req, `abriu a peça ${doc.peca}`, d.alvo);
+      }
+    }
     res.set({
-      'Content-Type': doc.tipo,
-      'Content-Disposition': `attachment; filename="${doc.nome.normalize('NFD').replace(/[^\w. ()-]/g, '')}"; filename*=UTF-8''${encodeURIComponent(doc.nome)}`,
+      'Content-Type': doc.tipo, 'Accept-Ranges': 'bytes',
+      'Content-Disposition': `${ler ? 'inline' : 'attachment'}; filename="${doc.nome.normalize('NFD').replace(/[^\w. ()-]/g, '')}"; filename*=UTF-8''${encodeURIComponent(doc.nome)}`,
     });
-    res.send(Buffer.from(doc.conteudo));
+    const pedido = ler ? req.range(doc.tamanho) : undefined;
+    if (pedido === -1) return res.status(416).set('Content-Range', `bytes */${doc.tamanho}`).end();
+    const faixa = Array.isArray(pedido) && pedido.type === 'bytes' && pedido.length === 1 ? pedido[0] : null;
+    const [{ parte }] = faixa
+      ? await q('select substring(conteudo from $2::int for $3::int) as parte from comite_documentos where id = $1', [doc.id, faixa.start + 1, faixa.end - faixa.start + 1])
+      : await q('select conteudo as parte from comite_documentos where id = $1', [doc.id]);
+    if (faixa) res.status(206).set('Content-Range', `bytes ${faixa.start}-${faixa.end}/${doc.tamanho}`);
+    res.set('Content-Length', String(parte.length));
+    res.end(Buffer.from(parte));
   });
   app.get('/api/comite/registro', membro('secretaria'), async (req, res) => {
     // Sempre de um processo por vez: um registro geral mostraria os processos em que a pessoa está impedida.
@@ -839,7 +998,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     const reunioes = [];
     for (const r of linhas) {
       const pauta = await pautaPara(m, r, await convocadoEm(r.id, m.id));
-      reunioes.push({ id: r.id, tipo: r.tipo, quando: r.quando, local: r.local, situacao: r.situacao, itens: pauta?.length ?? null, ata: atas.find((a) => a.reuniao_id === r.id) || null });
+      reunioes.push({ id: r.id, tipo: r.tipo, quando: r.quando, local: r.local, hibrida: r.hibrida, situacao: r.situacao, itens: pauta?.length ?? null, ata: atas.find((a) => a.reuniao_id === r.id) || null });
     }
     const processos = await visiveis(m);
     const prazos = processos.length
@@ -847,8 +1006,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
         .map((x) => ({ ...prazoPronto(x), processo: processos.find((p) => p.id === x.processo_id).numero }))
       : [];
     res.json({
-      pode_criar: secretaria(m), reunioes, prazos,
-      membros: (await ativos()).map((x) => ({ id: x.id, nome: x.nome, funcao: FUNCOES[x.funcao], titular: veTudo(x) })),
+      pode_criar: secretaria(m), reunioes, prazos, google: secretaria(m) ? await situacaoDoConvite() : null,
     });
   });
 
@@ -860,44 +1018,118 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
       local: texto(b.local, 160),
       pauta: JSON.stringify(pautaDe(b.pauta)),
       convidados: texto(b.convidados, 300) || null,
+      hibrida: b.hibrida === true || b.hibrida === 'on',
     };
     if (d.local.length < 3) throw new Erro(422, 'Informe o local.');
+    // Sala criada à mão: só endereço do Google Meet.
+    const sala = texto(b.meet_link, 120).split('?')[0].replace(/\/$/, '');
+    if (d.hibrida && sala && !MEET.test(sala)) throw new Erro(422, 'O link da sala precisa ser como https://meet.google.com/abc-defg-hij');
+    d.meet_link = d.hibrida ? sala || null : null;
     return d;
   }
   app.post('/api/comite/reunioes', membro('secretaria'), async (req, res) => {
     const d = await lerReuniao(req.body ?? {});
-    const extras = lista(req.body?.extras).concat(typeof req.body?.extras === 'string' ? [req.body.extras] : []).map(idDe);
-    // Efetivos e quem apoia são sempre convocados; suplentes e consultor, quando marcados.
-    const ids = (await ativos()).filter((x) => veTudo(x) || extras.includes(x.id)).map((x) => x.id);
+    // A convocação vai sempre para todos os membros ativos, efetivos e suplentes.
+    const ids = (await ativos()).map((x) => x.id);
     const nova = await tx(async (db) => {
-      const [r] = await db.q('insert into comite_reunioes (tipo, quando, local, pauta, convidados, criado_por) values ($1,$2,$3,$4,$5,$6) returning id',
-        [d.tipo, d.quando, d.local, d.pauta, d.convidados, req.usuario.id]);
+      const [r] = await db.q('insert into comite_reunioes (tipo, quando, local, pauta, convidados, criado_por, hibrida, meet_link) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id',
+        [d.tipo, d.quando, d.local, d.pauta, d.convidados, req.usuario.id, d.hibrida, d.meet_link]);
       for (const id of ids) await db.q('insert into comite_presencas (reuniao_id, membro_id) values ($1,$2)', [r.id, id]);
       await anotar(req, 'convocou reunião', dataCurta(d.quando), db);
       return r;
     });
-    await avisarMembros(ids.filter((i) => i !== req.membro.id), `Reunião convocada para ${dataCurta(d.quando)} às ${d.quando.slice(11, 16)}.`, `/admin#/reuniao/${nova.id}`);
-    res.json(nova);
+    // Híbrida com a agenda ligada: o Google cria a sala e envia o convite na hora. Se falhar, a reunião fica convocada.
+    const envio = d.hibrida && agendaLigada() ? await enviarConvite(req, nova.id) : null;
+    await avisarMembros(ids.filter((i) => i !== req.membro.id), `Reunião ${d.hibrida ? 'híbrida ' : ''}convocada para ${dataCurta(d.quando)} às ${d.quando.slice(11, 16)}. Confirme a sua presença.`, `/admin#/reuniao/${nova.id}`);
+    res.json({ ...nova, convite: envio });
   });
-  // O convite leva dia, hora e local. A pauta é sigilosa e fica no portal.
+  // O convite leva dia, hora, local e, na híbrida, a sala do Meet. A pauta é sigilosa e fica no portal.
+  const TITULO_CONVITE = 'Reunião do Comitê de Ética do SINCOR-GO';
+  const emailDe = (x) => x.contato_email || x.email || null;
+  const fimDe = (quando) => {
+    const [h, min] = quando.slice(11, 16).split(':').map(Number);
+    return `${quando.slice(0, 10)}T${String(Math.min(h + 2, 23)).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+  };
+  const mensagemDe = (r) => [
+    'Convocação · Comitê de Ética do SINCOR-GO', '',
+    `Reunião ${r.tipo === 'ordinaria' ? 'ordinária' : 'extraordinária'}${r.hibrida ? ' híbrida' : ''} em ${dataCurta(r.quando)} às ${r.quando.slice(11, 16)}.`,
+    `Local: ${r.local}.`,
+    ...(r.hibrida ? [r.meet_link ? `Participação a distância pelo Google Meet: ${r.meet_link}` : 'Participação a distância pelo Google Meet (o link vai no convite da agenda).'] : []),
+    '', 'Sessão fechada e confidencial. Por favor, confirme a sua presença.',
+  ].join('\n');
+  const paraConvidar = async (reuniaoId) => {
+    const chamados = (await q('select membro_id from comite_presencas where reuniao_id = $1', [reuniaoId])).map((c) => c.membro_id);
+    return (await ativos()).filter((x) => chamados.includes(x.id));
+  };
+  async function situacaoDoConvite() {
+    const todos = await ativos();
+    return { ligada: agendaLigada(), com_email: todos.filter(emailDe).length, sem_email: todos.filter((x) => !emailDe(x)).map((x) => x.nome) };
+  }
+  // Cria (ou atualiza) o evento no Google, que manda o convite a quem tem e-mail cadastrado.
+  async function enviarConvite(req, reuniaoId) {
+    const r = await reuniaoDe(reuniaoId);
+    const lista = await paraConvidar(r.id);
+    const emails = [...new Set(lista.map(emailDe).filter(Boolean).map((e) => e.toLowerCase()))];
+    const sem_email = lista.filter((x) => !emailDe(x)).map((x) => x.nome);
+    const chave = r.google_chave || crypto.randomUUID();
+    try {
+      if (!emails.length) throw new Error('Nenhum membro tem e-mail cadastrado.');
+      // A chave fica guardada antes do pedido: se a resposta se perder, o reenvio atualiza o mesmo evento.
+      await q('update comite_reunioes set google_chave = $2 where id = $1', [r.id, chave]);
+      const g = await pedirAgenda({
+        acao: 'convidar', reuniao: chave, titulo: TITULO_CONVITE, local: r.local, inicio: r.quando, fim: fimDe(r.quando), convidados: emails,
+        descricao: mensagemDe({ ...r, meet_link: null }).replace(' (o link vai no convite da agenda)', ''),
+      });
+      const sala = MEET.test(g.meet || '') ? g.meet : null;
+      await q('update comite_reunioes set meet_link = coalesce($2, meet_link), google_em = now(), google_erro = $3 where id = $1',
+        [r.id, sala, sala ? null : 'O convite saiu, mas o Google não devolveu a sala do Meet. Reenvie em instantes.']);
+      await anotar(req, `enviou o convite pelo Google Agenda (${emails.length} e-mails)`, dataCurta(r.quando));
+      return { enviado: true, convidados: emails.length, sem_email };
+    } catch (e) {
+      await q('update comite_reunioes set google_erro = $2 where id = $1', [r.id, String(e.message).slice(0, 300)]);
+      return { enviado: false, erro: e.message, sem_email };
+    }
+  }
+  // Tira o evento da agenda de todos (reunião cancelada ou que deixou de ser híbrida).
+  async function retirarConvite(req, r) {
+    if (!r.google_chave) return;
+    try {
+      if (!agendaLigada()) throw new Error('A agenda do Google não está ligada.');
+      await pedirAgenda({ acao: 'cancelar', reuniao: r.google_chave });
+      await q('update comite_reunioes set google_chave = null, google_em = null, google_erro = null where id = $1', [r.id]);
+      await anotar(req, 'retirou o convite do Google Agenda', dataCurta(r.quando));
+    } catch (e) {
+      await q('update comite_reunioes set google_erro = $2 where id = $1', [r.id, `O convite continua na agenda de todos: apague o evento no Google Agenda. (${e.message})`.slice(0, 300)]);
+    }
+  }
+  app.post('/api/comite/reunioes/:id/convite', membro('secretaria'), limite(20), async (req, res) => {
+    const r = await reuniaoDe(req.params.id);
+    if (r.situacao !== 'convocada') throw new Erro(409, 'Só dá para convidar para reunião que ainda não aconteceu.');
+    if (!r.hibrida) throw new Erro(409, 'Marque a reunião como híbrida para enviar o convite com o Meet.');
+    if (!agendaLigada()) throw new Erro(409, 'O envio automático pelo Google ainda não está ligado.');
+    res.json(await enviarConvite(req, r.id));
+  });
+  // Sala criada à mão (enquanto o envio automático não está ligado).
+  app.post('/api/comite/reunioes/:id/sala', membro('secretaria'), async (req, res) => {
+    const r = await reuniaoDe(req.params.id);
+    if (r.situacao !== 'convocada' || !r.hibrida) throw new Erro(409, 'Esta reunião não recebe sala do Meet.');
+    const sala = texto(req.body?.meet_link, 120).split('?')[0].replace(/\/$/, '');
+    if (!MEET.test(sala)) throw new Erro(422, 'O link da sala precisa ser como https://meet.google.com/abc-defg-hij');
+    await q('update comite_reunioes set meet_link = $2 where id = $1', [r.id, sala]);
+    await anotar(req, 'informou a sala do Meet', dataCurta(r.quando));
+    res.json({ ok: true });
+  });
   async function convite(r, ids) {
     const lista = (await ativos()).filter((x) => ids.includes(x.id));
-    const titulo = 'Reunião do Comitê de Ética do SINCOR-GO';
-    const mensagem = [
-      'Convocação · Comitê de Ética do SINCOR-GO', '',
-      `Reunião ${r.tipo === 'ordinaria' ? 'ordinária' : 'extraordinária'} em ${dataCurta(r.quando)} às ${r.quando.slice(11, 16)}.`,
-      `Local: ${r.local}.`, '', 'Sessão fechada e confidencial. Por favor, confirme a sua presença.',
-    ].join('\n');
+    const mensagem = mensagemDe(r);
     const carimbo = (v) => `${v.replace(/[-:]/g, '')}00`;
-    const [h, min] = r.quando.slice(11, 16).split(':').map(Number);
-    const fim = `${r.quando.slice(0, 10)}T${String(Math.min(h + 2, 23)).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
-    const email = (x) => x.contato_email || x.email || null;
-    const emails = [...new Set(lista.map(email).filter(Boolean))];
-    const google = new URLSearchParams({ action: 'TEMPLATE', text: titulo, dates: `${carimbo(r.quando)}/${carimbo(fim)}`, ctz: 'America/Sao_Paulo', location: r.local, details: mensagem });
+    const emails = [...new Set(lista.map(emailDe).filter(Boolean))];
+    const google = new URLSearchParams({ action: 'TEMPLATE', text: TITULO_CONVITE, dates: `${carimbo(r.quando)}/${carimbo(fimDe(r.quando))}`, ctz: 'America/Sao_Paulo', location: r.local, details: mensagem });
     if (emails.length) google.set('add', emails.join(','));
     return {
       mensagem, google: `https://calendar.google.com/calendar/render?${google}`, com_email: emails.length,
-      sem_email: lista.filter((x) => !email(x)).map((x) => x.nome),
+      automatico: r.hibrida && agendaLigada(), enviado_em: r.google_em, erro: r.google_erro,
+      sem_email: lista.filter((x) => !emailDe(x)).map((x) => x.nome),
       pessoas: lista.map((x) => ({ nome: x.nome, whatsapp: x.telefone ? `https://wa.me/55${x.telefone}?text=${encodeURIComponent(mensagem)}` : null })),
     };
   }
@@ -920,6 +1152,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
       fora: (await ativos()).filter((x) => !presencas.some((c) => c.membro_id === x.id)).map((x) => ({ id: x.id, nome: x.nome, funcao: FUNCOES[x.funcao] })),
       efetivos, quorum: QUORUM, ata: ata || null,
       chamar: secretaria(m) && r.situacao === 'convocada' ? await convite(r, presencas.map((c) => c.membro_id)) : null,
+      google_chave: undefined, google_erro: undefined, google: secretaria(m) ? await situacaoDoConvite() : null,
       pode: { secretaria: secretaria(m), chamada: secretaria(m) && r.situacao !== 'cancelada' && !ata && r.quando.slice(0, 10) <= hoje(), editar: secretaria(m) && r.situacao === 'convocada' },
     });
   });
@@ -930,16 +1163,23 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     if (req.body?.cancelar === true) {
       await q(`update comite_reunioes set situacao = 'cancelada' where id = $1`, [r.id]);
       await anotar(req, 'cancelou reunião', dataCurta(r.quando));
+      await retirarConvite(req, r);
       await avisarMembros(chamados, `A reunião de ${dataCurta(r.quando)} foi cancelada.`, `/admin#/reuniao/${r.id}`);
       return res.json({ ok: true });
     }
     const d = await lerReuniao(req.body ?? {});
     // Quem está impedido em um item não lê a pauta inteira, então também não a reescreve.
     if (await impedidoNaReuniao(req.membro.id, r)) d.pauta = r.pauta;
-    await q('update comite_reunioes set tipo=$2, quando=$3, local=$4, pauta=$5, convidados=$6 where id=$1', [r.id, d.tipo, d.quando, d.local, d.pauta, d.convidados]);
+    // Sem link novo no formulário, a sala que já existe continua.
+    const sala = d.hibrida ? d.meet_link || r.meet_link : null;
+    await q('update comite_reunioes set tipo=$2, quando=$3, local=$4, pauta=$5, convidados=$6, hibrida=$7, meet_link=$8 where id=$1',
+      [r.id, d.tipo, d.quando, d.local, d.pauta, d.convidados, d.hibrida, sala]);
     await anotar(req, 'alterou reunião', dataCurta(d.quando));
+    let envio = null;
+    if (!d.hibrida) await retirarConvite(req, r);
+    else if (agendaLigada() && (!r.hibrida || !r.google_em || d.quando !== r.quando || d.local !== r.local || d.tipo !== r.tipo)) envio = await enviarConvite(req, r.id);
     if (d.quando !== r.quando || d.local !== r.local) await avisarMembros(chamados, `A reunião mudou: ${dataCurta(d.quando)} às ${d.quando.slice(11, 16)}.`, `/admin#/reuniao/${r.id}`);
-    res.json({ ok: true });
+    res.json({ ok: true, convite: envio });
   });
   // Chamada: marca quem veio. Com menos de três efetivos a reunião fica "sem quórum" (art. 4º, § 2º).
   app.post('/api/comite/reunioes/:id/chamada', membro('secretaria'), async (req, res) => {
@@ -957,8 +1197,12 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     if (substitutos > titularesFora) throw new Erro(422, 'Há mais suplentes substituindo do que efetivos ausentes.');
     const efetivos = marcados.filter((x) => x.situacao === 'presente' && (eTitular(x.membro) || (x.substituindo && x.membro.funcao === 'suplente'))).length;
     const situacao = efetivos >= QUORUM ? 'realizada' : 'sem_quorum';
+    // Quem foi convocado e ficou sem marcação continua na lista, como convocado.
+    const semMarca = (await q('select membro_id from comite_presencas where reuniao_id = $1', [r.id]))
+      .map((c) => c.membro_id).filter((i) => !marcados.some((x) => x.membro.id === i));
     await tx(async (db) => {
       await db.q('delete from comite_presencas where reuniao_id = $1', [r.id]);
+      for (const i of semMarca) await db.q('insert into comite_presencas (reuniao_id, membro_id) values ($1,$2)', [r.id, i]);
       for (const x of marcados) {
         await db.q('insert into comite_presencas (reuniao_id, membro_id, situacao, substituindo) values ($1,$2,$3,$4)',
           [r.id, x.membro.id, x.situacao, x.substituindo && x.membro.funcao === 'suplente' && x.situacao === 'presente']);
@@ -981,6 +1225,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
       `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
       `DTSTART;TZID=America/Sao_Paulo:${carimbo(r.quando)}00`, `DTEND;TZID=America/Sao_Paulo:${carimbo(fim)}00`,
       `SUMMARY:${r.situacao === 'cancelada' ? 'CANCELADA: ' : ''}Reunião do Comitê de Ética`, `LOCATION:${limpo(r.local)}`,
+      ...(r.hibrida && r.meet_link ? [`DESCRIPTION:Participação pelo Google Meet: ${r.meet_link}`, `URL:${r.meet_link}`] : []),
       'BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY', 'DESCRIPTION:Reunião do Comitê de Ética amanhã', 'END:VALARM',
       'END:VEVENT', 'END:VCALENDAR', '',
     ].join('\r\n'));

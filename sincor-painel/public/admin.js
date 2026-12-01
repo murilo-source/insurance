@@ -131,7 +131,7 @@ function telaPortal() {
     api('/api/comite/painel').then(({ numeros: n }) => {
       const aviso = $('[data-modulo="comite"] em');
       if (!aviso) return;
-      const partes = [n.assinar && `${n.assinar} ${n.assinar === 1 ? 'ata' : 'atas'} para assinar`, n.vencidos && `${n.vencidos} ${n.vencidos === 1 ? 'prazo vencido' : 'prazos vencidos'}`].filter(Boolean);
+      const partes = [n.votar && `${n.votar} ${n.votar === 1 ? 'voto pendente' : 'votos pendentes'}`, n.assinar && `${n.assinar} ${n.assinar === 1 ? 'ata' : 'atas'} para assinar`, n.vencidos && `${n.vencidos} ${n.vencidos === 1 ? 'prazo vencido' : 'prazos vencidos'}`].filter(Boolean);
       aviso.textContent = partes.join(' · ');
       aviso.hidden = !partes.length;
     }).catch(() => {});

@@ -1,6 +1,7 @@
 // Comitê de Ética de ponta a ponta: acesso, rito do Regimento e assinatura de ata.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 
 process.env.DADOS = 'memoria';
 process.env.EMAIL_AUTOMATICO = '0';
@@ -229,6 +230,44 @@ test('documentos: numeração das peças e acesso', async () => {
   assert.equal((await chamar(c.admin, `/api/comite/documentos/${d.documentos[0].id}`)).status, 403);
 });
 
+test('leitor: abre no portal, entrega o áudio em pedaços, registra e respeita o acesso', async () => {
+  const gravacao = Buffer.from('0123456789abcdef');
+  await ok(chamar(c.sec, `/api/comite/documentos?processo=${ped}&nome=audiencia.opus`, null, 'POST', gravacao));
+  await ok(chamar(c.sec, `/api/comite/documentos?processo=${ped}&nome=oficio.eml`, null, 'POST', Buffer.from('assunto')));
+  const d = await ok(chamar(c.sec, `/api/comite/processos/${ped}`));
+  const [som, email] = ['audiencia.opus', 'oficio.eml'].map((nome) => d.documentos.find((x) => x.nome === nome));
+  const pedir = (doc, faixa, quem = c.vice) => fetch(`${base}/api/comite/documentos/${doc.id}?ver=1`, { headers: { Cookie: quem, ...(faixa ? { Range: faixa } : {}) } });
+  const registros = async () => (await ok(chamar(c.sec, `/api/comite/registro?alvo=${encodeURIComponent(d.numero)}`))).map((r) => r.acao);
+  const antes = (await registros()).length;
+
+  const inteiro = await pedir(som);
+  assert.equal(inteiro.status, 200);
+  assert.match(inteiro.headers.get('content-disposition'), /^inline/);
+  assert.equal(inteiro.headers.get('content-type'), 'audio/ogg');
+  assert.equal(inteiro.headers.get('accept-ranges'), 'bytes');
+  assert.equal(await inteiro.text(), gravacao.toString());
+
+  for (const [faixa, trecho, intervalo] of [['bytes=0-1', '01', '0-1'], ['bytes=10-', 'abcdef', '10-15'], ['bytes=-3', 'def', '13-15']]) {
+    const r = await pedir(som, faixa);
+    assert.equal(r.status, 206, faixa);
+    assert.equal(r.headers.get('content-range'), `bytes ${intervalo}/16`);
+    assert.equal(await r.text(), trecho);
+  }
+  assert.equal((await pedir(som, 'bytes=99-')).status, 416);
+  const novos = (await registros()).slice(0, (await registros()).length - antes);
+  assert.deepEqual(novos, [`abriu a peça ${som.peca}`], 'os pedaços não enchem o registro');
+
+  // O que o leitor não abre sai sempre como arquivo para baixar.
+  assert.match((await pedir(email)).headers.get('content-disposition'), /^attachment/);
+  assert.equal((await registros())[0], `baixou a peça ${email.peca}`);
+  assert.equal((await pedir(som, null, c.cons2)).status, 404);
+  assert.equal((await pedir(som, null, c.admin)).status, 403);
+
+  for (const arquivo of ['pdfjs/pdf.min.mjs', 'pdfjs/pdf.worker.min.mjs', 'pdfjs/wasm/jbig2.wasm', 'jszip/jszip.min.js', 'docx/docx-preview.min.js', 'xlsx/xlsx.full.min.js']) {
+    assert.equal((await fetch(`${base}/vendor/leitor/${arquivo}`)).status, 200, arquivo);
+  }
+});
+
 test('ata: minuta, campos em branco, assinatura com senha, reabertura e integridade', async () => {
   const nova = await ok(chamar(c.sec, '/api/comite/atas', { reuniao_id: reuniao }));
   const url = `/api/comite/atas/${nova.id}`;
@@ -347,6 +386,8 @@ test('convocação: Google Agenda com os e-mails, WhatsApp, e a pauta fica de fo
   await ok(chamar(c.sec, `/api/comite/membros/${id.cons1}/contato`, { email: 'caio@exemplo.test', telefone: '(62) 99999-0000' }));
   const r = await ok(chamar(c.sec, '/api/comite/reunioes', { tipo: 'ordinaria', quando: `${futuro}T09:00`, local: 'Sede do SINCOR-GO', pauta: 'Assunto reservado de teste' }));
   const d = await ok(chamar(c.sec, `/api/comite/reunioes/${r.id}`));
+  assert.equal(d.chamar.pessoas.length, 14, 'todos os membros ativos são convocados, suplentes também');
+  assert.ok(d.presencas.some((x) => x.funcao === 'suplente' && !x.substituindo));
   const url = new URL(d.chamar.google);
   assert.equal(url.host, 'calendar.google.com');
   assert.equal(url.searchParams.get('dates'), `${futuro.replace(/-/g, '')}T090000/${futuro.replace(/-/g, '')}T110000`);
@@ -355,6 +396,8 @@ test('convocação: Google Agenda com os e-mails, WhatsApp, e a pauta fica de fo
   const pessoa = d.chamar.pessoas.find((x) => x.nome.startsWith('Carlos'));
   assert.match(pessoa.whatsapp, /^https:\/\/wa\.me\/5562999990000\?text=/);
   assert.equal((await ok(chamar(c.cons2, `/api/comite/reunioes/${r.id}`))).chamar, null);
+  // O suplente convocado lê a pauta (com o que não pode ver reservado) e continua na lista se a chamada não o marcar.
+  assert.deepEqual((await ok(chamar(c.sup, `/api/comite/reunioes/${r.id}`))).pauta, ['Assunto reservado de teste']);
 });
 
 test('ata pronta e arquivo geral', async () => {
@@ -379,11 +422,141 @@ test('ata pronta e arquivo geral', async () => {
   assert.equal((await ok(chamar(c.sec, '/api/comite/arquivo'))).documentos.length, 1);
 });
 
+test('filiação: documentos analisados, voto de cada membro e parecer só depois', async () => {
+  const dem = await ok(chamar(c.sec, '/api/comite/demandas', { tipo: 'filiacao', solicitante: 'Corretora Fictícia', assunto: 'Pedido de filiação', recebida_em: ha(2) }));
+  const url = `/api/comite/demandas/${dem.id}`;
+  // Todo membro enxerga o pedido que vai a voto, mesmo sem ser responsável.
+  let d = await ok(chamar(c.sup, url));
+  assert.equal(d.voto.situacao, 'fechada');
+  assert.equal(d.pode.analisar, false);
+  assert.equal((await chamar(c.sec, `${url}/votacao`, { abrir: true })).status, 409, 'sem documento não abre');
+  await ok(chamar(c.sec, `/api/comite/documentos?demanda=${dem.id}&nome=contrato-social.pdf`, null, 'POST', Buffer.from('%PDF contrato')));
+  assert.equal((await chamar(c.sec, `${url}/votacao`, { abrir: true })).status, 409, 'documento sem análise não abre');
+  const doc = (await ok(chamar(c.sec, url))).documentos[0];
+  const analise = `/api/comite/documentos/${doc.id}/analise`;
+  assert.equal((await chamar(c.sup, analise, { situacao: 'ok' })).status, 403);
+  assert.equal((await chamar(c.sec, analise, { situacao: 'pendencia' })).status, 422, 'pendência pede motivo');
+  await ok(chamar(c.sec, analise, { situacao: 'pendencia', obs: 'Falta a última alteração' }));
+  d = await ok(chamar(c.sec, url));
+  assert.deepEqual([d.documentos[0].analise, d.voto.pendencias, d.voto.impede], ['pendencia', 1, null]);
+  await ok(chamar(c.sec, analise, { situacao: 'ok' }));
+  assert.equal((await chamar(c.sup, `${url}/voto`, { voto: 'sim' })).status, 409, 'ainda não abriu');
+  assert.equal((await chamar(c.sup, `${url}/votacao`, { abrir: true })).status, 403);
+  await ok(chamar(c.sec, `${url}/votacao`, { abrir: true }));
+  assert.equal((await chamar(c.sec, `${url}/atos`, { tipo: 'parecer', parecer: 'favoravel', texto: 'Antes da hora' })).status, 403, 'secretário não dá parecer');
+  assert.equal((await chamar(c.pres, `${url}/atos`, { tipo: 'parecer', parecer: 'favoravel', texto: 'Antes da hora' })).status, 409);
+  assert.equal((await ok(chamar(c.sup, '/api/comite/painel'))).numeros.votar >= 1, true);
+  await ok(chamar(c.pres, `${url}/voto`, { voto: 'sim' }));
+  assert.equal((await chamar(c.sup, `${url}/voto`, { voto: 'nao' })).status, 422, 'quem reprova explica');
+  await ok(chamar(c.sup, `${url}/voto`, { voto: 'nao', comentario: 'Documentação incompleta' }));
+  await ok(chamar(c.sup, `${url}/voto`, { voto: 'abstencao' }));
+  await ok(chamar(c.sec, `${url}/voto`, { voto: 'sim' }));
+  d = await ok(chamar(c.cons1, url));
+  assert.deepEqual([d.voto.apuracao.sim, d.voto.apuracao.nao, d.voto.apuracao.abstencao, d.voto.votos.length], [2, 0, 1, 3], 'trocar o voto não duplica');
+  assert.ok(d.voto.faltam.some((x) => !x.acesso), 'mostra quem ainda não entra no portal');
+  assert.equal(d.voto.pode.votar, true);
+  assert.equal((await chamar(c.cons1, `${url}/votacao`, { abrir: false })).status, 403);
+  assert.equal((await chamar(c.sec, `${url}/relatorio.pdf`)).status, 409, 'o relatório só sai depois de encerrada');
+  await ok(chamar(c.sec, `${url}/votacao`, { abrir: false }));
+  assert.equal((await chamar(c.cons1, `${url}/voto`, { voto: 'sim' })).status, 409, 'encerrada');
+  assert.equal((await chamar(c.cons1, `${url}/relatorio.pdf`)).status, 403);
+  assert.equal((await ok(chamar(c.sec, url))).voto.pode.relatorio, true);
+  const relatorio = await chamar(c.sec, `${url}/relatorio.pdf`);
+  assert.deepEqual([relatorio.status, relatorio.tipo, relatorio.json.subarray(0, 4).toString()], [200, 'application/pdf', '%PDF']);
+  const anexo = await fetch(`${base}${url}/relatorio.pdf?baixar=1`, { headers: { Cookie: c.sec } });
+  assert.match(anexo.headers.get('content-disposition'), /^attachment; filename="Relatorio-DEM-\d{3}-\d{4}\.pdf"$/);
+  await ok(chamar(c.pres, `${url}/atos`, { tipo: 'parecer', parecer: 'favoravel', texto: 'Aprovado pela maioria dos votos' }));
+  assert.equal((await chamar(c.pres, `${url}/relatorio.pdf`)).status, 200, 'continua disponível depois do parecer');
+  assert.equal((await chamar(c.sec, analise, { situacao: 'ok' })).status, 409);
+  assert.equal((await chamar(c.sec, `${url}/votacao`, { abrir: true })).status, 409);
+  // Demanda que não vai a voto continua reservada.
+  const rc = await ok(chamar(c.sec, '/api/comite/demandas', { tipo: 'rc', solicitante: 'Outra Fictícia', assunto: 'Proposta de RC', recebida_em: ha(2) }));
+  assert.equal((await chamar(c.sup, `/api/comite/demandas/${rc.id}`)).status, 404);
+  assert.equal((await chamar(c.sec, `/api/comite/demandas/${rc.id}/votacao`, { abrir: true })).status, 409);
+  // A renovação também não vai a voto: não aparece a quem não é responsável e aceita parecer direto.
+  const renova = await ok(chamar(c.sec, '/api/comite/demandas', { tipo: 'renovacao', solicitante: 'Associada Fictícia', assunto: 'Renovação anual', recebida_em: ha(2) }));
+  assert.equal((await chamar(c.sup, `/api/comite/demandas/${renova.id}`)).status, 404);
+  assert.equal((await ok(chamar(c.sec, `/api/comite/demandas/${renova.id}`))).voto, undefined);
+  assert.equal((await chamar(c.sec, `/api/comite/demandas/${renova.id}/votacao`, { abrir: true })).status, 409);
+  await ok(chamar(c.pres, `/api/comite/demandas/${renova.id}/atos`, { tipo: 'parecer', parecer: 'favoravel', texto: 'Documentação em dia' }));
+});
+
+test('reunião híbrida: sala do Meet à mão e convite enviado pelo Google', async () => {
+  const quando = `${somarDia(hoje, 6)}T19:00`;
+  const base_ = { tipo: 'extraordinaria', quando, local: 'Sede', pauta: 'Assunto sigiloso da pauta', hibrida: 'on' };
+  // Sem a agenda ligada: aceita só endereço do Meet, guardado e repetido na convocação.
+  assert.equal((await chamar(c.sec, '/api/comite/reunioes', { ...base_, meet_link: 'https://exemplo.test/sala' })).status, 422);
+  const manual = await ok(chamar(c.sec, '/api/comite/reunioes', { ...base_, meet_link: 'https://meet.google.com/abc-defg-hij?authuser=0' }));
+  assert.equal(manual.convite, null);
+  let r = await ok(chamar(c.sec, `/api/comite/reunioes/${manual.id}`));
+  assert.deepEqual([r.hibrida, r.meet_link, r.chamar.automatico, r.google.ligada], [true, 'https://meet.google.com/abc-defg-hij', false, false]);
+  assert.match(r.chamar.mensagem, /híbrida[\s\S]*meet\.google\.com\/abc-defg-hij/);
+  assert.equal((await chamar(c.sec, `/api/comite/reunioes/${manual.id}/convite`, {})).status, 409);
+  await ok(chamar(c.sec, `/api/comite/reunioes/${manual.id}/sala`, { meet_link: 'https://meet.google.com/zzz-yyyy-xxx' }));
+  assert.match((await chamar(c.sec, `/api/comite/reunioes/${manual.id}/agenda.ics`)).json.toString(), /URL:https:\/\/meet\.google\.com\/zzz-yyyy-xxx/);
+  await ok(chamar(c.sec, `/api/comite/reunioes/${manual.id}`, { cancelar: true }));
+
+  // Um Google de mentira, só para conferir o que o portal pede.
+  const pedidos = [];
+  let recusar = false;
+  const google = createServer((req, res) => {
+    let corpo = '';
+    req.on('data', (d) => { corpo += d; });
+    req.on('end', () => {
+      pedidos.push(JSON.parse(corpo));
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(recusar ? { erro: 'Chave recusada.' } : { ok: true, meet: 'https://meet.google.com/aaa-bbbb-ccc' }));
+    });
+  });
+  await new Promise((feito) => google.listen(0, '127.0.0.1', feito));
+  Object.assign(process.env, { GOOGLE_AGENDA_URL: `http://127.0.0.1:${google.address().port}/exec`, GOOGLE_AGENDA_CHAVE: 'chave-de-teste' });
+  try {
+    assert.equal((await ok(chamar(c.sec, '/api/comite/agenda'))).google.ligada, true);
+    const presencial = await ok(chamar(c.sec, '/api/comite/reunioes', { ...base_, hibrida: undefined }));
+    assert.deepEqual([presencial.convite, pedidos.length], [null, 0], 'presencial não vai ao Google');
+
+    const nova = await ok(chamar(c.sec, '/api/comite/reunioes', base_));
+    assert.equal(nova.convite.enviado, true);
+    const pedido = pedidos[0];
+    assert.deepEqual([pedido.acao, pedido.chave, pedido.inicio, pedido.fim], ['convidar', 'chave-de-teste', quando, `${quando.slice(0, 10)}T21:00`]);
+    assert.ok(pedido.convidados.length >= 6 && pedido.convidados.every((e) => e.includes('@')));
+    assert.ok(!JSON.stringify(pedido).includes('sigiloso'), 'a pauta não vai ao Google');
+    r = await ok(chamar(c.sup, `/api/comite/reunioes/${nova.id}`));
+    assert.deepEqual([r.meet_link, r.chamar, r.google, r.google_chave], ['https://meet.google.com/aaa-bbbb-ccc', null, null, undefined]);
+    assert.equal((await chamar(c.sup, `/api/comite/reunioes/${nova.id}/convite`, {})).status, 403);
+
+    // Mudar o horário e reenviar atualizam o mesmo evento; pauta nova não dispara convite.
+    await ok(chamar(c.sec, `/api/comite/reunioes/${nova.id}`, { ...base_, pauta: 'Outra pauta' }));
+    assert.equal(pedidos.length, 1);
+    await ok(chamar(c.sec, `/api/comite/reunioes/${nova.id}`, { ...base_, quando: `${somarDia(hoje, 7)}T18:00` }));
+    await ok(chamar(c.sec, `/api/comite/reunioes/${nova.id}/convite`, {}));
+    assert.deepEqual(pedidos.map((x) => x.reuniao), Array(3).fill(pedido.reuniao));
+    // Deixou de ser híbrida: sai da agenda. Voltou e foi cancelada: sai de novo.
+    await ok(chamar(c.sec, `/api/comite/reunioes/${nova.id}`, { ...base_, hibrida: undefined }));
+    assert.deepEqual([pedidos.at(-1).acao, (await ok(chamar(c.sec, `/api/comite/reunioes/${nova.id}`))).meet_link], ['cancelar', null]);
+    await ok(chamar(c.sec, `/api/comite/reunioes/${nova.id}`, base_));
+    await ok(chamar(c.sec, `/api/comite/reunioes/${nova.id}`, { cancelar: true }));
+    assert.deepEqual(pedidos.slice(-2).map((x) => x.acao), ['convidar', 'cancelar']);
+
+    // Se o Google recusa, a reunião fica convocada e o motivo aparece.
+    recusar = true;
+    const falha = await ok(chamar(c.sec, '/api/comite/reunioes', base_));
+    assert.deepEqual([falha.convite.enviado, falha.convite.erro], [false, 'Chave recusada.']);
+    r = await ok(chamar(c.sec, `/api/comite/reunioes/${falha.id}`));
+    assert.deepEqual([r.situacao, r.chamar.erro, r.chamar.enviado_em], ['convocada', 'Chave recusada.', null]);
+  } finally {
+    delete process.env.GOOGLE_AGENDA_URL;
+    delete process.env.GOOGLE_AGENDA_CHAVE;
+    google.close();
+  }
+});
+
 test('desligar membro corta o acesso, e a cópia de segurança leva o Comitê', async () => {
   assert.equal((await chamar(c.pres, `/api/comite/membros/${id.pres}`, { ativo: false })).status, 422, 'ninguém se desliga sozinho');
   await ok(chamar(c.pres, `/api/comite/membros/${id.sup}`, { ativo: false }));
   assert.equal((await chamar(c.sup, '/api/comite/painel')).status, 401);
   const copia = await exportar();
   assert.equal(copia.tabelas.comite_processos.length, 3);
-  assert.ok(copia.tabelas.comite_documentos.length === 5 && copia.tabelas.comite_signatarios.length === 5);
+  assert.ok(copia.tabelas.comite_documentos.length === 8 && copia.tabelas.comite_signatarios.length === 5);
+  assert.equal(copia.tabelas.comite_demanda_votos.length, 3);
 });

@@ -1405,6 +1405,8 @@ app.get('/admin/entrada/:id', pagina('entrada.html'));
 app.get('/admin', pagina('admin.html'));
 app.get('/admin/portaria/:id', pagina('portaria.html'));
 app.get('/admin/sorteio/:id', pagina('sorteio.html'));
+// Leitores de PDF, Word e Excel do portal: saem do próprio servidor (pasta vendor, com as licenças).
+app.use('/vendor/leitor', express.static(path.join(RAIZ, 'vendor'), { maxAge: '1d', index: false }));
 app.get('/vendor/jsQR.js', (req, res) => res.sendFile(path.join(RAIZ, 'node_modules/jsqr/dist/jsQR.js')));
 // Teste de bancada da leitura facial: a biblioteca e os modelos saem do próprio servidor, sem endereço de fora.
 const HUMAN = path.join(RAIZ, 'node_modules/@vladmandic/human');
