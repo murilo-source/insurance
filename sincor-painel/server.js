@@ -56,7 +56,8 @@ app.use((req, res, next) => {
   });
   next();
 });
-app.use(express.json({ limit: '1mb' }));
+// O corpo bruto do webhook do Autentique fica guardado: a assinatura HMAC é calculada sobre ele.
+app.use(express.json({ limit: '1mb', verify: (req, _res, corpo) => { if (req.url === '/api/autentique/webhook') req.rawBody = corpo; } }));
 
 // Bloqueia chamadas de escrita vindas de outros sites.
 app.use('/api', (req, res, next) => {
@@ -1402,6 +1403,8 @@ app.get('/i/:token', comPrevia('convite.html', async ({ token }) => {
   const [ev] = await q('select e.nome, e.quando, e.local from participacoes p join eventos e on e.id = p.evento_id where p.token = $1', [token]);
   return ev && { titulo: `Seu convite · ${ev.nome}`, descricao: resumoEvento(ev) || 'Convite do Sincor-GO.' };
 }));
+// Cadastro do corretor para se associar: o endereço com o código (/cadastro/<código>) volta ao pedido em andamento.
+app.get(['/cadastro', '/cadastro/:token'], comPrevia('cadastro.html', async () => ({ titulo: 'Associe-se | Sincor-GO', descricao: 'Cadastro de corretor de seguros (pessoa física ou jurídica) para se associar ao SINCOR-GO.' })));
 app.get('/v/:slug', comPrevia('votar.html', async ({ slug }) => {
   const [v] = await q('select nome from votacoes where slug = $1', [slug]);
   return v && { titulo: `${v.nome} | Votação Sincor-GO`, descricao: 'Vote pelo celular. Voto secreto, um por CPF ou CNPJ.' };

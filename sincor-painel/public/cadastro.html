@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/icones/icone-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/icones/icone-180.png">
+<meta name="theme-color" content="#002e5d">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/estilo.css">
+<link rel="stylesheet" href="/publico.css">
+<title>Associe-se | Sincor-GO</title>
+<style>
+  .tela { max-width: 600px; }
+  .pub .campo select { width: 100%; margin-top: 7px; padding: 15px 16px; border-radius: 16px; border: 1.5px solid transparent; background: #f2f4f7; font: 600 1.02rem var(--fonte); color: var(--tinta); }
+  .pub .campo input, .pub .campo textarea { width: 100%; box-sizing: border-box; }
+  .duas { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  .duas > * { min-width: 0; }
+  @media (max-width: 460px) { .duas { grid-template-columns: 1fr; } }
+  .tipos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 18px; }
+  .tipos label { display: block; cursor: pointer; }
+  .tipos input { position: absolute; opacity: 0; pointer-events: none; }
+  .tipos span { display: block; padding: 16px 14px; border-radius: 18px; background: #f2f4f7; border: 1.5px solid transparent; font-weight: 700; text-align: center; transition: all .3s var(--mola); }
+  .tipos small { display: block; font-weight: 500; color: var(--tinta-suave); font-size: .78rem; margin-top: 2px; }
+  .tipos input:checked + span { background: color-mix(in srgb, var(--marca) 9%, #fff); border-color: var(--marca); }
+  .tipos input:focus-visible + span { outline: 3px solid color-mix(in srgb, var(--marca) 35%, transparent); outline-offset: 2px; }
+  .bloco-form { border-top: 1px solid #e3e7ec; margin-top: 18px; padding-top: 16px; }
+  .bloco-form > h3 { font-size: 1rem; font-weight: 800; margin: 0 0 10px; color: var(--tinta); }
+  .passos { display: flex; gap: 6px; margin: 0 0 18px; }
+  .passos i { flex: 1; height: 5px; border-radius: 5px; background: #e3e7ec; }
+  .passos i.on { background: var(--marca); }
+  .grupo-docs { border-top: 1px solid #e3e7ec; padding-top: 14px; margin-top: 14px; }
+  .grupo-docs > h3 { font-size: .95rem; font-weight: 800; margin: 0 0 8px; }
+  .doc { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 0; flex-wrap: wrap; }
+  .doc > div { min-width: 0; flex: 1 1 200px; }
+  .doc b { display: block; font-size: .95rem; }
+  .doc small { color: var(--tinta-suave); font-size: .8rem; }
+  .doc .arquivos { list-style: none; margin: 6px 0 0; padding: 0; font-size: .85rem; }
+  .doc .arquivos li { display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; color: #0f6b3c; font-weight: 600; }
+  .doc .arquivos button { background: none; border: 0; color: #a3231b; font: 600 .8rem var(--fonte); cursor: pointer; padding: 6px; }
+  .mini { appearance: none; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--marca) 10%, #fff); color: var(--marca); font: 700 .85rem var(--fonte); padding: 11px 16px; cursor: pointer; white-space: nowrap; }
+  .mini:disabled { opacity: .5; }
+  .mini input { display: none; }
+  .link { background: none; border: 0; color: var(--marca); font: 700 .9rem var(--fonte); text-decoration: underline; cursor: pointer; padding: 8px 0; }
+  .estado { text-align: center; }
+  .estado h2 { margin-top: 4px; }
+  .guarde { background: #f2f4f7; border-radius: 16px; padding: 12px 14px; font-size: .84rem; color: var(--tinta-suave); margin: 16px 0 0; overflow-wrap: anywhere; text-align: left; }
+</style>
+</head>
+<body class="pub">
+<div class="tela">
+  <header class="heroi">
+    <div class="marca-casa"><span class="logo-sincor" role="img" aria-label="Sincor-GO"></span></div>
+    <span class="eyebrow">Sincor-GO</span>
+    <h1>Associe-se ao sindicato</h1>
+    <ul class="meta"><li>Corretor de seguros, pessoa física ou jurídica</li></ul>
+  </header>
+  <main>
+    <div id="aviso" class="nota erro" hidden></div>
+    <div class="folha"><div class="miolo" id="miolo"><p class="apoio">Carregando…</p></div></div>
+  </main>
+  <footer class="rodape">Sindicato dos Corretores de Seguros do Estado de Goiás</footer>
+</div>
+<script type="module">
+import { api, $, esc, mascaras, ilha } from '/comum.js';
+
+const miolo = $('#miolo');
+const aviso = $('#aviso');
+const mostrar = (msg) => { aviso.textContent = msg; aviso.hidden = false; aviso.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+const limpar = () => { aviso.hidden = true; };
+const guardar = (t) => { try { t ? localStorage.setItem('sincor-cadastro', t) : localStorage.removeItem('sincor-cadastro'); } catch { /* sem armazenamento: o link do pedido continua valendo */ } };
+const lembrado = () => { try { return localStorage.getItem('sincor-cadastro'); } catch { return null; } };
+
+let token = decodeURIComponent(location.pathname.split('/')[2] || '');
+let pedido = null;
+let tipo = 'pf';
+
+const passos = (n) => `<div class="passos" aria-hidden="true">${[1, 2, 3].map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div>`;
+const campo = (rotulo, nome, v = '', extra = '') => `<label class="campo">${rotulo}<input name="${nome}" value="${esc(v)}" ${extra}></label>`;
+
+// ---------- Passo 1: dados ----------
+function telaDados(d = {}) {
+  const dados = d.dados || {};
+  tipo = d.tipo || tipo;
+  const editando = Boolean(pedido);
+  miolo.innerHTML = `${passos(1)}<form id="form">
+    <h2>${editando ? 'Seus dados' : 'Comece pelos seus dados'}</h2>
+    <p class="apoio">Com eles já deixamos prontos os formulários para você assinar. Depois você anexa os documentos.</p>
+    ${editando ? '' : `<div class="tipos" role="radiogroup" aria-label="Tipo de cadastro">
+      <label><input type="radio" name="tipo" value="pf" ${tipo === 'pf' ? 'checked' : ''}><span>Pessoa física<small>Corretor autônomo</small></span></label>
+      <label><input type="radio" name="tipo" value="pj" ${tipo === 'pj' ? 'checked' : ''}><span>Pessoa jurídica<small>Corretora</small></span></label></div>`}
+    <div id="campos"></div>
+    ${editando ? '' : `<label class="aceite"><input type="checkbox" name="aceite" required><span>Autorizo o Sincor-GO a usar meus dados e documentos para analisar o pedido de filiação, preparar os formulários e levá-lo ao Comitê de Ética (LGPD).</span></label>`}
+    <button class="cta" type="submit"><span>${editando ? 'Salvar e continuar' : 'Continuar'}</span>${ilha()}</button>
+  </form>`;
+  const form = $('#form');
+  const montar = () => {
+    const pj = (form.tipo?.value || tipo) === 'pj';
+    const v = (k) => dados[k] ?? (k === 'nome' ? d.nome : k === 'documento' ? d.documento : k === 'email' ? d.email : k === 'telefone' ? d.telefone : '');
+    $('#campos').innerHTML = `
+      ${pj
+        ? `${campo('CNPJ da empresa', 'documento', v('documento'), 'inputmode="numeric" data-mascara="cnpj" data-preenche="nome" placeholder="00.000.000/0000-00" required')}
+           ${campo('Razão social', 'nome', v('nome'), 'autocomplete="organization" required')}${campo('Nome fantasia <span class="opcional">(opcional)</span>', 'nome_fantasia', v('nome_fantasia'))}`
+        : `${campo('Nome completo', 'nome', v('nome'), 'autocomplete="name" placeholder="Como está no documento" required')}
+           <div class="duas">${campo('CPF', 'documento', v('documento'), 'inputmode="numeric" data-mascara="cpf" placeholder="000.000.000-00" required')}${campo('RG', 'rg', v('rg'), 'required')}</div>
+           ${campo('Data de nascimento', 'nascimento', v('nascimento'), 'type="date" required')}`}
+      ${campo(pj ? 'Registro da empresa na SUSEP' : 'Registro na SUSEP', 'susep', v('susep'), 'required')}
+      <div class="duas">${campo('Celular com DDD', 'telefone', v('telefone'), 'type="tel" inputmode="numeric" data-mascara="tel" autocomplete="tel" placeholder="(62) 90000-0000" required')}
+        ${campo('E-mail', 'email', v('email'), 'type="email" autocomplete="email" inputmode="email" autocapitalize="none" required')}</div>
+      <p class="apoio" style="margin:-6px 0 14px">É nesse e-mail que chega o pedido de assinatura dos formulários.</p>
+      ${campo('Endereço', 'endereco', v('endereco'), 'autocomplete="street-address" placeholder="Rua, número, bairro" required')}
+      <div class="duas">${campo('Cidade', 'cidade', v('cidade'), 'autocomplete="address-level2" required')}
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 8px">${campo('UF', 'uf', v('uf'), 'maxlength="2" autocapitalize="characters" autocomplete="address-level1" required')}${campo('CEP', 'cep', v('cep'), 'inputmode="numeric" autocomplete="postal-code"')}</div></div>
+      ${pj ? `<div class="bloco-form"><h3>Sócio titular e responsável técnico</h3>
+        ${campo('Nome do sócio titular', 'titular_nome', v('titular_nome'), 'required')}${campo('CPF do sócio titular', 'titular_cpf', v('titular_cpf'), 'inputmode="numeric" data-mascara="cpf" required')}
+        ${campo('Nome do responsável técnico', 'rt_nome', v('rt_nome'), 'required')}${campo('CPF do responsável técnico', 'rt_cpf', v('rt_cpf'), 'inputmode="numeric" data-mascara="cpf" required')}</div>` : ''}
+      <div class="bloco-form"><h3>${pj ? 'Cônjuge e filhos do sócio titular' : 'Cônjuge e filhos'}</h3>
+        <p class="apoio">Para o seguro de vida em grupo. Marque só se for incluir.</p>
+        <label class="aceite" style="margin:8px 0"><input type="checkbox" name="tem_conjuge" ${dados.tem_conjuge ? 'checked' : ''}><span>Incluir cônjuge</span></label>
+        <div id="conjuge" ${dados.tem_conjuge ? '' : 'hidden'}>${campo('Nome do cônjuge', 'conjuge_nome', dados.conjuge_nome || '')}</div>
+        <label class="aceite" style="margin:8px 0"><input type="checkbox" name="tem_filhos" ${dados.tem_filhos ? 'checked' : ''}><span>Incluir filhos</span></label>
+        <div id="filhos" ${dados.tem_filhos ? '' : 'hidden'}>${campo('Nome dos filhos <span class="opcional">(separe por vírgula)</span>', 'filhos_nomes', dados.filhos_nomes || '')}</div></div>`;
+    mascaras($('#campos'));
+    form.tem_conjuge.addEventListener('change', () => { $('#conjuge').hidden = !form.tem_conjuge.checked; form.conjuge_nome.required = form.tem_conjuge.checked; });
+    form.tem_filhos.addEventListener('change', () => { $('#filhos').hidden = !form.tem_filhos.checked; form.filhos_nomes.required = form.tem_filhos.checked; });
+    form.conjuge_nome.required = form.tem_conjuge.checked;
+    form.filhos_nomes.required = form.tem_filhos.checked;
+  };
+  montar();
+  form.querySelectorAll('[name=tipo]').forEach((r) => r.addEventListener('change', () => { tipo = r.value; montar(); }));
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    limpar();
+    const botao = form.querySelector('button[type=submit]');
+    botao.disabled = true;
+    try {
+      const corpo = Object.fromEntries(new FormData(form).entries());
+      corpo.tem_conjuge = form.tem_conjuge.checked;
+      corpo.tem_filhos = form.tem_filhos.checked;
+      corpo.tipo = pedido ? pedido.tipo : (form.tipo?.value || tipo);
+      if (pedido) {
+        pedido = await api(`/api/publico/cadastro/${encodeURIComponent(token)}`, { method: 'PUT', body: corpo });
+      } else {
+        corpo.aceite = form.aceite.checked;
+        const r = await api('/api/publico/cadastro', { body: corpo });
+        token = r.token;
+        guardar(token);
+        history.replaceState(null, '', `/cadastro/${encodeURIComponent(token)}`);
+        pedido = await api(`/api/publico/cadastro/${encodeURIComponent(token)}`);
+      }
+      telaDocumentos();
+    } catch (e) {
+      mostrar(e.message);
+      botao.disabled = false;
+    }
+  });
+}
+
+// ---------- Passo 2: documentos ----------
+const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+function telaDocumentos() {
+  const falta = pedido.documentos.filter((s) => !s.enviados.length).length;
+  const grupos = [...new Set(pedido.documentos.map((s) => s.grupo))];
+  miolo.innerHTML = `${passos(2)}<h2>Anexe os documentos</h2>
+    <p class="apoio">PDF, JPG ou PNG de até 8 MB cada. Foto 3x4 em JPG ou PNG. ${falta ? `Faltam ${falta}.` : 'Está tudo anexado.'}</p>
+    ${grupos.map((g) => `<div class="grupo-docs"><h3>${esc(g)}</h3>${pedido.documentos.filter((s) => s.grupo === g).map((s) => `
+      <div class="doc"><div><b>${esc(s.nome)}</b><small>${esc(s.ajuda)}</small>
+        ${s.enviados.length ? `<ul class="arquivos">${s.enviados.map((f) => `<li>✓ ${esc(f.nome)} · ${kb(f.tamanho)}<button type="button" data-tirar="${f.id}">Remover</button></li>`).join('')}</ul>` : ''}</div>
+        ${s.max === 1 || s.enviados.length < s.max ? `<label class="mini">${s.enviados.length ? (s.max === 1 ? 'Trocar' : 'Adicionar') : 'Anexar'}<input type="file" data-slot="${esc(s.chave)}" accept="${s.formatos.map((f) => `.${f}${f === 'jpg' ? ',.jpeg' : ''}`).join(',')}" ${s.max > 1 ? 'multiple' : ''}></label>` : ''}</div>`).join('')}</div>`).join('')}
+    <button class="cta" id="finalizar" type="button" ${falta ? 'disabled' : ''} style="margin-top:22px"><span>Enviar pedido</span>${ilha()}</button>
+    <p class="apoio" style="margin:12px 0 0;text-align:center">Em seguida você recebe os formulários prontos para assinar.</p>
+    <div style="text-align:center"><button class="link" type="button" id="voltar">Corrigir meus dados</button></div>
+    <div class="guarde">Guarde este endereço para continuar depois: <b>${esc(location.origin)}/cadastro/${esc(token)}</b></div>`;
+  miolo.querySelectorAll('input[type=file]').forEach((i) => i.addEventListener('change', async () => {
+    limpar();
+    const arquivos = [...i.files];
+    const rotulo = i.closest('label');
+    rotulo.firstChild.textContent = 'Enviando…';
+    for (const a of arquivos) {
+      try {
+        const r = await api(`/api/publico/cadastro/${encodeURIComponent(token)}/arquivo?slot=${encodeURIComponent(i.dataset.slot)}&nome=${encodeURIComponent(a.name)}`, { raw: a });
+        pedido.documentos = r.documentos;
+      } catch (e) { mostrar(`${a.name}: ${e.message}`); break; }
+    }
+    telaDocumentos();
+  }));
+  miolo.querySelectorAll('[data-tirar]').forEach((b) => b.addEventListener('click', async () => {
+    try { pedido.documentos = (await api(`/api/publico/cadastro/${encodeURIComponent(token)}/arquivo/${b.dataset.tirar}`, { method: 'DELETE' })).documentos; telaDocumentos(); } catch (e) { mostrar(e.message); }
+  }));
+  $('#voltar').addEventListener('click', () => { limpar(); telaDados(pedido); });
+  $('#finalizar').addEventListener('click', async (ev) => {
+    limpar();
+    ev.currentTarget.disabled = true;
+    try { pedido = await api(`/api/publico/cadastro/${encodeURIComponent(token)}/finalizar`, { method: 'POST', body: {} }); telaEstado(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    catch (e) { mostrar(e.message); ev.currentTarget.disabled = false; }
+  });
+}
+
+// ---------- Passo 3: acompanhamento ----------
+let vigia = null;
+function telaEstado() {
+  clearInterval(vigia);
+  const a = pedido.assinatura;
+  let titulo; let texto;
+  if (pedido.situacao === 'no_comite') {
+    titulo = 'Pedido em análise';
+    texto = 'Recebemos tudo, inclusive a sua assinatura. O Comitê de Ética vai analisar o pedido e a secretaria do Sincor-GO entra em contato.';
+  } else if (pedido.situacao === 'assinatura') {
+    if (a.recusou) { titulo = 'Assinatura recusada'; texto = 'Você recusou a assinatura no Autentique. Se foi engano, fale com a secretaria do Sincor-GO para enviarmos de novo.'; }
+    else if (a.assinou) { titulo = a.teste ? 'Assinatura de teste recebida' : 'Assinatura recebida'; texto = a.teste ? 'Este portal está em modo de teste: a assinatura não vale e o pedido não segue ao Comitê.' : 'Recebemos a sua assinatura. Estamos levando o pedido ao Comitê de Ética.'; }
+    else { titulo = 'Assine os formulários'; texto = `Enviamos os formulários para ${pedido.email}, pelo Autentique. Abra o e-mail, confira e assine. Quando você assinar, o pedido segue para o Comitê de Ética.`; }
+  } else {
+    titulo = 'Pedido recebido';
+    texto = 'Recebemos os seus dados e documentos. A secretaria do Sincor-GO vai enviar os formulários para a sua assinatura.';
+  }
+  miolo.innerHTML = `${passos(3)}<div class="estado"><div class="selo-ok">${'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.500"/></svg>'}</div>
+    <h2>${esc(titulo)}</h2><p class="apoio">${esc(texto)}</p>
+    <p class="apoio"><b>${esc(pedido.numero)}</b> · ${esc(pedido.nome)}</p>
+    ${pedido.pacote ? `<a class="cta suave" href="/api/publico/cadastro/${encodeURIComponent(token)}/pacote.pdf" target="_blank" rel="noopener"><span>Ver os formulários preenchidos</span>${ilha()}</a>` : ''}
+    <div class="guarde">Para acompanhar, guarde este endereço: <b>${esc(location.origin)}/cadastro/${esc(token)}</b></div></div>`;
+  if (pedido.situacao === 'assinatura' && !a.assinou && !a.recusou) {
+    vigia = setInterval(async () => { try { pedido = await api(`/api/publico/cadastro/${encodeURIComponent(token)}`); telaEstado(); } catch { /* tenta de novo */ } }, 20_000);
+  }
+}
+
+// ---------- Entrada ----------
+async function iniciar() {
+  if (!token && lembrado()) token = lembrado();
+  if (!token) { telaDados(); return; }
+  try {
+    pedido = await api(`/api/publico/cadastro/${encodeURIComponent(token)}`);
+    guardar(token);
+    if (location.pathname === '/cadastro') history.replaceState(null, '', `/cadastro/${encodeURIComponent(token)}`);
+    if (pedido.situacao === 'rascunho') telaDocumentos(); else telaEstado();
+    if (pedido.situacao === 'rascunho') miolo.insertAdjacentHTML('afterbegin', '<p class="apoio" style="margin-bottom:6px">Continuando o seu pedido de onde parou.</p>');
+  } catch (e) {
+    guardar(null);
+    token = '';
+    pedido = null;
+    if (e.status === 404) telaDados(); else { telaDados(); mostrar(e.message); }
+  }
+}
+await iniciar();
+</script>
+</body>
+</html>

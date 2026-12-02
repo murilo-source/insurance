@@ -39,9 +39,10 @@ const COMITE = [
 ];
 
 // perfil: { admin, portaria, comite, montar }. "montar" é o administrador antes de os dirigentes terem acesso.
-export function gruposDe({ admin, portaria, comite, montar }, modulo = 'eventos') {
+export function gruposDe({ admin, portaria, comite, montar, secretaria }, modulo = 'eventos') {
   if (modulo !== 'comite') return admin ? GRUPOS : portaria ? PORTARIA : [];
-  if (comite) return COMITE;
+  // Os cadastros de corretor (pedidos ainda sem decisão) são da secretaria.
+  if (comite) return secretaria ? COMITE.map((g) => (g.titulo === 'Dia a dia' ? { ...g, itens: [...g.itens, ['cadastros', 'Admissões']] } : g)) : COMITE;
   return montar ? [{ titulo: 'Cadastros', itens: [['comite-membros', 'Membros', true]] }] : [];
 }
 let atuais = GRUPOS;

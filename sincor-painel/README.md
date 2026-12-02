@@ -195,6 +195,19 @@ O painel do Comitê tem os botões **Nova demanda ou filiação**, **Registrar p
 - **Documentos:** arquivo geral do Comitê, visto por todos os membros; é o único lugar de onde um documento pode ser retirado.
 - **Leitor no próprio portal:** o botão **Abrir** mostra PDF, Word (.docx), Excel (.xlsx e .xls) e imagem com zoom, toca áudio (MP3, M4A, AAC, WAV, OGG e Opus) com pulo de 15 s e velocidade, e passa de um documento da lista para o outro. A ata abre no mesmo leitor. Word antigo (.doc), ODT, e-mail salvo e P7S só se baixam. O arquivo não vai a serviço de fora: os leitores (pdf.js, docx-preview, JSZip e SheetJS) ficam na pasta `vendor`, com as licenças. Abrir e baixar entram no registro.
 
+### Assinar as atas pelo Autentique (opcional)
+
+A secretaria pode enviar a ata para assinatura por e-mail, pelo Autentique, em vez de pela senha do portal. Fica pronto, mas só liga com a chave de API: `node ligar-autentique.mjs` (começa em modo teste). Passo a passo, modo teste, produção e webhook em [docs/AUTENTIQUE.md](docs/AUTENTIQUE.md).
+
+### Cadastro do corretor para se associar (PF ou PJ)
+
+Página pública em `/cadastro` (o link para divulgar). O corretor escolhe pessoa física ou jurídica, preenche os dados, anexa os documentos obrigatórios (RG, CPF, comprovante de endereço e foto 3x4 do titular; contrato social e foto do responsável técnico na PJ; cônjuge e filhos quando incluídos) e finaliza. O portal monta o pacote já preenchido (proposta de admissão, termos de adesão ao Código de Ética (SINCOR-GO e FENACOR), termo do seguro de vida em grupo e a relação dos arquivos) e o manda por e-mail para ele assinar pelo Autentique. Assinado, o pedido cai na esteira do Comitê como demanda de filiação, com o pacote assinado e todos os documentos anexados (análise e voto como em qualquer filiação). Os pedidos aparecem para a secretaria em **Admissões**.
+
+- Sem o Autentique ligado, o pedido fica *Recebido*: a secretaria baixa o pacote e usa **Levar ao Comitê sem assinatura eletrônica**, dizendo como a assinatura foi conferida (fica no registro e na demanda).
+- Em modo teste do Autentique, a assinatura não vale e o pedido nunca segue ao Comitê sozinho.
+- Textos provisórios: a proposta de admissão e o termo do seguro de vida usam texto provisório (os modelos oficiais do sindicato ainda não chegaram) e o PDF avisa isso. Para trocar, edite `cadastro-pacote.js` e vire `MODELOS_OFICIAIS` para `true`.
+- Segurança: envio só de PDF, JPG e PNG (conferidos pelo conteúdo) de até 8 MB; no máximo 40 arquivos; um CPF/CNPJ não abre dois pedidos; cadastro que ninguém termina em 30 dias é apagado; o acompanhamento é por um endereço com código secreto.
+
 ### Ligar o convite pelo Google Agenda (uma vez)
 1. Entre em [script.google.com](https://script.google.com) com a conta que vai aparecer como organizadora e crie um projeto novo.
 2. Cole o conteúdo de `google-agenda/Codigo.gs` e, em **Serviços**, adicione **Google Calendar API**.

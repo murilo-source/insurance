@@ -12,6 +12,9 @@ import { desenharRelatorio } from './comite-relatorio.js';
 import { desenharNotificacao, ENTREGA_PADRAO } from './comite-notificacao.js';
 import { desenharTermo, desenharParecer, CONDICOES, FINALIDADES } from './comite-modelos.js';
 import { agendaLigada, pedirAgenda, MEET } from './agenda-google.js';
+import { ligarAutentique } from './comite-autentique.js';
+import { ligarCadastro } from './cadastro-corretor.js';
+import { autentiqueLigado, modoTeste } from './autentique.js';
 import { consultarCnpj } from './cnpj.js';
 import { COMPOSICAO } from './comite-composicao.js';
 import {
@@ -90,7 +93,7 @@ export async function semearComite() {
 export async function comiteDoUsuario(u) {
   const [m] = await q('select id, funcao, apoio from comite_membros where usuario_id = $1 and ativo', [u.id]);
   return {
-    comite: m ? { membro_id: m.id, funcao: m.funcao, apoio: m.apoio, funcao_nome: FUNCOES[m.funcao] } : null,
+    comite: m ? { membro_id: m.id, funcao: m.funcao, apoio: m.apoio, funcao_nome: FUNCOES[m.funcao], secretaria: secretaria(m) } : null,
     montar_comite: !m && u.papel === 'admin' && (await semComando()),
   };
 }
@@ -330,7 +333,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     const numero = new Map(processos.map((p) => [p.id, p.numero]));
     const assinar = await q(
       `select a.id, a.numero, r.quando from comite_signatarios s join comite_atas a on a.id = s.ata_id join comite_reunioes r on r.id = a.reuniao_id
-       where s.membro_id = $1 and s.assinado_em is null and a.situacao = 'assinatura' order by r.quando`,
+       where s.membro_id = $1 and s.assinado_em is null and a.situacao = 'assinatura' and a.assinatura_via = 'portal' order by r.quando`,
       [m.id],
     );
     const reunioes = await q(
@@ -1494,6 +1497,11 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     throw new Erro(404, 'Ata não encontrada.');
   }
   const conferir = async (a) => resumoDaAta({ numero: a.numero, texto: a.texto, reuniao: await reuniaoDe(a.reuniao_id), signatarios: await signatariosDe(a.id) });
+  // Assinatura pelo Autentique (comite-autentique.js): envio, acompanhamento, webhook e rotas próprias.
+  const autentique = ligarAutentique(app, { membro, limite, ataDe, signatariosDe, ativos, secretaria, avisarMembros, anotar });
+  // Cadastro público do corretor: pacote assinado pelo Autentique e, depois, a demanda de filiação.
+  const cadastro = ligarCadastro(app, { membro, limite, anotar, ativos, secretaria, avisarMembros, numeroDe });
+  autentique.tambemAvisar(cadastro.aoReceberDocumento);
 
   app.get('/api/comite/atas', membro(), async (req, res) => {
     const m = req.membro;
@@ -1501,7 +1509,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
       `select a.*, r.quando, r.tipo,
          (select count(*)::int from comite_signatarios s where s.ata_id = a.id) as total,
          (select count(*)::int from comite_signatarios s where s.ata_id = a.id and s.assinado_em is not null) as assinadas,
-         exists(select 1 from comite_signatarios s where s.ata_id = a.id and s.membro_id = $1 and s.assinado_em is null) as falta_eu
+         exists(select 1 from comite_signatarios s where s.ata_id = a.id and s.membro_id = $1 and s.assinado_em is null and a.assinatura_via = 'portal') as falta_eu
        from comite_atas a join comite_reunioes r on r.id = a.reuniao_id order by a.ano desc, a.seq desc`,
       [m.id],
     );
@@ -1510,7 +1518,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     const semAta = secretaria(m)
       ? await q(`select id, quando, tipo from comite_reunioes r where situacao = 'realizada' and not exists(select 1 from comite_atas a where a.reuniao_id = r.id) order by quando desc`)
       : [];
-    res.json({ atas: minhas, sem_ata: semAta, pode_inserir: secretaria(m) });
+    res.json({ atas: minhas, sem_ata: semAta, pode_inserir: secretaria(m), autentique: secretaria(m) ? { ligado: autentiqueLigado(), teste: modoTeste() } : null });
   });
   // Ata que já veio pronta (anterior ao portal, ou assinada em papel): cria a reunião e guarda o arquivo.
   app.post('/api/comite/atas/pronta', membro('secretaria'), express.raw({ type: 'application/octet-stream', limit: ARQUIVO_MAXIMO }), async (req, res) => {
@@ -1572,13 +1580,24 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     await anotar(req, 'abriu a ata', a.numero);
     res.json({
       ...a, reuniao: { id: r.id, quando: r.quando, tipo: r.tipo, local: r.local }, integra,
-      signatarios: signatarios.map((s) => ({ membro_id: s.membro_id, nome: s.nome, funcao_nome: FUNCOES[s.funcao], assinado_em: s.assinado_em })),
+      signatarios: signatarios.map((s) => ({
+        membro_id: s.membro_id, nome: s.nome, funcao_nome: FUNCOES[s.funcao], assinado_em: s.assinado_em,
+        ...(a.assinatura_via === 'autentique' ? { visto_em: s.visto_em, recusou_em: s.recusou_em, recusa_motivo: s.recusa_motivo } : {}),
+      })),
+      via: a.assinatura_via,
+      autentique: a.assinatura_via === 'autentique' ? {
+        teste: a.autentique_teste, enviado_em: a.autentique_enviado_em, checado_em: a.autentique_checado_em,
+        erro: secretaria(m) ? a.autentique_erro : null,
+        teste_concluido: a.autentique_teste && a.situacao === 'assinatura' && signatarios.every((s) => s.assinado_em),
+        arquivo_id: a.autentique_arquivo_id,
+      } : null,
+      modos: secretaria(m) && a.situacao === 'rascunho' ? { autentique: autentiqueLigado(), teste: modoTeste() } : null,
       candidatos: secretaria(m) && a.situacao === 'rascunho'
         ? (await q(`select c.membro_id, coalesce(x.nome, u.nome) as nome, x.funcao, x.usuario_id from comite_presencas c join comite_membros x on x.id = c.membro_id left join usuarios u on u.id = x.usuario_id where c.reuniao_id = $1 and c.situacao = 'presente' order by 2`, [r.id]))
           .map(({ usuario_id: conta, ...c }) => ({ ...c, acesso: Boolean(conta), funcao_nome: FUNCOES[c.funcao], assina: signatarios.some((s) => s.membro_id === c.membro_id) }))
         : [],
       documentos: await q(`${DOCS} where ata_id = $1 order by peca`, [a.id]),
-      pode: { secretaria: secretaria(m), assinar: a.situacao === 'assinatura' && Boolean(eu) && !eu.assinado_em },
+      pode: { secretaria: secretaria(m), assinar: a.situacao === 'assinatura' && a.assinatura_via === 'portal' && Boolean(eu) && !eu.assinado_em },
     });
   });
   app.post('/api/comite/atas/:id', membro('secretaria'), async (req, res) => {
@@ -1615,13 +1634,20 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     const signatarios = await signatariosDe(a.id);
     // Art. 12, § 4º: sem a assinatura do presidente ou do secretário o ato é nulo.
     if (!signatarios.some((s) => SECRETARIA.includes(s.funcao))) throw new Erro(422, 'Inclua o Presidente ou o Secretário entre os signatários (art. 12, § 4º).');
-    const semAcesso = await q(
-      `select s.nome from comite_signatarios s join comite_membros x on x.id = s.membro_id where s.ata_id = $1 and x.usuario_id is null order by s.nome`,
-      [a.id],
-    );
-    if (semAcesso.length) throw new Erro(422, `Ainda sem acesso para assinar: ${semAcesso.map((s) => s.nome).join(', ')}. Libere o acesso em Membros ou desmarque.`);
+    const peloAutentique = req.body?.via === 'autentique';
+    if (!peloAutentique) {
+      const semAcesso = await q(
+        `select s.nome from comite_signatarios s join comite_membros x on x.id = s.membro_id where s.ata_id = $1 and x.usuario_id is null order by s.nome`,
+        [a.id],
+      );
+      if (semAcesso.length) throw new Erro(422, `Ainda sem acesso para assinar: ${semAcesso.map((s) => s.nome).join(', ')}. Libere o acesso em Membros ou desmarque.`);
+    }
     if (/^(Leitura da ata anterior|Deliberação):\s*$/m.test(a.texto)) throw new Erro(422, 'Há campos em branco na ata ("Leitura da ata anterior" ou "Deliberação"). Complete antes de enviar.');
     const hash = await conferir(a);
+    if (peloAutentique) {
+      await autentique.enviar(req, a, signatarios, hash);
+      return res.json({ ok: true });
+    }
     await q(`update comite_atas set situacao = 'assinatura', hash = $2, fechada_em = now() where id = $1`, [a.id, hash]);
     await anotar(req, 'enviou para assinatura', a.numero);
     await avisarMembros(signatarios.map((s) => s.membro_id), 'Há uma ata aguardando a sua assinatura.', `/admin#/ata/${a.id}`);
@@ -1634,10 +1660,12 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     const motivo = texto(req.body?.motivo, 300);
     if (motivo.length < 5) throw new Erro(422, 'Escreva o motivo: as assinaturas já colhidas são anuladas.');
     const anuladas = (await signatariosDe(a.id)).filter((s) => s.assinado_em).map((s) => s.nome);
+    const aviso = await autentique.cancelar(a); // apaga o documento no Autentique, se a ata saiu por lá
     await tx(async (db) => {
       await db.q(`update comite_atas set situacao = 'rascunho', hash = null, fechada_em = null where id = $1`, [a.id]);
       await db.q('update comite_signatarios set assinado_em = null, hash = null, ip = null, aparelho = null where ata_id = $1', [a.id]);
-      await anotar(req, `reabriu a ata: ${motivo}${anuladas.length ? ` (anulou assinatura de ${anuladas.join(', ')})` : ''}`, a.numero, db);
+      await autentique.limparDaAta(db, a.id);
+      await anotar(req, `reabriu a ata: ${motivo}${anuladas.length ? ` (anulou assinatura de ${anuladas.join(', ')})` : ''}${aviso ? `; ${aviso}` : ''}`, a.numero, db);
     });
     res.json({ ok: true });
   });
@@ -1646,6 +1674,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     const m = req.membro;
     const a = await ataDe(req.params.id, m);
     if (a.situacao !== 'assinatura') throw new Erro(409, 'Esta ata não está aberta para assinatura.');
+    if (a.assinatura_via === 'autentique') throw new Erro(409, 'Esta ata é assinada pelo Autentique: use o link que chegou no seu e-mail.');
     const [u] = await q('select senha from usuarios where id = $1', [req.usuario.id]);
     if (!senhaConfere(String(req.body?.senha ?? ''), u.senha)) throw new Erro(422, 'Senha incorreta.');
     if (req.body?.li !== true) throw new Erro(422, 'Marque que leu a ata.');
@@ -1667,6 +1696,14 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
   app.get('/api/comite/atas/:id/pdf', membro(), async (req, res) => {
     const a = await ataDe(req.params.id, req.membro);
     if (a.situacao === 'arquivada') throw new Erro(409, 'Esta ata foi inserida pronta: baixe o arquivo anexado.');
+    if (a.assinatura_via === 'autentique' && a.situacao === 'assinada' && a.autentique_arquivo_id) {
+      const [guardado] = await q('select conteudo from comite_documentos where id = $1 and ata_id = $2', [a.autentique_arquivo_id, a.id]);
+      if (guardado) {
+        await anotar(req, 'baixou o PDF assinado da ata', a.numero);
+        res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${a.numero.replace('/', '-')}-assinada.pdf"` });
+        return res.send(Buffer.from(guardado.conteudo)); // o banco devolve Uint8Array
+      }
+    }
     const pdf = await desenharAta({ ata: a, signatarios: await signatariosDe(a.id) });
     await anotar(req, 'gerou o PDF da ata', a.numero);
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${a.numero.replace('/', '-')}.pdf"` });

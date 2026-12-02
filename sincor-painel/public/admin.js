@@ -5,7 +5,7 @@ import { abaProgramacao, abaAvaliacoes, abaFinanceiro } from '/evento-extras.js'
 import { telaVisitas } from '/visitas.js';
 import { montarMenu, marcarMenu, paginaMais, GLIFO } from '/menu.js';
 import {
-  prepararComite, telaComite, telaProcessos, telaProcesso, telaDemandas, telaDemanda, telaAgenda, telaReuniao, telaAtas, telaAta, telaMembros, telaDocumentos,
+  prepararComite, telaComite, telaProcessos, telaProcesso, telaDemandas, telaDemanda, telaAgenda, telaReuniao, telaAtas, telaAta, telaCadastros, telaCadastro, telaMembros, telaDocumentos,
   CAMPOS_SENHA, salvarSenha,
 } from '/comite.js';
 registrarApp();
@@ -16,7 +16,7 @@ const dentro = $('#janela-dentro');
 let eu = null;
 
 const ehAdmin = () => eu?.papel === 'admin';
-const perfil = () => ({ admin: ehAdmin(), portaria: eu.papel === 'portaria', comite: Boolean(eu.comite), montar: eu.montar_comite });
+const perfil = () => ({ admin: ehAdmin(), portaria: eu.papel === 'portaria', comite: Boolean(eu.comite), secretaria: Boolean(eu.comite?.secretaria), montar: eu.montar_comite });
 const erroHtml = (e) => `<div class="aviso erro">${esc(e.message)}</div>`;
 
 function abrirJanela(html) {
@@ -1510,7 +1510,7 @@ async function telaEquipe() {
 // ---------- Navegação ----------
 // Telas que acendem o item de outra no menu.
 const PAI = { evento: 'eventos', votacao: 'votacoes', whatsapp: 'comunicacao', pessoas: 'resultados', processo: 'processos', demanda: 'demandas', reuniao: 'agenda', ata: 'atas' };
-const DO_COMITE = ['comite', 'processos', 'processo', 'demandas', 'demanda', 'agenda', 'reuniao', 'atas', 'ata', 'comite-documentos', 'comite-membros'];
+const DO_COMITE = ['comite', 'processos', 'processo', 'demandas', 'demanda', 'agenda', 'reuniao', 'atas', 'ata', 'cadastros', 'cadastro', 'comite-documentos', 'comite-membros'];
 
 async function rota() {
   if (janela.open) janela.close();
@@ -1523,7 +1523,7 @@ async function rota() {
     resultados: () => telaResultados(tela, id), pessoas: () => telaPessoas(tela), equipe: telaEquipe, mais: () => { tela.innerHTML = paginaMais(); },
     visitas: () => telaVisitas(tela, ehAdmin()),
     comite: telaComite, processos: telaProcessos, processo: () => telaProcesso(id), demandas: telaDemandas, demanda: () => telaDemanda(id),
-    agenda: telaAgenda, reuniao: () => telaReuniao(id), atas: telaAtas, ata: () => telaAta(id),
+    agenda: telaAgenda, reuniao: () => telaReuniao(id), atas: telaAtas, ata: () => telaAta(id), cadastros: telaCadastros, cadastro: () => telaCadastro(id),
     'comite-documentos': telaDocumentos, 'comite-membros': () => telaMembros(atualizarEu),
   };
   const p = perfil();

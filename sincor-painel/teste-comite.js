@@ -701,6 +701,323 @@ test('termo de comparecimento e parecer do relator: minuta, registro no processo
   assert.equal(p.modelos.pecas.filter((x) => x.registrado_em && !x.editavel).length, 2);
 });
 
+test('ata pelo Autentique: teste, reabertura, webhook, recusa e arquivo assinado guardado', async () => {
+  const crypto = await import('node:crypto');
+  const PDF_ASSINADO = Buffer.from('%PDF-1.4 assinado pelo autentique falso');
+  // Autentique de mentira: guarda o que recebe e deixa o teste decidir quem assinou.
+  const falso = { pedidos: [], docs: new Map(), n: 0 };
+  const lado = createServer(async (req, res) => {
+    const partes = [];
+    for await (const p of req) partes.push(p);
+    const corpo = Buffer.concat(partes);
+    if (req.url === '/assinado.pdf') { res.writeHead(200, { 'Content-Type': 'application/pdf' }); return res.end(PDF_ASSINADO); }
+    let op;
+    if ((req.headers['content-type'] || '').startsWith('multipart/')) {
+      const f = await new Response(corpo, { headers: { 'content-type': req.headers['content-type'] } }).formData();
+      op = { ...JSON.parse(f.get('operations')), arquivo: Buffer.from(await f.get('0').arrayBuffer()) };
+    } else op = JSON.parse(corpo.toString());
+    falso.pedidos.push({ auth: req.headers.authorization, ...op });
+    const responder = (data) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ data })); };
+    if (op.query.includes('createDocument')) {
+      const id = `documento-${String(++falso.n).padStart(4, '0')}`;
+      const signers = op.variables.signers.map((x, i) => ({ public_id: `assinante-${falso.n}-${i}`, email: x.email, viewed: null, signed: null, rejected: null }));
+      falso.docs.set(id, { id, signatures: signers, finalizado: false, apagado: false });
+      return responder({ createDocument: { id, name: op.variables.document.name, signatures: signers.map(({ public_id, email }) => ({ public_id, email })) } });
+    }
+    if (op.query.includes('deleteDocument')) { falso.docs.get(op.query.match(/id: "([^"]+)"/)[1]).apagado = true; return responder({ deleteDocument: true }); }
+    if (op.query.includes('document(id')) {
+      const d = falso.docs.get(op.query.match(/id: "([^"]+)"/)[1]);
+      return responder({ document: { id: d.id, files: { original: null, signed: d.finalizado ? `http://localhost:${lado.address().port}/assinado.pdf` : null }, signatures: d.signatures } });
+    }
+    return responder({ me: { id: '1', name: 'Conta de teste', email: 'conta@teste.local' } });
+  });
+  await new Promise((pronto) => lado.listen(0, pronto));
+  const evento = (email, tipo, extra = {}) => { const d = [...falso.docs.values()].at(-1); const x = d.signatures.find((y) => y.email === email); x[tipo] = { ip: '203.0.113.7', reason: null, created_at: '2026-12-02T12:00:00.000000Z', ...extra }; };
+  const esperar = async (condicao) => { for (let i = 0; i < 60; i++) { if (await condicao()) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
+  const webhook = (corpo, segredo = 'segredo-de-teste') => fetch(`${base}/api/autentique/webhook`, {
+    method: 'POST', body: corpo,
+    headers: { 'Content-Type': 'application/json', ...(segredo ? { 'X-Autentique-Signature': crypto.createHmac('sha256', segredo).update(corpo).digest('hex') } : {}) },
+  });
+  const ligar = { AUTENTIQUE_URL: `http://localhost:${lado.address().port}/graphql`, AUTENTIQUE_TOKEN: 'token-falso-de-teste' };
+  try {
+    // Reunião e ata.
+    const r = await ok(chamar(c.sec, '/api/comite/reunioes', { tipo: 'extraordinaria', quando: `${ha(2)}T10:00`, local: 'Sede do SINCOR-GO' }));
+    await ok(chamar(c.sec, `/api/comite/reunioes/${r.id}/chamada`, { presencas: ['pres', 'sec', 'vice', 'cons1'].map((k) => ({ membro_id: id[k], situacao: 'presente' })) }));
+    const nova = await ok(chamar(c.sec, '/api/comite/atas', { reuniao_id: r.id }));
+    const url = `/api/comite/atas/${nova.id}`;
+    const a0 = await ok(chamar(c.sec, url));
+    const texto = a0.texto.replace(/Leitura da ata anterior: /, 'Leitura da ata anterior: aprovada.').replace(/Deliberação: /g, 'Deliberação: aprovado por unanimidade.');
+    await ok(chamar(c.sec, url, { texto }));
+    // O e-mail de contato, quando existe, vale mais que o do acesso (o conselheiro tem um cadastrado em outro teste).
+    const mail = { pres: 'pres@teste.local', sec: 'sec@teste.local', vice: 'vice@teste.local', cons1: 'caio@exemplo.test' };
+    const emails = Object.values(mail).sort();
+
+    // Desligado: nada muda.
+    assert.deepEqual(await ok(chamar(c.sec, '/api/comite/autentique')), { ligado: false, teste: true, webhook: false });
+    assert.equal((await chamar(c.sec, `${url}/enviar`, { via: 'autentique' })).status, 409);
+    assert.equal((await ok(chamar(c.sec, url))).situacao, 'rascunho');
+    assert.equal((await chamar(c.cons1, '/api/comite/autentique')).status, 403, 'só a secretaria vê o estado do Autentique');
+
+    // Modo teste (o padrão): o documento sai como sandbox e a ata nunca vira "assinada".
+    Object.assign(process.env, ligar);
+    assert.deepEqual(await ok(chamar(c.sec, '/api/comite/autentique')), { ligado: true, teste: true, webhook: false });
+    assert.equal((await ok(chamar(c.sec, url))).modos.autentique, true);
+    await ok(chamar(c.sec, `${url}/enviar`, { via: 'autentique' }));
+    const envio = falso.pedidos.find((x) => x.query.includes('createDocument'));
+    assert.equal(envio.auth, 'Bearer token-falso-de-teste');
+    assert.equal(envio.variables.sandbox, true);
+    assert.deepEqual(envio.variables.signers.map((x) => x.email).sort(), emails);
+    assert.ok(envio.variables.signers.every((x) => x.action === 'SIGN'));
+    assert.equal(envio.arquivo.subarray(0, 5).toString(), '%PDF-');
+    let a = await ok(chamar(c.sec, url));
+    assert.deepEqual([a.situacao, a.via, a.autentique.teste], ['assinatura', 'autentique', true]);
+    assert.equal((await chamar(c.pres, `${url}/assinar`, { senha: 'senha-do-pres', li: true })).status, 409, 'pelo Autentique não se assina com a senha do portal');
+    assert.equal((await ok(chamar(c.pres, url))).pode.assinar, false);
+    assert.equal((await ok(chamar(c.pres, '/api/comite/painel'))).numeros.assinar, 0);
+    for (const e of emails) evento(e, 'signed');
+    await ok(chamar(c.sec, `${url}/autentique/atualizar`, {}));
+    a = await ok(chamar(c.sec, url));
+    assert.deepEqual([a.situacao, a.autentique.teste_concluido, a.signatarios.every((s) => s.assinado_em)], ['assinatura', true, true], 'sandbox não vale como ata assinada');
+    // Reabrir apaga o documento de teste e devolve a ata ao rascunho.
+    await ok(chamar(c.sec, `${url}/reabrir`, { motivo: 'Refazer pelo modo real' }));
+    assert.equal([...falso.docs.values()][0].apagado, true);
+    a = await ok(chamar(c.sec, url));
+    assert.deepEqual([a.situacao, a.via, a.autentique, a.signatarios.every((s) => !s.assinado_em)], ['rascunho', 'portal', null, true]);
+
+    // Modo real, com webhook.
+    process.env.AUTENTIQUE_SANDBOX = '0';
+    process.env.AUTENTIQUE_WEBHOOK_SECRET = 'segredo-de-teste';
+    await ok(chamar(c.sec, `${url}/enviar`, { via: 'autentique' }));
+    assert.equal(falso.pedidos.filter((x) => x.query.includes('createDocument')).at(-1).variables.sandbox, false);
+    const id2 = [...falso.docs.keys()].at(-1);
+    const aviso = (tipo, dados) => JSON.stringify({ event: { type: tipo, data: dados } });
+    assert.equal((await webhook(aviso('signature.accepted', { object: 'signature', document: id2 }), null)).status, 401, 'sem assinatura');
+    assert.equal((await webhook(aviso('signature.accepted', { object: 'signature', document: id2 }), 'outro-segredo')).status, 401, 'assinatura de outro');
+    evento(mail.pres, 'signed');
+    evento(mail.sec, 'signed');
+    evento(mail.cons1, 'rejected', { reason: 'Discordo da deliberação' });
+    assert.equal((await webhook(aviso('signature.accepted', { object: 'signature', document: id2 }))).status, 200);
+    assert.ok(await esperar(async () => (await ok(chamar(c.sec, url))).signatarios.filter((s) => s.assinado_em).length === 2), 'o aviso dispara a conferência');
+    a = await ok(chamar(c.sec, url));
+    const recusou = a.signatarios.find((s) => s.nome === PESSOAS.cons1);
+    assert.deepEqual([recusou.recusa_motivo, a.situacao], ['Discordo da deliberação', 'assinatura']);
+    // O conselheiro mudou de ideia e assinou; falta o vice.
+    const d2 = falso.docs.get(id2);
+    d2.signatures.find((x) => x.email === mail.cons1).rejected = null;
+    evento(mail.cons1, 'signed');
+    evento(mail.vice, 'signed');
+    d2.finalizado = true;
+    assert.equal((await webhook(aviso('document.finished', { object: 'document', id: id2 }))).status, 200);
+    assert.ok(await esperar(async () => (await ok(chamar(c.sec, url))).situacao === 'assinada'), 'todos assinaram: ata assinada');
+    a = await ok(chamar(c.sec, url));
+    assert.equal(a.integra, true);
+    assert.ok(a.documentos.some((d) => /assinada no Autentique/.test(d.nome)));
+    const pdf = await chamar(c.pres, `${url}/pdf`);
+    assert.deepEqual([pdf.status, pdf.json.equals(PDF_ASSINADO)], [200, true], 'o PDF da ata assinada é o arquivo assinado');
+    assert.equal((await chamar(c.sec, `${url}/reabrir`, { motivo: 'Tentar mudar' })).status, 409);
+    delete process.env.AUTENTIQUE_WEBHOOK_SECRET;
+    assert.equal((await webhook(aviso('document.finished', { object: 'document', id: id2 }))).status, 404, 'sem segredo o webhook não existe');
+  } finally {
+    for (const k of ['AUTENTIQUE_URL', 'AUTENTIQUE_TOKEN', 'AUTENTIQUE_SANDBOX', 'AUTENTIQUE_WEBHOOK_SECRET']) delete process.env[k];
+    lado.close();
+  }
+});
+
+test('cadastro público do corretor: documentos, pacote assinado pelo Autentique e demanda de filiação', async () => {
+  const crypto = await import('node:crypto');
+  const { cpfValido, cnpjValido } = await import('./validar.js');
+  const PDF_ASSINADO = Buffer.from('%PDF-1.4 pacote assinado pelo autentique falso');
+  const falso = { pedidos: [], docs: new Map(), n: 0 };
+  const lado = createServer(async (req, res) => {
+    const partes = [];
+    for await (const p of req) partes.push(p);
+    const corpo = Buffer.concat(partes);
+    if (req.url === '/assinado.pdf') { res.writeHead(200, { 'Content-Type': 'application/pdf' }); return res.end(PDF_ASSINADO); }
+    let op;
+    if ((req.headers['content-type'] || '').startsWith('multipart/')) {
+      const f = await new Response(corpo, { headers: { 'content-type': req.headers['content-type'] } }).formData();
+      op = { ...JSON.parse(f.get('operations')), arquivo: Buffer.from(await f.get('0').arrayBuffer()) };
+    } else op = JSON.parse(corpo.toString());
+    falso.pedidos.push(op);
+    const responder = (data) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ data })); };
+    if (op.query.includes('createDocument')) {
+      const id = `cadastro-doc-${String(++falso.n).padStart(4, '0')}`;
+      const signers = op.variables.signers.map((x, i) => ({ public_id: `signer-${falso.n}-${i}`, email: x.email, viewed: null, signed: null, rejected: null }));
+      falso.docs.set(id, { id, signatures: signers, finalizado: false, apagado: false });
+      return responder({ createDocument: { id, name: op.variables.document.name, signatures: signers.map(({ public_id, email }) => ({ public_id, email })) } });
+    }
+    if (op.query.includes('deleteDocument')) { falso.docs.get(op.query.match(/id: "([^"]+)"/)[1]).apagado = true; return responder({ deleteDocument: true }); }
+    if (op.query.includes('document(id')) {
+      const d = falso.docs.get(op.query.match(/id: "([^"]+)"/)[1]);
+      return responder({ document: { id: d.id, files: { original: null, signed: d.finalizado ? `http://localhost:${lado.address().port}/assinado.pdf` : null }, signatures: d.signatures } });
+    }
+    return responder({ me: { id: '1', name: 'Conta de teste', email: 'conta@teste.local' } });
+  });
+  await new Promise((pronto) => lado.listen(0, pronto));
+  const esperar = async (condicao) => { for (let i = 0; i < 60; i++) { if (await condicao()) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
+  cnpj.trocarBusca(async () => ({ status: 404, ok: false, json: async () => ({}) })); // sem Receita de verdade no teste
+  const PDF = Buffer.from('%PDF-1.4 documento de teste');
+  const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('dados')]);
+  const dadosPf = { tipo: 'pf', aceite: true, nome: 'Maria Aparecida Souza', documento: '52998224725', rg: '1234567 SSP/GO', nascimento: '1985-04-12', susep: '100200300', telefone: '62991234567', email: 'maria@corretora.test', endereco: 'Rua das Flores, 100, Setor Bueno', cidade: 'Goiânia', uf: 'GO', cep: '74230010', tem_conjuge: true, conjuge_nome: 'José Souza', tem_filhos: true, filhos_nomes: 'Ana Souza, Pedro Souza' };
+  assert.ok(cpfValido(dadosPf.documento) && cnpjValido('11222333000181'));
+  const enviar = (token, slot, nome, corpo) => chamar(null, `/api/publico/cadastro/${token}/arquivo?slot=${slot}&nome=${encodeURIComponent(nome)}`, null, 'POST', corpo);
+  try {
+    // Dados: autorização, validações e CPF repetido.
+    assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPf, aceite: false })).status, 422, 'sem autorização não segue');
+    assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPf, documento: '11111111111' })).status, 422);
+    assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPf, email: 'sem-arroba' })).status, 422);
+    assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPf, tipo: 'xx' })).status, 422);
+    assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPf, conjuge_nome: '' })).status, 422, 'cônjuge incluído pede o nome');
+    const criado = await ok(chamar(null, '/api/publico/cadastro', dadosPf));
+    assert.match(criado.numero, /^CAD-001\/\d{4}$/);
+    assert.equal((await chamar(null, '/api/publico/cadastro', dadosPf)).status, 409, 'o mesmo CPF não abre dois pedidos');
+    assert.equal((await chamar(null, '/api/publico/cadastro/token-que-nao-existe-1234567890')).status, 404);
+    const t = criado.token;
+    const url = `/api/publico/cadastro/${t}`;
+    let p = await ok(chamar(null, url));
+    assert.deepEqual(p.documentos.map((s) => s.chave), ['titular_rg', 'titular_cpf', 'titular_endereco', 'titular_foto', 'conjuge_rg', 'conjuge_cpf', 'conjuge_certidao', 'filhos']);
+    assert.equal(p.situacao, 'rascunho');
+    assert.equal((await chamar(null, `${url}/finalizar`, {})).status, 422, 'sem documentos não finaliza');
+
+    // Arquivos: só o tipo certo, conferido pelo conteúdo.
+    assert.equal((await enviar(t, 'titular_foto', 'foto.pdf', PDF)).status, 422, 'foto só em JPG ou PNG');
+    assert.equal((await enviar(t, 'titular_rg', 'rg.pdf', Buffer.from('isto nao e um pdf'))).status, 422, 'o conteúdo precisa ser do tipo do nome');
+    assert.equal((await enviar(t, 'titular_rg', 'rg.exe', PDF)).status, 422);
+    assert.equal((await enviar(t, 'nao_existe', 'rg.pdf', PDF)).status, 422);
+    assert.equal((await enviar(t, 'contrato_social', 'contrato.pdf', PDF)).status, 422, 'contrato social é de pessoa jurídica');
+    await ok(enviar(t, 'titular_rg', 'rg-antigo.pdf', PDF));
+    p = (await ok(enviar(t, 'titular_rg', 'rg.pdf', PDF)));
+    assert.deepEqual(p.documentos.find((s) => s.chave === 'titular_rg').enviados.map((f) => f.nome), ['rg.pdf'], 'documento de um arquivo só: o novo troca o antigo');
+    for (const [slot, nome, corpo] of [['titular_cpf', 'cpf.jpg', JPG], ['titular_endereco', 'conta.pdf', PDF], ['titular_foto', 'foto.png', PNG], ['conjuge_rg', 'rg-conjuge.pdf', PDF], ['conjuge_cpf', 'cpf-conjuge.png', PNG]]) await ok(enviar(t, slot, nome, corpo));
+    assert.equal((await chamar(null, `${url}/finalizar`, {})).status, 422, 'falta a certidão e os documentos dos filhos');
+    await ok(enviar(t, 'conjuge_certidao', 'certidao.pdf', PDF));
+    p = await ok(enviar(t, 'filhos', 'ana.pdf', PDF));
+    p = await ok(enviar(t, 'filhos', 'pedro.jpg', JPG));
+    assert.equal(p.documentos.find((s) => s.chave === 'filhos').enviados.length, 2, 'filhos aceita vários arquivos');
+    // Corrigir os dados: tirar o cônjuge apaga os documentos dele.
+    p = await ok(chamar(null, url, { ...dadosPf, tem_conjuge: false, conjuge_nome: undefined }, 'PUT'));
+    assert.equal(p.documentos.some((s) => s.grupo === 'Cônjuge'), false);
+    p = await ok(chamar(null, url, dadosPf, 'PUT'));
+    assert.equal(p.documentos.find((s) => s.chave === 'conjuge_rg').enviados.length, 0, 'os arquivos do cônjuge saíram com ele');
+    for (const [slot, nome] of [['conjuge_rg', 'rg-conjuge.pdf'], ['conjuge_cpf', 'cpf-conjuge.pdf'], ['conjuge_certidao', 'certidao.pdf']]) await ok(enviar(t, slot, nome, PDF));
+    const removivel = p.documentos.find((s) => s.chave === 'filhos').enviados[0];
+    p = await ok(chamar(null, `${url}/arquivo/${removivel.id}`, null, 'DELETE'));
+    assert.equal(p.documentos.find((s) => s.chave === 'filhos').enviados.length, 1);
+    await ok(enviar(t, 'filhos', 'ana.pdf', PDF));
+
+    // Sem o Autentique, o pedido fica recebido, com o pacote pronto para a secretaria.
+    p = await ok(chamar(null, `${url}/finalizar`, {}));
+    assert.deepEqual([p.situacao, p.pacote], ['enviado', true]);
+    assert.equal((await chamar(null, `${url}/finalizar`, {})).status, 409);
+    assert.equal((await enviar(t, 'titular_rg', 'rg.pdf', PDF)).status, 409, 'enviado não aceita mais arquivos');
+    const pacote = await chamar(null, `${url}/pacote.pdf`);
+    assert.equal(pacote.status, 200);
+    assert.equal(pacote.json.subarray(0, 5).toString(), '%PDF-');
+    const doc = await PDFDocument.load(pacote.json);
+    assert.ok(doc.getPageCount() >= 5, 'proposta, dois termos de ética, seguro de vida e relação dos documentos');
+    // Acesso da secretaria; quem não é da secretaria não vê.
+    assert.equal((await chamar(c.cons1, '/api/comite/cadastros')).status, 403);
+    assert.equal((await chamar(null, '/api/comite/cadastros')).status, 401);
+    let lista = await ok(chamar(c.sec, '/api/comite/cadastros'));
+    assert.deepEqual([lista.cadastros.length, lista.cadastros[0].situacao, lista.autentique.ligado], [1, 'enviado', false]);
+    const id1 = lista.cadastros[0].id;
+    let det = await ok(chamar(c.sec, `/api/comite/cadastros/${id1}`));
+    assert.deepEqual([det.documentos.flatMap((s) => s.enviados).length, det.pode.enviar_assinatura, det.modelos_provisorios], [9, false, { proposta: true, vida: true }]);
+    const arq = det.documentos[0].enviados[0];
+    const baixado = await chamar(c.sec, `/api/comite/cadastros/${id1}/arquivos/${arq.id}`);
+    assert.deepEqual([baixado.status, baixado.json.equals(PDF)], [200, true]);
+    assert.equal((await chamar(c.sec, `/api/comite/cadastros/${id1}/autentique/enviar`, {})).status, 409, 'Autentique desligado');
+
+    // Autentique em modo teste: o documento sai como sandbox, o teste conclui e nada vai ao Comitê.
+    Object.assign(process.env, { AUTENTIQUE_URL: `http://localhost:${lado.address().port}/graphql`, AUTENTIQUE_TOKEN: 'token-falso-de-teste' });
+    await ok(chamar(c.sec, `/api/comite/cadastros/${id1}/autentique/enviar`, {}));
+    const envio = falso.pedidos.find((x) => x.query.includes('createDocument'));
+    assert.equal(envio.variables.sandbox, true);
+    assert.deepEqual(envio.variables.signers, [{ email: 'maria@corretora.test', action: 'SIGN' }]);
+    assert.deepEqual(envio.arquivo.equals(pacote.json), true, 'o Autentique recebe exatamente o pacote que o corretor vê');
+    assert.equal((await chamar(c.sec, `/api/comite/cadastros/${id1}/autentique/enviar`, {})).status, 409, 'não envia duas vezes');
+    p = await ok(chamar(null, url));
+    assert.deepEqual([p.situacao, p.assinatura.via, p.assinatura.teste, p.assinatura.assinou], ['assinatura', 'autentique', true, false]);
+    const primeiro = [...falso.docs.values()][0];
+    primeiro.signatures[0].viewed = { ip: '203.0.113.9', created_at: '2026-12-02T12:00:00.000000Z' };
+    await ok(chamar(c.sec, `/api/comite/cadastros/${id1}/autentique/atualizar`, {}));
+    assert.equal((await ok(chamar(null, url))).assinatura.visto, true);
+    primeiro.signatures[0].signed = { ip: '203.0.113.9', created_at: '2026-12-02T12:05:00.000000Z' };
+    await ok(chamar(c.sec, `/api/comite/cadastros/${id1}/autentique/atualizar`, {}));
+    det = await ok(chamar(c.sec, `/api/comite/cadastros/${id1}`));
+    assert.deepEqual([det.situacao, det.autentique.teste_concluido, det.demanda], ['assinatura', true, null], 'assinatura de teste não vale');
+
+    // Modo real: refaz o envio, o webhook avisa e a demanda de filiação nasce com tudo anexado.
+    process.env.AUTENTIQUE_SANDBOX = '0';
+    process.env.AUTENTIQUE_WEBHOOK_SECRET = 'segredo-de-teste';
+    assert.equal((await chamar(c.sec, `/api/comite/cadastros/${id1}/autentique/atualizar`, {})).status, 200);
+    await ok(chamar(c.sec, `/api/comite/cadastros/${id1}/autentique/enviar`, { refazer: true }));
+    assert.equal(primeiro.apagado, true, 'o documento de teste foi apagado no Autentique');
+    const real = [...falso.docs.values()].at(-1);
+    assert.equal(falso.pedidos.filter((x) => x.query.includes('createDocument')).at(-1).variables.sandbox, false);
+    real.signatures[0].signed = { ip: '203.0.113.9', created_at: '2026-12-02T13:00:00.000000Z' };
+    real.finalizado = true;
+    const aviso = JSON.stringify({ event: { type: 'document.finished', data: { object: 'document', id: real.id } } });
+    const r = await fetch(`${base}/api/autentique/webhook`, { method: 'POST', body: aviso, headers: { 'Content-Type': 'application/json', 'X-Autentique-Signature': crypto.createHmac('sha256', 'segredo-de-teste').update(aviso).digest('hex') } });
+    assert.equal(r.status, 200);
+    assert.ok(await esperar(async () => (await ok(chamar(c.sec, `/api/comite/cadastros/${id1}`))).situacao === 'no_comite'), 'assinado: cai na esteira do Comitê');
+    det = await ok(chamar(c.sec, `/api/comite/cadastros/${id1}`));
+    assert.equal(det.levado_por, 'Autentique');
+    const demanda = await ok(chamar(c.pres, `/api/comite/demandas/${det.demanda.id}`));
+    assert.deepEqual([demanda.tipo, demanda.solicitante, demanda.documento, demanda.situacao], ['filiacao', 'Maria Aparecida Souza', '52998224725', 'aberta']);
+    assert.equal(demanda.documentos.length, 10, 'pacote assinado + 9 documentos do corretor');
+    assert.match(demanda.documentos[0].nome, /Formulários assinados\.pdf$/);
+    assert.ok(demanda.documentos.some((d) => d.nome === 'Titular - Foto 3x4.png'));
+    assert.equal(demanda.documentos.filter((d) => /^Filhos - RG, CPF ou certidão de nascimento [12]\.(pdf|jpg)$/.test(d.nome)).length, 2, 'cada arquivo dos filhos tem o seu número');
+    assert.ok(demanda.voto, 'a filiação entra na votação dos membros');
+    p = await ok(chamar(null, url));
+    assert.equal(p.situacao, 'no_comite');
+    assert.equal((await chamar(c.sec, `/api/comite/cadastros/${id1}`, null, 'DELETE')).status, 409, 'o que está no Comitê fica');
+    assert.equal((await chamar(null, '/api/publico/cadastro', dadosPf)).status, 409, 'demanda aberta: não abre outro pedido');
+    const lido = await chamar(c.pres, `/api/comite/documentos/${demanda.documentos[0].id}`);
+    assert.deepEqual([lido.status, lido.json.equals(PDF_ASSINADO)], [200, true], 'o arquivo assinado fica na demanda');
+    delete process.env.AUTENTIQUE_WEBHOOK_SECRET;
+    for (const k of ['AUTENTIQUE_URL', 'AUTENTIQUE_TOKEN', 'AUTENTIQUE_SANDBOX']) delete process.env[k];
+
+    // Pessoa jurídica, sem Autentique: a secretaria leva ao Comitê dizendo como conferiu a assinatura.
+    const dadosPj = { tipo: 'pj', aceite: true, nome: 'Corretora Cerrado Seguros Ltda', nome_fantasia: 'Cerrado Seguros', documento: '11222333000181', susep: '200300400', telefone: '6233334444', email: 'contato@cerrado.test', endereco: 'Av. Goiás, 500, Centro', cidade: 'Goiânia', uf: 'GO', titular_nome: 'Carlos Eduardo Lima', titular_cpf: '11144477735', rt_nome: 'Fernanda Lima Pires', rt_cpf: '39053344705', tem_conjuge: false, tem_filhos: false };
+    assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPj, titular_cpf: '12345678900' })).status, 422);
+    assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPj, documento: '11222333000182' })).status, 422, 'CNPJ inválido');
+    const pj = await ok(chamar(null, '/api/publico/cadastro', dadosPj));
+    assert.match(pj.numero, /^CAD-002\//);
+    const urlPj = `/api/publico/cadastro/${pj.token}`;
+    p = await ok(chamar(null, urlPj));
+    assert.deepEqual(p.documentos.map((s) => s.chave), ['contrato_social', 'titular_rg', 'titular_cpf', 'titular_endereco', 'titular_foto', 'rt_foto']);
+    for (const [slot, nome, corpo] of [['contrato_social', 'contrato.pdf', PDF], ['titular_rg', 'rg.jpg', JPG], ['titular_cpf', 'cpf.pdf', PDF], ['titular_endereco', 'luz.pdf', PDF], ['titular_foto', 'foto.jpg', JPG], ['rt_foto', 'foto-rt.png', PNG]]) await ok(enviar(pj.token, slot, nome, corpo));
+    p = await ok(chamar(null, `${urlPj}/finalizar`, {}));
+    assert.equal(p.situacao, 'enviado');
+    const idPj = (await ok(chamar(c.sec, '/api/comite/cadastros'))).cadastros.find((x) => x.numero === pj.numero).id;
+    assert.equal((await chamar(c.sec, `/api/comite/cadastros/${idPj}/enviar-ao-comite`, { motivo: 'curto' })).status, 422);
+    const levado = await ok(chamar(c.sec, `/api/comite/cadastros/${idPj}/enviar-ao-comite`, { motivo: 'Assinado em papel e conferido pela secretaria' }));
+    const demandaPj = await ok(chamar(c.pres, `/api/comite/demandas/${levado.demanda_id}`));
+    assert.match(demandaPj.descricao, /SEM assinatura eletrônica/);
+    assert.match(demandaPj.documentos[0].nome, /sem assinatura eletrônica/);
+    assert.equal(demandaPj.documentos.length, 7);
+    assert.equal((await chamar(c.sec, `/api/comite/cadastros/${idPj}/enviar-ao-comite`, { motivo: 'Assinado em papel e conferido pela secretaria' })).status, 409);
+
+    // Cadastro que não terminou pode ser excluído pela secretaria, com os arquivos.
+    const sobra = await ok(chamar(null, '/api/publico/cadastro', { ...dadosPf, documento: '11144477735', email: 'outro@corretora.test', tem_conjuge: false, tem_filhos: false }));
+    await ok(enviar(sobra.token, 'titular_rg', 'rg.pdf', PDF));
+    const idSobra = (await ok(chamar(c.sec, '/api/comite/cadastros'))).cadastros.find((x) => x.numero === sobra.numero).id;
+    await ok(chamar(c.sec, `/api/comite/cadastros/${idSobra}`, null, 'DELETE'));
+    assert.equal((await chamar(null, `/api/publico/cadastro/${sobra.token}`)).status, 404);
+    assert.equal((await q('select count(*)::int as n from comite_cadastro_arquivos where cadastro_id = $1', [idSobra]))[0].n, 0);
+    // Tudo fica no registro do Comitê.
+    const registro = (await q("select acao from comite_registro where alvo like 'CAD-%'")).map((x) => x.acao).join('|');
+    assert.match(registro, /recebeu o cadastro do corretor/);
+    assert.match(registro, /abriu a demanda DEM-/);
+  } finally {
+    for (const k of ['AUTENTIQUE_URL', 'AUTENTIQUE_TOKEN', 'AUTENTIQUE_SANDBOX', 'AUTENTIQUE_WEBHOOK_SECRET']) delete process.env[k];
+    lado.close();
+  }
+});
+
 test('desligar membro corta o acesso, e a cópia de segurança leva o Comitê', async () => {
   assert.equal((await chamar(c.pres, `/api/comite/membros/${id.pres}`, { ativo: false })).status, 422, 'ninguém se desliga sozinho');
   await ok(chamar(c.pres, `/api/comite/membros/${id.sup}`, { ativo: false }));
@@ -708,6 +1025,9 @@ test('desligar membro corta o acesso, e a cópia de segurança leva o Comitê', 
   const copia = await exportar();
   assert.equal(copia.tabelas.comite_processos.length, 7);
   assert.equal(copia.tabelas.comite_pecas.length, 2);
-  assert.ok(copia.tabelas.comite_documentos.length === 10 && copia.tabelas.comite_signatarios.length === 5);
+  const [{ n: docs }] = await q('select count(*)::int as n from comite_documentos');
+  assert.ok(copia.tabelas.comite_documentos.length === docs && docs >= 11 && copia.tabelas.comite_signatarios.length === 9);
+  assert.equal(copia.tabelas.comite_cadastros.length, 2);
+  assert.equal(copia.tabelas.comite_cadastro_arquivos.length, 15, 'os documentos do corretor vão na cópia');
   assert.equal(copia.tabelas.comite_demanda_votos.length, 3);
 });

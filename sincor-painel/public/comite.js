@@ -931,12 +931,23 @@ export async function telaAta(id) {
     ${editando ? `<form id="f-ata" class="cartao">
         <label>Texto da ata <textarea name="texto" id="texto-ata" rows="22" required>${esc(a.texto)}</textarea></label>
         <fieldset class="bloco"><legend>Quem assina</legend>${a.candidatos.map((c) => `<label class="marcar"><input type="checkbox" name="signatarios" value="${c.membro_id}" ${c.assina ? 'checked' : ''}> ${esc(c.nome)} (${esc(c.funcao_nome)})${c.acesso ? '' : ' · sem acesso para assinar'}</label>`).join('')}</fieldset>
+        ${a.modos ? `<fieldset class="bloco"><legend>Assinatura</legend>
+          <label class="marcar"><input type="radio" name="via" value="portal" checked> Pelo portal, com a senha de cada um</label>
+          <label class="marcar"><input type="radio" name="via" value="autentique" ${a.modos.autentique ? '' : 'disabled'}> Pelo Autentique, por e-mail${a.modos.autentique ? (a.modos.teste ? ' · modo teste' : '') : ' · ainda não ligado'}</label></fieldset>` : ''}
         <div class="aviso erro aviso-form" hidden></div>
         <div class="linha"><button class="botao claro" type="submit">Salvar rascunho</button><button class="botao" type="button" id="enviar-ata">Salvar e enviar para assinatura</button><span class="pequeno" id="salvo"></span></div></form>`
       : arquivada ? '' : `<article class="papel-ata">${esc(a.texto)}</article>`}
+    ${a.autentique && a.situacao === 'assinatura' ? `<div class="destaque"><span class="pequeno">Assinatura pelo Autentique${a.autentique.teste ? ' · MODO TESTE' : ''}</span>
+      <div class="linha entre"><h2>${a.autentique.teste_concluido ? 'Teste concluído: estas assinaturas não valem' : 'Cada um assina pelo e-mail que recebeu'}</h2>
+      ${a.pode.secretaria ? '<span class="linha"><button type="button" class="botao claro mini" id="autentique-atualizar">Atualizar</button><button type="button" class="botao claro mini" id="autentique-reenviar">Reenviar pedido</button></span>' : ''}</div>
+      ${a.autentique.erro ? `<div class="aviso erro">${esc(a.autentique.erro)}</div>` : ''}
+      ${a.autentique.teste_concluido ? '<p class="pequeno suave">Reabra a ata e envie de novo, sem o modo teste, para valer.</p>' : ''}</div>` : ''}
+    ${a.autentique && a.situacao === 'assinada' && a.autentique.arquivo_id ? `<div class="destaque"><span class="pequeno">Assinada pelo Autentique</span><div class="linha entre"><h2>Arquivo assinado guardado</h2><button type="button" class="botao claro" data-abrir="/api/comite/atas/${a.id}/pdf" data-baixar="/api/comite/atas/${a.id}/pdf" data-nome="${esc(a.numero.replace('/', '-'))}-assinada.pdf">Abrir PDF assinado</button></div></div>` : ''}
     ${arquivada ? `<h2>Arquivo da ata</h2>${blocoDocumentos(a.documentos, a.pode.secretaria, 'Anexar outro arquivo')}` : `<h2>Assinaturas${a.situacao === 'rascunho' ? '' : ` (${assinadas} de ${a.signatarios.length})`}</h2>
     ${a.signatarios.length ? `<ul class="lista-simples cartao">${a.signatarios.map((s) => `<li><span><b>${esc(s.nome)}</b><br><span class="pequeno suave">${esc(s.funcao_nome)}</span></span>
-      ${s.assinado_em ? `<span class="selo verde">Assinou ${fmtHora(s.assinado_em)}</span>` : `<span class="selo ${a.situacao === 'assinatura' ? 'ouro' : ''}">${a.situacao === 'assinatura' ? 'Pendente' : 'A assinar'}</span>`}</li>`).join('')}</ul>` : vazio('Marque quem assina.')}
+      ${s.assinado_em ? `<span class="selo verde">Assinou ${fmtHora(s.assinado_em)}</span>`
+        : s.recusou_em ? `<span class="selo vermelho">Recusou${s.recusa_motivo ? `: ${esc(s.recusa_motivo)}` : ''}</span>`
+        : `<span class="selo ${a.situacao === 'assinatura' ? 'ouro' : ''}">${a.situacao === 'assinatura' ? (s.visto_em ? 'Viu, falta assinar' : 'Pendente') : 'A assinar'}</span>`}</li>`).join('')}</ul>` : vazio('Marque quem assina.')}
     ${a.hash ? `<p class="pequeno suave">Código de conferência: <span class="codigo">${esc(a.hash)}</span></p>` : ''}
     ${a.situacao === 'assinatura' && a.pode.secretaria ? '<p><button type="button" class="botao claro mini" id="reabrir">Reabrir para corrigir</button></p>' : ''}
     ${a.situacao !== 'rascunho' && (a.documentos.length || a.pode.secretaria) ? `<h2>Versão assinada por fora</h2><p class="pequeno suave">Se a ata também for assinada no gov.br ou com certificado digital, guarde o arquivo aqui.</p>${blocoDocumentos(a.documentos, a.pode.secretaria, 'Anexar arquivo assinado')}` : ''}`}`;
@@ -952,7 +963,7 @@ export async function telaAta(id) {
       ev.target.disabled = true;
       try {
         await salvar();
-        await api(`/api/comite/atas/${a.id}/enviar`, { method: 'POST' });
+        await api(`/api/comite/atas/${a.id}/enviar`, { body: { via: new FormData(form).get('via') || 'portal' } });
         await recarregar();
       } catch (e) {
         aviso.textContent = e.message;
@@ -969,6 +980,14 @@ export async function telaAta(id) {
     await api(`/api/comite/atas/${a.id}/assinar`, { body: { senha: v.senha, li: v.li === 'on' } });
     await recarregar();
   }));
+  $('#autentique-atualizar')?.addEventListener('click', async (ev) => {
+    ev.target.disabled = true;
+    try { await api(`/api/comite/atas/${a.id}/autentique/atualizar`, { method: 'POST' }); await recarregar(); } catch (e) { erroNaTela(e); ev.target.disabled = false; }
+  });
+  $('#autentique-reenviar')?.addEventListener('click', async (ev) => {
+    ev.target.disabled = true;
+    try { await api(`/api/comite/atas/${a.id}/autentique/reenviar`, { method: 'POST' }); ev.target.textContent = 'Reenviado'; } catch (e) { erroNaTela(e); ev.target.disabled = false; }
+  });
   $('#reabrir')?.addEventListener('click', () => formulario('Reabrir a ata', `
     <p>As assinaturas já colhidas são anuladas e o motivo fica registrado.</p>
     <label>Motivo <input type="text" name="motivo" required minlength="5" maxlength="300"></label>`,
@@ -1059,5 +1078,84 @@ export async function telaDocumentos() {
   ligar('[data-retirar-doc]', (b) => formulario('Retirar do arquivo', '<p>O documento sai do arquivo geral. A retirada fica registrada.</p>', 'Retirar', async () => {
     await api(`/api/comite/arquivo/${b.dataset.retirarDoc}`, { method: 'DELETE' });
     await telaDocumentos();
+  }, { perigo: true }));
+}
+
+// ---------- Admissões: cadastros de corretor feitos pelo site ----------
+const SITUACAO_CADASTRO = { rascunho: ['', 'Preenchendo'], enviado: ['ouro', 'Recebido'], assinatura: ['ouro', 'Aguardando assinatura'], no_comite: ['verde', 'No Comitê'] };
+const tamanhoArq = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+export async function telaCadastros() {
+  const d = await api('/api/comite/cadastros');
+  const link = `${location.origin}/cadastro`;
+  ui.tela.innerHTML = `
+    <div class="linha entre"><h1>Admissões</h1><button type="button" class="botao claro" id="copiar-link">Copiar link do cadastro</button></div>
+    ${d.autentique.ligado ? '' : '<div class="aviso">Autentique desligado: a assinatura dos formulários é feita à mão.</div>'}
+    ${d.cadastros.length ? d.cadastros.map((c) => `<a class="cartao processo" href="#/cadastro/${c.id}">
+      <div class="linha entre"><b class="numero-processo">${esc(c.numero)}</b><span class="linha">${c.recusou ? '<span class="selo vermelho">Recusou assinar</span>' : ''}${c.assinou ? `<span class="selo ${c.teste ? '' : 'verde'}">${c.teste ? 'Assinou (teste)' : 'Assinou'}</span>` : ''}${selo(SITUACAO_CADASTRO[c.situacao])}</span></div>
+      <div class="assunto">${esc(c.nome)}</div>
+      <div class="pequeno suave">${esc([c.tipo_nome, fmtDoc(c.documento), c.email, c.demanda_numero && `Demanda ${c.demanda_numero}`].filter(Boolean).join(' · '))}</div></a>`).join('') : vazio('Nenhum cadastro ainda.')}`;
+  $('#copiar-link').addEventListener('click', async (ev) => {
+    try { await navigator.clipboard.writeText(link); ev.target.textContent = 'Link copiado'; } catch { ev.target.textContent = link; }
+  });
+}
+
+export async function telaCadastro(id) {
+  const c = await api(`/api/comite/cadastros/${Number(id)}`);
+  const recarregar = () => telaCadastro(id);
+  const a = c.autentique;
+  const d = c.dados;
+  const pj = c.tipo === 'pj';
+  const linhaDado = (rotulo, valor) => (valor ? `<dt class="pequeno suave">${esc(rotulo)}</dt><dd style="margin:0;overflow-wrap:anywhere">${esc(valor)}</dd>` : '');
+  ui.tela.innerHTML = `
+    <p class="pequeno"><a href="#/cadastros">← Admissões</a></p>
+    <div class="linha entre"><h1>${esc(c.numero)}</h1>${c.pacote ? `<button type="button" class="botao claro" data-abrir="/api/comite/cadastros/${c.id}/pacote.pdf" data-baixar="/api/comite/cadastros/${c.id}/pacote.pdf" data-nome="${esc(c.numero.replace('/', '-'))}.pdf">Ver formulários</button>` : ''}</div>
+    <div class="linha" style="margin-bottom:10px">${selo(SITUACAO_CADASTRO[c.situacao])}<span class="pequeno suave">${esc(c.tipo_nome)}</span></div>
+    ${c.demanda ? `<div class="destaque"><span class="pequeno">Esteira do Comitê</span><div class="linha entre"><h2>Pedido em análise</h2><a class="botao claro" href="#/demanda/${c.demanda.id}">${esc(c.demanda.numero)}</a></div>
+      <p class="pequeno suave">${c.levado_por === 'Autentique' ? 'Chegou assinado pelo Autentique.' : `Levado pela secretaria (${esc(c.levado_por)}), sem assinatura eletrônica.`}</p></div>` : ''}
+    ${c.situacao === 'assinatura' || (a.enviado && !c.demanda) ? `<div class="destaque"><span class="pequeno">Assinatura pelo Autentique${a.teste ? ' · MODO TESTE' : ''}</span>
+      <div class="linha entre"><h2>${a.teste_concluido ? 'Teste concluído: a assinatura não vale' : a.recusou_em ? 'Recusou assinar' : a.assinado_em ? 'Assinou' : a.visto_em ? 'Viu, falta assinar' : 'Pedido enviado por e-mail'}</h2>
+      <span class="linha">${c.pode.atualizar ? '<button type="button" class="botao claro mini" id="atualizar">Atualizar</button>' : ''}${c.pode.atualizar && !a.assinado_em && !a.recusou_em ? '<button type="button" class="botao claro mini" id="reenviar">Reenviar pedido</button>' : ''}</span></div>
+      ${a.recusa_motivo ? `<p class="pequeno">Motivo: ${esc(a.recusa_motivo)}</p>` : ''}
+      ${a.erro ? `<div class="aviso erro">${esc(a.erro)}</div>` : ''}</div>` : ''}
+    ${!c.demanda && c.situacao === 'enviado' && !a.enviado ? `<div class="destaque"><span class="pequeno">Assinatura</span><div class="linha entre"><h2>${a.ligado ? 'Pronto para enviar ao corretor' : 'Autentique desligado'}</h2>
+      ${c.pode.enviar_assinatura ? `<button type="button" class="botao" id="enviar-assinatura">Enviar para assinar${a.teste_agora ? ' (teste)' : ''}</button>` : ''}</div>
+      ${a.erro ? `<div class="aviso erro">${esc(a.erro)}</div>` : ''}</div>` : ''}
+    ${c.modelos_provisorios.proposta || c.modelos_provisorios.vida ? `<div class="aviso">O pacote leva texto provisório ${[c.modelos_provisorios.proposta && 'na proposta de admissão', c.modelos_provisorios.vida && 'no termo do seguro de vida'].filter(Boolean).join(' e ')}, até chegarem os modelos oficiais.</div>` : ''}
+    <section class="cartao"><h2>Dados</h2><dl style="display:grid;grid-template-columns:minmax(96px,30%) minmax(0,1fr);gap:8px 12px;margin:0">
+      ${linhaDado(pj ? 'Razão social' : 'Nome', c.nome)}${linhaDado(pj ? 'Nome fantasia' : '', d.nome_fantasia)}${linhaDado(pj ? 'CNPJ' : 'CPF', fmtDoc(c.documento))}
+      ${linhaDado('Registro na SUSEP', d.susep)}${linhaDado('RG', d.rg)}${linhaDado('Nascimento', d.nascimento && dia(d.nascimento))}
+      ${linhaDado('E-mail', c.email)}${linhaDado('Celular', fmtTel(c.telefone))}${linhaDado('Endereço', `${d.endereco}, ${d.cidade}/${d.uf}`)}
+      ${linhaDado('Sócio titular', pj && `${d.titular_nome} · CPF ${fmtDoc(d.titular_cpf)}`)}${linhaDado('Responsável técnico', pj && `${d.rt_nome} · CPF ${fmtDoc(d.rt_cpf)}`)}
+      ${linhaDado('Cônjuge', d.tem_conjuge ? d.conjuge_nome : 'não inclui')}${linhaDado('Filhos', d.tem_filhos ? d.filhos_nomes : 'não inclui')}
+      ${linhaDado('Pedido criado', fmtHora(c.criado_em))}</dl></section>
+    <section class="cartao"><h2>Documentos anexados</h2>
+      ${c.documentos.map((s) => `<div style="margin:8px 0"><b>${esc(s.grupo)} · ${esc(s.nome)}</b>
+        ${s.enviados.length ? `<ul class="documentos">${s.enviados.map((f) => `<li><span>${esc(f.nome)} <span class="pequeno suave">${tamanhoArq(f.tamanho)}</span></span><a class="botao claro mini" target="_blank" rel="noopener" href="/api/comite/cadastros/${c.id}/arquivos/${f.id}">Abrir</a></li>`).join('')}</ul>` : '<div class="pequeno" style="color:#a3231b">Não enviado</div>'}</div>`).join('')}</section>
+    <div class="linha" style="margin-top:14px;flex-wrap:wrap">
+      ${c.pode.levar ? '<button type="button" class="botao claro" id="levar">Levar ao Comitê sem assinatura eletrônica</button>' : ''}
+      ${c.pode.refazer_envio ? '<button type="button" class="botao claro" id="refazer">Cancelar o envio e enviar de novo</button>' : ''}
+      ${c.pode.excluir ? '<button type="button" class="botao perigo" id="excluir">Excluir o cadastro</button>' : ''}</div>`;
+  const chamar = (rota, botao, depois = recarregar) => async (ev) => {
+    ev.target.disabled = true;
+    try { await api(`/api/comite/cadastros/${c.id}/${rota}`, { method: 'POST', body: botao?.() ?? {} }); await depois(); } catch (e) { erroNaTela(e); ev.target.disabled = false; }
+  };
+  $('#atualizar')?.addEventListener('click', chamar('autentique/atualizar'));
+  $('#reenviar')?.addEventListener('click', async (ev) => { await chamar('autentique/reenviar', null, async () => { ev.target.textContent = 'Reenviado'; })(ev); });
+  $('#enviar-assinatura')?.addEventListener('click', chamar('autentique/enviar'));
+  $('#refazer')?.addEventListener('click', () => formulario('Enviar de novo', '<p>O pedido atual é apagado no Autentique e um novo chega ao e-mail do corretor.</p>', 'Enviar de novo', async () => {
+    await api(`/api/comite/cadastros/${c.id}/autentique/enviar`, { body: { refazer: true } });
+    await recarregar();
+  }));
+  $('#levar')?.addEventListener('click', () => formulario('Levar ao Comitê', `
+    <p>O pedido vira uma demanda de filiação, com o pacote <b>sem assinatura eletrônica</b>. Use quando o corretor assinou em papel ou a assinatura foi conferida de outro jeito.</p>
+    <label>Como a assinatura foi conferida <input type="text" name="motivo" required minlength="10" maxlength="300" placeholder="Ex.: assinado em papel, conferido pela secretaria"></label>`,
+  'Levar ao Comitê', async (v) => {
+    const r = await api(`/api/comite/cadastros/${c.id}/enviar-ao-comite`, { body: v });
+    location.hash = `#/demanda/${r.demanda_id}`;
+  }));
+  $('#excluir')?.addEventListener('click', () => formulario('Excluir o cadastro', '<p>Os dados e os documentos anexados são apagados. Esta ação não volta.</p>', 'Excluir', async () => {
+    await api(`/api/comite/cadastros/${c.id}`, { method: 'DELETE' });
+    location.hash = '#/cadastros';
   }, { perigo: true }));
 }

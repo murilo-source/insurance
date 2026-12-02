@@ -415,6 +415,20 @@ create table if not exists comite_signatarios (
   aparelho text,
   primary key (ata_id, membro_id)
 );
+-- Assinatura da ata pelo Autentique (autentique.js): cada ata guarda como foi assinada e o documento lá.
+alter table comite_atas add column if not exists assinatura_via text not null default 'portal' check (assinatura_via in ('portal','autentique'));
+alter table comite_atas add column if not exists autentique_id text;
+alter table comite_atas add column if not exists autentique_teste boolean not null default false;
+alter table comite_atas add column if not exists autentique_enviado_em timestamptz;
+alter table comite_atas add column if not exists autentique_checado_em timestamptz;
+alter table comite_atas add column if not exists autentique_erro text;
+alter table comite_atas add column if not exists autentique_arquivo_id integer;
+create unique index if not exists comite_atas_autentique_id on comite_atas (autentique_id) where autentique_id is not null;
+alter table comite_signatarios add column if not exists autentique_id text;
+alter table comite_signatarios add column if not exists email text;
+alter table comite_signatarios add column if not exists visto_em timestamptz;
+alter table comite_signatarios add column if not exists recusou_em timestamptz;
+alter table comite_signatarios add column if not exists recusa_motivo text;
 create table if not exists comite_atos (
   id integer generated always as identity primary key,
   processo_id integer references comite_processos(id) on delete cascade,
@@ -495,6 +509,53 @@ alter table comite_reunioes add column if not exists google_erro text;
 -- CPF ou CNPJ de quem pediu e o retrato dos dados da Receita na hora da consulta.
 alter table comite_demandas add column if not exists documento text;
 alter table comite_demandas add column if not exists receita text;
+-- Cadastro público do corretor (PF ou PJ): dados, documentos, assinatura pelo Autentique e a demanda de filiação que ele gera.
+create table if not exists comite_cadastros (
+  id integer generated always as identity primary key,
+  numero text not null unique,
+  ano integer not null,
+  seq integer not null,
+  token text not null unique,
+  tipo text not null check (tipo in ('pf','pj')),
+  nome text not null,
+  documento text not null,
+  email text not null,
+  telefone text not null,
+  dados text not null,
+  situacao text not null default 'rascunho' check (situacao in ('rascunho','enviado','assinatura','no_comite')),
+  aceite_em timestamptz,
+  finalizado_em timestamptz,
+  pacote bytea,
+  pacote_hash text,
+  autentique_id text,
+  autentique_signer text,
+  autentique_teste boolean not null default false,
+  autentique_enviado_em timestamptz,
+  autentique_checado_em timestamptz,
+  autentique_erro text,
+  visto_em timestamptz,
+  assinado_em timestamptz,
+  recusou_em timestamptz,
+  recusa_motivo text,
+  assinado_arquivo bytea,
+  demanda_id integer references comite_demandas(id) on delete set null,
+  levado_por text,
+  criado_em timestamptz not null default now()
+);
+create unique index if not exists comite_cadastros_autentique on comite_cadastros (autentique_id) where autentique_id is not null;
+create index if not exists comite_cadastros_documento on comite_cadastros (documento);
+create table if not exists comite_cadastro_arquivos (
+  id integer generated always as identity primary key,
+  cadastro_id integer not null references comite_cadastros(id) on delete cascade,
+  slot text not null,
+  nome text not null,
+  tipo text not null,
+  tamanho integer not null,
+  sha256 text not null,
+  conteudo bytea not null,
+  criado_em timestamptz not null default now()
+);
+create index if not exists comite_cadastro_arquivos_cadastro on comite_cadastro_arquivos (cadastro_id);
 -- Dados da notificação ao denunciado (ofício, data, resumo, quem assina, anexos).
 alter table comite_processos add column if not exists notificacao text;
 -- Termos de comparecimento e parecer do relator feitos pelos modelos; depois de registrados, não mudam.

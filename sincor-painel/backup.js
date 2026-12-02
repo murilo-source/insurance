@@ -16,7 +16,7 @@ const TABELAS = ['config', 'usuarios', 'associados', 'parceiros', 'eventos', 'pa
   'push_assinaturas', 'emails', 'materiais', 'whats', 'avisos_enviados',
   'palestras', 'avaliacoes', 'lancamentos', 'visitas', 'exclusoes',
   'comite_membros', 'comite_processos', 'comite_demandas', 'comite_reunioes', 'comite_presencas', 'comite_atas', 'comite_signatarios',
-  'comite_atos', 'comite_demanda_votos', 'comite_prazos', 'comite_impedimentos', 'comite_convocados', 'comite_pecas', 'comite_documentos', 'comite_registro'];
+  'comite_atos', 'comite_demanda_votos', 'comite_prazos', 'comite_impedimentos', 'comite_convocados', 'comite_pecas', 'comite_documentos', 'comite_cadastros', 'comite_cadastro_arquivos', 'comite_registro'];
 const SEM_NUMERO = ['config', 'vot_cedulas', 'vot_votos', 'comite_presencas', 'comite_signatarios', 'comite_impedimentos', 'comite_convocados', 'comite_demanda_votos']; // tabelas sem coluna "id" automática
 
 export async function exportar() {

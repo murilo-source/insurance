@@ -3,7 +3,8 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-const aqui = fileURLToPath(new URL('.', import.meta.url));
+// Sem argumento, usa esta pasta; com uma pasta, fotografa o slides.html dela.
+const aqui = process.argv[2] ? `${process.argv[2].replace(/\/$/, '')}/` : fileURLToPath(new URL('.', import.meta.url));
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 const perfil = fs.mkdtempSync(`${aqui}chrome-`);
 const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--disable-partial-raster', '--num-raster-threads=1', '--enable-gpu-rasterization', '--hide-scrollbars', '--remote-debugging-port=9335', `--user-data-dir=${perfil}`, 'about:blank'], { stdio: 'ignore' });
