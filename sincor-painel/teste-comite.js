@@ -16,6 +16,7 @@ const { exportar } = await import('./backup.js');
 const regras = await import('./comite-regras.js');
 const cnpj = await import('./cnpj.js');
 const susep = await import('./susep.js');
+const cepMod = await import('./cep.js');
 const emailPortal = await import('./email.js');
 const cadEmail = await import('./cadastro-email.js');
 const comum = await import('./public/formatos.js');
@@ -1228,5 +1229,29 @@ test('CNPJ: a fonte principal vem sem e-mail e telefone, e a OpenCNPJ completa',
     assert.deepEqual([e.email, e.telefone], ['contato@mgriscos.com', '6296862769']);
   } finally {
     cnpj.trocarBusca(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+  }
+});
+
+test('CEP: endereço pela BrasilAPI, reserva no ViaCEP e CEP que não existe', async () => {
+  const r = (status, corpo) => ({ ok: status < 300, status, json: async () => corpo });
+  const chamadas = [];
+  cepMod.trocarBusca(async (url) => {
+    chamadas.push(new URL(url).host);
+    if (url.includes('brasilapi')) return url.endsWith('74230010') ? r(200, { cep: '74230010', state: 'go', city: 'Goiânia', neighborhood: 'Setor Bueno', street: 'Rua T-30' })
+      : url.endsWith('74000000') ? r(503) : r(404, {});
+    return url.includes('74000000') ? r(200, { logradouro: 'Rua 1', bairro: 'Centro', localidade: 'Goiânia', uf: 'GO' }) : r(200, { erro: 'true' });
+  });
+  try {
+    assert.deepEqual(await ok(chamar(null, '/api/publico/cadastro-cep/74230-010')), { found: true, cep: '74230010', rua: 'Rua T-30', bairro: 'Setor Bueno', cidade: 'Goiânia', uf: 'GO' });
+    assert.deepEqual(chamadas, ['brasilapi.com.br']);
+    const reserva = await ok(chamar(null, '/api/publico/cadastro-cep/74000000'));
+    assert.deepEqual([reserva.found, reserva.rua, reserva.cidade], [true, 'Rua 1', 'Goiânia'], 'a primeira fonte caiu: vale a reserva');
+    assert.deepEqual(await ok(chamar(null, '/api/publico/cadastro-cep/99999999')), { found: false });
+    assert.equal((await chamar(null, '/api/publico/cadastro-cep/123')).status, 422);
+    const antes = chamadas.length;
+    await ok(chamar(null, '/api/publico/cadastro-cep/74230010'));
+    assert.equal(chamadas.length, antes, 'a segunda consulta saiu do que estava guardado');
+  } finally {
+    cepMod.trocarBusca(async () => r(500));
   }
 });

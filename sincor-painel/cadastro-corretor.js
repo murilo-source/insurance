@@ -9,6 +9,7 @@ import { Erro, texto, soDigitos } from './validar.js';
 import { diaEm } from './datas.js';
 import { consultarCnpj } from './cnpj.js';
 import { consultarSusep } from './susep.js';
+import { consultarCep } from './cep.js';
 import { emailLigado } from './email.js';
 import { enfileirar, emailAtivo, emailsDe, processarFila as enviarEmails } from './cadastro-email.js';
 import {
@@ -94,6 +95,9 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
     const e = await consultarSusep(req.params.doc);
     res.json(e.found ? { found: true, numero: e.numero, situacao: e.situacao, ativo: e.ativo, produtos: e.produtos, nome: e.nome } : { found: false });
   });
+
+  // Endereço pelo CEP (rua, bairro, cidade e UF).
+  app.get('/api/publico/cadastro-cep/:cep', limite(60), async (req, res) => res.json(await consultarCep(req.params.cep)));
 
   app.post('/api/publico/cadastro', limite(8), async (req, res) => {
     const b = req.body ?? {};

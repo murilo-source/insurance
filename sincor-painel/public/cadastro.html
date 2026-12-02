@@ -230,8 +230,9 @@ function telaDados(d = {}) {
       <div class="duas">${campo('Celular com DDD', 'telefone', v('telefone'), 'type="tel" inputmode="numeric" data-mascara="tel" autocomplete="tel" placeholder="(62) 90000-0000" required')}
         ${campo('E-mail', 'email', v('email'), 'type="email" autocomplete="email" inputmode="email" autocapitalize="none" required', pj ? 'l3' : '')}</div>
       <p class="apoio l3" style="margin:-6px 0 14px">É nesse e-mail que chega o pedido de assinatura do formulário.</p>
+      ${campo('CEP', 'cep', v('cep'), 'inputmode="numeric" autocomplete="postal-code" data-mascara="cep" placeholder="00000-000"')}
       ${campo('Endereço', 'endereco', v('endereco'), 'autocomplete="street-address" placeholder="Rua, número, bairro" required', 'l2')}
-      ${campo('CEP', 'cep', v('cep'), 'inputmode="numeric" autocomplete="postal-code"')}
+      <p class="apoio l3 info-cep" id="info-cep" hidden></p>
       ${campo('Cidade', 'cidade', v('cidade'), 'autocomplete="address-level2" required', 'l2')}
       ${campo('UF', 'uf', v('uf'), 'maxlength="2" autocapitalize="characters" autocomplete="address-level1" required')}
       ${pj ? `<div class="bloco-form"><h3>Sócio titular e responsável técnico</h3><datalist id="lista-socios"></datalist><p class="apoio" id="aviso-socios" hidden></p>
@@ -348,6 +349,18 @@ function consultas(form, pj) {
     mostrarSusep(aviso, e, quem);
   };
 
+  // O CEP traz rua, cidade e UF; a pessoa só completa o número.
+  aoDigitar(form.cep, 8, async (n) => {
+    const aviso = $('#info-cep');
+    const e = await api(`/api/publico/cadastro-cep/${n}`);
+    if (!e.found) { aviso.hidden = false; aviso.textContent = 'Não encontramos este CEP. Confira os números ou preencha o endereço à mão.'; return; }
+    preencher('endereco', e.rua ? `${e.rua}, ` : '');
+    preencher('cidade', e.cidade);
+    preencher('uf', e.uf);
+    aviso.hidden = !(e.rua || e.bairro);
+    aviso.textContent = `${e.rua ? 'Falta só o número' : 'Informe o endereço'}${e.bairro ? ` (bairro: ${e.bairro})` : ''}.`;
+    if (e.rua && form.endereco.dataset.daReceita) { form.endereco.focus(); const t = form.endereco.value.length; form.endereco.setSelectionRange(t, t); }
+  });
   if (pj) {
     aoDigitar(form.documento, 14, async (n) => {
       susepDe(n, 'susep', '#info-susep', 'da empresa').catch(() => {});

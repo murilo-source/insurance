@@ -35,7 +35,7 @@ export const fmtHora = (iso) =>
 // Nos campos de CNPJ, os dados da Receita preenchem os campos indicados em data-preenche (nome),
 // data-preenche-contato e data-preenche-endereco, sem apagar o que a pessoa escreveu.
 export function mascaras(raiz = document) {
-  const mapa = { cpf: fmtCpf, cnpj: fmtCnpj, tel: fmtTel, doc: fmtDoc, contato: fmtContato };
+  const mapa = { cep: (v) => { const n = String(v).replace(/\D/g, '').slice(0, 8); return n.length > 5 ? `${n.slice(0, 5)}-${n.slice(5)}` : n; }, cpf: fmtCpf, cnpj: fmtCnpj, tel: fmtTel, doc: fmtDoc, contato: fmtContato };
   for (const campo of raiz.querySelectorAll('[data-mascara]')) {
     campo.addEventListener('input', () => {
       const novo = mapa[campo.dataset.mascara](campo.value);
