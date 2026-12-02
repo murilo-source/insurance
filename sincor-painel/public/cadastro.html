@@ -21,6 +21,18 @@
   .duas { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
   .duas > * { min-width: 0; }
   @media (max-width: 460px) { .duas { grid-template-columns: 1fr; } }
+  .escolha-tipo { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 22px 0 6px; }
+  .escolha-tipo button { appearance: none; font: inherit; cursor: pointer; text-align: left; border: 1.5px solid #e3e8f0; border-radius: 22px; background: #fff; padding: 26px 22px 24px; display: flex; flex-direction: column; gap: 6px; color: var(--tinta, #0e1622); transition: transform .3s var(--mola), border-color .3s var(--mola), box-shadow .3s var(--mola); }
+  .escolha-tipo button:hover, .escolha-tipo button:focus-visible { transform: translateY(-3px); border-color: var(--marca); box-shadow: 0 18px 40px -22px rgba(0, 46, 93, .55); outline: none; }
+  .escolha-tipo .icone-tipo { width: 54px; height: 54px; border-radius: 16px; display: grid; place-items: center; background: color-mix(in srgb, var(--marca) 10%, #fff); color: var(--marca); margin-bottom: 10px; }
+  .escolha-tipo .icone-tipo svg { width: 28px; height: 28px; }
+  .escolha-tipo b { font-size: 1.25rem; font-weight: 800; letter-spacing: -.3px; }
+  .escolha-tipo small { font-size: .92rem; color: var(--tinta-suave); line-height: 1.45; }
+  .escolha-tipo em { font-style: normal; font-weight: 700; font-size: .9rem; color: var(--marca); margin-top: 10px; }
+  .pendencia-texto { background: #fbf1da; color: #4a3a10; border-radius: 16px; padding: 14px 18px; margin: 14px 0; white-space: pre-line; line-height: 1.55; }
+  .tipo-atual { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: 16px; background: color-mix(in srgb, var(--marca) 8%, #fff); margin: 0 0 18px; font-weight: 700; }
+  .tipo-atual small { font-weight: 500; color: var(--tinta-suave); margin-left: 6px; }
+  @media (max-width: 560px) { .escolha-tipo { grid-template-columns: 1fr; } }
   .tipos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 18px; }
   .tipos label { display: block; cursor: pointer; }
   .tipos input { position: absolute; opacity: 0; pointer-events: none; }
@@ -49,6 +61,30 @@
   .estado { text-align: center; }
   .estado h2 { margin-top: 4px; }
   .guarde { background: #f2f4f7; border-radius: 16px; padding: 12px 14px; font-size: .84rem; color: var(--tinta-suave); margin: 16px 0 0; overflow-wrap: anywhere; text-align: left; }
+  .info-susep { margin: -6px 0 14px; font-weight: 600; }
+  .info-susep.ok { color: var(--verde); }
+  .info-susep.alerta { color: #a15c00; }
+  /* No computador (onde a maioria assina) a página abre em duas faixas largas, com os campos lado a lado. */
+  @media (min-width: 900px) {
+    .tela { max-width: 1020px; }
+    .heroi { padding-bottom: 34px; }
+    .heroi h1 { font-size: clamp(2.6rem, 4.4vw, 3.6rem); }
+    .folha > .miolo { padding: 40px 48px 36px; }
+    .miolo h2 { font-size: 1.8rem; }
+    .miolo p.apoio { font-size: 1.02rem; max-width: 70ch; }
+    #campos, .bloco-form .campos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 22px; }
+    #campos > *, .bloco-form .campos > * { grid-column: span 1; }
+    #campos > .l2, .bloco-form .campos > .l2 { grid-column: span 2; }
+    #campos > .l3, #campos > .bloco-form, #campos > p, .bloco-form .campos > .l3, .bloco-form > h3, .bloco-form > p, .bloco-form > .aceite { grid-column: 1 / -1; }
+    #campos > .bloco-form { display: block; }
+    .duas, .ufcep { display: contents; }
+    .bloco-form .campos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tipos { max-width: 560px; }
+    .cta { max-width: 420px; margin-left: auto; margin-right: auto; }
+    .grupo-docs .lista { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; }
+    .doc { border-bottom: 1px solid #f0f2f5; }
+    .estado { max-width: 640px; margin: 0 auto; }
+  }
 </style>
 </head>
 <body class="pub">
@@ -80,44 +116,88 @@ let pedido = null;
 let tipo = 'pf';
 
 const passos = (n) => `<div class="passos" aria-hidden="true">${[1, 2, 3].map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div>`;
-const campo = (rotulo, nome, v = '', extra = '') => `<label class="campo">${rotulo}<input name="${nome}" value="${esc(v)}" ${extra}></label>`;
+const campo = (rotulo, nome, v = '', extra = '', largo = '') => `<label class="campo ${largo}">${rotulo}<input name="${nome}" value="${esc(v)}" ${extra}></label>`;
+
+// Quem perdeu o link recebe de volta no e-mail do cadastro. A resposta é sempre a mesma, exista ou não o pedido.
+function telaRecuperar() {
+  miolo.innerHTML = `<form id="form-recuperar"><h2>Receba o link do seu pedido</h2>
+    <p class="apoio">Informe o CPF ou CNPJ e o e-mail usados no cadastro. Se houver um pedido com esses dados, enviamos o link para esse e-mail.</p>
+    <div class="campos">${campo('CPF ou CNPJ', 'documento', '', 'inputmode="numeric" data-mascara="doc" required')}${campo('E-mail do cadastro', 'email', '', 'type="email" autocomplete="email" inputmode="email" autocapitalize="none" required')}</div>
+    <button class="cta" type="submit"><span>Enviar o link</span>${ilha()}</button>
+    <div style="text-align:center"><button class="link" type="button" id="voltar-inicio">Voltar</button></div></form>`;
+  mascaras(miolo);
+  $('#voltar-inicio').addEventListener('click', () => { limpar(); telaEscolha(); });
+  $('#form-recuperar').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    limpar();
+    const botao = ev.currentTarget.querySelector('button[type=submit]');
+    botao.disabled = true;
+    try {
+      await api('/api/publico/cadastro-recuperar', { body: Object.fromEntries(new FormData(ev.currentTarget).entries()) });
+      miolo.innerHTML = `<div class="estado"><h2>Pronto</h2><p class="apoio">Se houver um pedido com esses dados, o link chega ao e-mail do cadastro em instantes. Olhe também o spam.</p>
+        <button class="link" type="button" id="voltar-inicio">Voltar</button></div>`;
+      $('#voltar-inicio').addEventListener('click', telaEscolha);
+    } catch (e) { mostrar(e.message); botao.disabled = false; }
+  });
+}
+
+// ---------- Passo 1: dados ----------
+const GLIFO_PF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M4.8 20c.9-3.7 3.6-5.6 7.200-5.600s6.300 1.900 7.200 5.600"/></svg>';
+const GLIFO_PJ = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.500 20.500V6.500A1.500 1.500 0 0 1 6 5h7a1.500 1.500 0 0 1 1.500 1.500v14"/><path d="M14.500 10H18a1.500 1.500 0 0 1 1.500 1.500v9"/><path d="M3 20.500h18M8 9h3M8 12.500h3M8 16h3"/></svg>';
+let tipoEscolhido = false;
+
+// Primeira tela: só a escolha, como a entrada do portal. O formulário vem na segunda.
+function telaEscolha() {
+  tipoEscolhido = false;
+  miolo.innerHTML = `<h2>Como você atua?</h2>
+    <p class="apoio">Escolha o seu tipo de cadastro. Leva poucos minutos e os formulários já saem prontos para assinar.</p>
+    <div class="escolha-tipo">
+      <button type="button" data-tipo="pf"><span class="icone-tipo">${GLIFO_PF}</span><b>Pessoa física</b><small>Corretor de seguros autônomo, com registro próprio na SUSEP.</small><em>Continuar &rarr;</em></button>
+      <button type="button" data-tipo="pj"><span class="icone-tipo">${GLIFO_PJ}</span><b>Pessoa jurídica</b><small>Corretora de seguros, com CNPJ e responsável técnico.</small><em>Continuar &rarr;</em></button>
+    </div>
+    <div class="guarde">Já começou um cadastro? Abra o link que guardou, ou peça de volta abaixo.<br><button class="link" type="button" id="recuperar-acesso">Receber o link no meu e-mail</button></div>`;
+  miolo.querySelectorAll('[data-tipo]').forEach((b) => b.addEventListener('click', () => { tipo = b.dataset.tipo; tipoEscolhido = true; telaDados(); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
+  $('#recuperar-acesso').addEventListener('click', telaRecuperar);
+}
 
 // ---------- Passo 1: dados ----------
 function telaDados(d = {}) {
+  if (!pedido && !tipoEscolhido) { telaEscolha(); return; }
   const dados = d.dados || {};
   tipo = d.tipo || tipo;
   const editando = Boolean(pedido);
   miolo.innerHTML = `${passos(1)}<form id="form">
-    <h2>${editando ? 'Seus dados' : 'Comece pelos seus dados'}</h2>
+    <h2>${editando ? 'Seus dados' : tipo === 'pj' ? 'Dados da corretora' : 'Seus dados'}</h2>
     <p class="apoio">Com eles já deixamos prontos os formulários para você assinar. Depois você anexa os documentos.</p>
-    ${editando ? '' : `<div class="tipos" role="radiogroup" aria-label="Tipo de cadastro">
-      <label><input type="radio" name="tipo" value="pf" ${tipo === 'pf' ? 'checked' : ''}><span>Pessoa física<small>Corretor autônomo</small></span></label>
-      <label><input type="radio" name="tipo" value="pj" ${tipo === 'pj' ? 'checked' : ''}><span>Pessoa jurídica<small>Corretora</small></span></label></div>`}
+    ${editando ? '' : `<div class="tipo-atual"><span>${tipo === 'pj' ? 'Pessoa jurídica' : 'Pessoa física'}<small>${tipo === 'pj' ? 'Corretora' : 'Corretor autônomo'}</small></span><button class="link" type="button" id="trocar-tipo">Trocar</button></div>`}
     <div id="campos"></div>
     ${editando ? '' : `<label class="aceite"><input type="checkbox" name="aceite" required><span>Autorizo o Sincor-GO a usar meus dados e documentos para analisar o pedido de filiação, preparar os formulários e levá-lo ao Comitê de Ética (LGPD).</span></label>`}
     <button class="cta" type="submit"><span>${editando ? 'Salvar e continuar' : 'Continuar'}</span>${ilha()}</button>
   </form>`;
   const form = $('#form');
   const montar = () => {
-    const pj = (form.tipo?.value || tipo) === 'pj';
+    const pj = tipo === 'pj';
     const v = (k) => dados[k] ?? (k === 'nome' ? d.nome : k === 'documento' ? d.documento : k === 'email' ? d.email : k === 'telefone' ? d.telefone : '');
     $('#campos').innerHTML = `
       ${pj
         ? `${campo('CNPJ da empresa', 'documento', v('documento'), 'inputmode="numeric" data-mascara="cnpj" data-preenche="nome" placeholder="00.000.000/0000-00" required')}
-           ${campo('Razão social', 'nome', v('nome'), 'autocomplete="organization" required')}${campo('Nome fantasia <span class="opcional">(opcional)</span>', 'nome_fantasia', v('nome_fantasia'))}`
-        : `${campo('Nome completo', 'nome', v('nome'), 'autocomplete="name" placeholder="Como está no documento" required')}
+           ${campo('Razão social', 'nome', v('nome'), 'autocomplete="organization" required', 'l2')}${campo('Nome fantasia <span class="opcional">(opcional)</span>', 'nome_fantasia', v('nome_fantasia'))}`
+        : `${campo('Nome completo', 'nome', v('nome'), 'autocomplete="name" placeholder="Como está no documento" required', 'l3')}
            <div class="duas">${campo('CPF', 'documento', v('documento'), 'inputmode="numeric" data-mascara="cpf" placeholder="000.000.000-00" required')}${campo('RG', 'rg', v('rg'), 'required')}</div>
            ${campo('Data de nascimento', 'nascimento', v('nascimento'), 'type="date" required')}`}
       ${campo(pj ? 'Registro da empresa na SUSEP' : 'Registro na SUSEP', 'susep', v('susep'), 'required')}
+      <p class="apoio l3 info-susep" id="info-susep" hidden></p>
       <div class="duas">${campo('Celular com DDD', 'telefone', v('telefone'), 'type="tel" inputmode="numeric" data-mascara="tel" autocomplete="tel" placeholder="(62) 90000-0000" required')}
-        ${campo('E-mail', 'email', v('email'), 'type="email" autocomplete="email" inputmode="email" autocapitalize="none" required')}</div>
-      <p class="apoio" style="margin:-6px 0 14px">É nesse e-mail que chega o pedido de assinatura dos formulários.</p>
-      ${campo('Endereço', 'endereco', v('endereco'), 'autocomplete="street-address" placeholder="Rua, número, bairro" required')}
-      <div class="duas">${campo('Cidade', 'cidade', v('cidade'), 'autocomplete="address-level2" required')}
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 8px">${campo('UF', 'uf', v('uf'), 'maxlength="2" autocapitalize="characters" autocomplete="address-level1" required')}${campo('CEP', 'cep', v('cep'), 'inputmode="numeric" autocomplete="postal-code"')}</div></div>
-      ${pj ? `<div class="bloco-form"><h3>Sócio titular e responsável técnico</h3>
-        ${campo('Nome do sócio titular', 'titular_nome', v('titular_nome'), 'required')}${campo('CPF do sócio titular', 'titular_cpf', v('titular_cpf'), 'inputmode="numeric" data-mascara="cpf" required')}
-        ${campo('Nome do responsável técnico', 'rt_nome', v('rt_nome'), 'required')}${campo('CPF do responsável técnico', 'rt_cpf', v('rt_cpf'), 'inputmode="numeric" data-mascara="cpf" required')}</div>` : ''}
+        ${campo('E-mail', 'email', v('email'), 'type="email" autocomplete="email" inputmode="email" autocapitalize="none" required', pj ? 'l3' : '')}</div>
+      <p class="apoio l3" style="margin:-6px 0 14px">É nesse e-mail que chega o pedido de assinatura dos formulários.</p>
+      ${campo('Endereço', 'endereco', v('endereco'), 'autocomplete="street-address" placeholder="Rua, número, bairro" required', 'l2')}
+      ${campo('CEP', 'cep', v('cep'), 'inputmode="numeric" autocomplete="postal-code"')}
+      ${campo('Cidade', 'cidade', v('cidade'), 'autocomplete="address-level2" required', 'l2')}
+      ${campo('UF', 'uf', v('uf'), 'maxlength="2" autocapitalize="characters" autocomplete="address-level1" required')}
+      ${pj ? `<div class="bloco-form"><h3>Sócio titular e responsável técnico</h3><datalist id="lista-socios"></datalist><p class="apoio" id="aviso-socios" hidden></p>
+        <div class="campos">${campo('Nome do sócio titular', 'titular_nome', v('titular_nome'), 'required list="lista-socios" autocomplete="off"')}${campo('CPF do sócio titular', 'titular_cpf', v('titular_cpf'), 'inputmode="numeric" data-mascara="cpf" required')}
+        ${campo('Nome do responsável técnico', 'rt_nome', v('rt_nome'), 'required list="lista-socios" autocomplete="off"')}${campo('CPF do responsável técnico', 'rt_cpf', v('rt_cpf'), 'inputmode="numeric" data-mascara="cpf" required')}
+        ${campo('Registro do responsável técnico na SUSEP <span class="opcional">(opcional)</span>', 'rt_susep', v('rt_susep'))}<p class="apoio info-susep" id="info-rt-susep" hidden></p></div></div>` : ''}
       <div class="bloco-form"><h3>${pj ? 'Cônjuge e filhos do sócio titular' : 'Cônjuge e filhos'}</h3>
         <p class="apoio">Para o seguro de vida em grupo. Marque só se for incluir.</p>
         <label class="aceite" style="margin:8px 0"><input type="checkbox" name="tem_conjuge" ${dados.tem_conjuge ? 'checked' : ''}><span>Incluir cônjuge</span></label>
@@ -125,13 +205,14 @@ function telaDados(d = {}) {
         <label class="aceite" style="margin:8px 0"><input type="checkbox" name="tem_filhos" ${dados.tem_filhos ? 'checked' : ''}><span>Incluir filhos</span></label>
         <div id="filhos" ${dados.tem_filhos ? '' : 'hidden'}>${campo('Nome dos filhos <span class="opcional">(separe por vírgula)</span>', 'filhos_nomes', dados.filhos_nomes || '')}</div></div>`;
     mascaras($('#campos'));
+    consultas(form, pj);
     form.tem_conjuge.addEventListener('change', () => { $('#conjuge').hidden = !form.tem_conjuge.checked; form.conjuge_nome.required = form.tem_conjuge.checked; });
     form.tem_filhos.addEventListener('change', () => { $('#filhos').hidden = !form.tem_filhos.checked; form.filhos_nomes.required = form.tem_filhos.checked; });
     form.conjuge_nome.required = form.tem_conjuge.checked;
     form.filhos_nomes.required = form.tem_filhos.checked;
   };
   montar();
-  form.querySelectorAll('[name=tipo]').forEach((r) => r.addEventListener('change', () => { tipo = r.value; montar(); }));
+  $('#trocar-tipo')?.addEventListener('click', () => { limpar(); telaEscolha(); });
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     limpar();
@@ -141,7 +222,7 @@ function telaDados(d = {}) {
       const corpo = Object.fromEntries(new FormData(form).entries());
       corpo.tem_conjuge = form.tem_conjuge.checked;
       corpo.tem_filhos = form.tem_filhos.checked;
-      corpo.tipo = pedido ? pedido.tipo : (form.tipo?.value || tipo);
+      corpo.tipo = pedido ? pedido.tipo : tipo;
       if (pedido) {
         pedido = await api(`/api/publico/cadastro/${encodeURIComponent(token)}`, { method: 'PUT', body: corpo });
       } else {
@@ -160,21 +241,75 @@ function telaDados(d = {}) {
   });
 }
 
-// ---------- Passo 2: documentos ----------
-const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-function telaDocumentos() {
-  const falta = pedido.documentos.filter((s) => !s.enviados.length).length;
-  const grupos = [...new Set(pedido.documentos.map((s) => s.grupo))];
-  miolo.innerHTML = `${passos(2)}<h2>Anexe os documentos</h2>
-    <p class="apoio">PDF, JPG ou PNG de até 8 MB cada. Foto 3x4 em JPG ou PNG. ${falta ? `Faltam ${falta}.` : 'Está tudo anexado.'}</p>
-    ${grupos.map((g) => `<div class="grupo-docs"><h3>${esc(g)}</h3>${pedido.documentos.filter((s) => s.grupo === g).map((s) => `
-      <div class="doc"><div><b>${esc(s.nome)}</b><small>${esc(s.ajuda)}</small>
-        ${s.enviados.length ? `<ul class="arquivos">${s.enviados.map((f) => `<li>✓ ${esc(f.nome)} · ${kb(f.tamanho)}<button type="button" data-tirar="${f.id}">Remover</button></li>`).join('')}</ul>` : ''}</div>
-        ${s.max === 1 || s.enviados.length < s.max ? `<label class="mini">${s.enviados.length ? (s.max === 1 ? 'Trocar' : 'Adicionar') : 'Anexar'}<input type="file" data-slot="${esc(s.chave)}" accept="${s.formatos.map((f) => `.${f}${f === 'jpg' ? ',.jpeg' : ''}`).join(',')}" ${s.max > 1 ? 'multiple' : ''}></label>` : ''}</div>`).join('')}</div>`).join('')}
-    <button class="cta" id="finalizar" type="button" ${falta ? 'disabled' : ''} style="margin-top:22px"><span>Enviar pedido</span>${ilha()}</button>
-    <p class="apoio" style="margin:12px 0 0;text-align:center">Em seguida você recebe os formulários prontos para assinar.</p>
-    <div style="text-align:center"><button class="link" type="button" id="voltar">Corrigir meus dados</button></div>
-    <div class="guarde">Guarde este endereço para continuar depois: <b>${esc(location.origin)}/cadastro/${esc(token)}</b></div>`;
+// Consultas públicas que deixam a ficha pronta, só com o que já se sabe pelo CNPJ ou CPF digitado:
+//  - PJ: Receita (nome, endereço, contato, sócios) e SUSEP da empresa;
+//  - PF: SUSEP da pessoa (número do registro e nome);
+//  - responsável técnico (PJ): SUSEP dele, pelo CPF.
+// Só preenche campo vazio (ou preenchido por uma consulta), para não apagar o que a pessoa escreveu.
+function consultas(form, pj) {
+  const preencher = (nome, valor) => {
+    const c = form.elements[nome];
+    if (!c || !valor) return;
+    if (!c.value || c.dataset.daReceita) { c.value = valor; c.dataset.daReceita = '1'; c.addEventListener('input', () => delete c.dataset.daReceita, { once: true }); }
+  };
+  const aoDigitar = (campo, tamanho, fazer) => {
+    let ultimo = '';
+    const rodar = async () => {
+      const n = campo.value.replace(/\D/g, '');
+      if (n.length !== tamanho) { if (ultimo) ultimo = ''; return; }
+      if (n === ultimo) return;
+      ultimo = n;
+      try { await fazer(n); } catch { /* a consulta é ajuda: sem ela, a pessoa preenche à mão */ }
+    };
+    campo.addEventListener('input', rodar);
+    campo.addEventListener('change', rodar);
+    rodar();
+  };
+  const mostrarSusep = (id, e, quem) => {
+    const aviso = $(id);
+    if (!aviso) return;
+    aviso.hidden = false;
+    if (!e.found) { aviso.classList.remove('ok'); aviso.classList.add('alerta'); aviso.textContent = `Não encontramos registro ${quem} na SUSEP. Confira o número e preencha à mão.`; return; }
+    aviso.classList.toggle('ok', e.ativo); aviso.classList.toggle('alerta', !e.ativo);
+    aviso.textContent = `SUSEP nº ${e.numero}: ${e.situacao || 'situação não informada'}${e.nome ? ` · ${e.nome}` : ''}${e.ativo ? '.' : '. Só registro ativo permite a filiação: confirme com a SUSEP.'}`;
+  };
+  const susepDe = async (n, campo, aviso, quem, comNome) => {
+    const e = await api(`/api/publico/cadastro-susep/${n}`);
+    if (e.found) { preencher(campo, e.numero); if (comNome) preencher(comNome, e.nome); }
+    mostrarSusep(aviso, e, quem);
+  };
+
+  if (pj) {
+    aoDigitar(form.documento, 14, async (n) => {
+      susepDe(n, 'susep', '#info-susep', 'da empresa').catch(() => {});
+      const e = await api(`/api/publico/cadastro-cnpj/${n}`);
+      preencher('nome', e.razao_social);
+      if (e.nome_fantasia) preencher('nome_fantasia', e.nome_fantasia);
+      preencher('endereco', [e.rua, e.bairro].filter(Boolean).join(', '));
+      preencher('cidade', e.cidade);
+      preencher('uf', e.uf);
+      preencher('cep', /^\d{8}$/.test(e.cep) ? `${e.cep.slice(0, 5)}-${e.cep.slice(5)}` : e.cep);
+      if (e.telefone) { const t = e.telefone.length === 11 ? `(${e.telefone.slice(0, 2)}) ${e.telefone.slice(2, 7)}-${e.telefone.slice(7)}` : e.telefone.length === 10 ? `(${e.telefone.slice(0, 2)}) ${e.telefone.slice(2, 6)}-${e.telefone.slice(6)}` : ''; preencher('telefone', t); }
+      preencher('email', e.email);
+      const socios = e.socios || [];
+      $('#lista-socios').innerHTML = socios.map((x) => `<option value="${esc(x.nome)}">${esc(x.qualificacao)}</option>`).join('');
+      const aviso = $('#aviso-socios');
+      if (socios.length) {
+        aviso.hidden = false;
+        aviso.innerHTML = `Sócios na Receita: ${socios.map((x) => `<b>${esc(x.nome)}</b> (${esc(x.qualificacao)})`).join('; ')}. Escolha nos campos abaixo e informe o CPF de cada um.`;
+        const principal = socios.find((x) => /administrador/i.test(x.qualificacao)) || socios[0];
+        preencher('titular_nome', principal.nome);
+      }
+      if (!e.ativa) mostrar(`Na Receita, esta empresa está como "${e.situacao}". Confira o CNPJ.`);
+    });
+    aoDigitar(form.rt_cpf, 11, (n) => susepDe(n, 'rt_susep', '#info-rt-susep', 'deste CPF', 'rt_nome'));
+  } else {
+    aoDigitar(form.documento, 11, (n) => susepDe(n, 'susep', '#info-susep', 'deste CPF', 'nome'));
+  }
+}
+
+// Anexar, trocar e remover arquivos. refazer: a tela a redesenhar depois de cada ação.
+function ligarArquivos(refazer) {
   miolo.querySelectorAll('input[type=file]').forEach((i) => i.addEventListener('change', async () => {
     limpar();
     const arquivos = [...i.files];
@@ -186,16 +321,61 @@ function telaDocumentos() {
         pedido.documentos = r.documentos;
       } catch (e) { mostrar(`${a.name}: ${e.message}`); break; }
     }
-    telaDocumentos();
+    refazer();
   }));
   miolo.querySelectorAll('[data-tirar]').forEach((b) => b.addEventListener('click', async () => {
-    try { pedido.documentos = (await api(`/api/publico/cadastro/${encodeURIComponent(token)}/arquivo/${b.dataset.tirar}`, { method: 'DELETE' })).documentos; telaDocumentos(); } catch (e) { mostrar(e.message); }
+    try { pedido.documentos = (await api(`/api/publico/cadastro/${encodeURIComponent(token)}/arquivo/${b.dataset.tirar}`, { method: 'DELETE' })).documentos; refazer(); } catch (e) { mostrar(e.message); }
   }));
+}
+
+// ---------- Passo 2: documentos ----------
+const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+function telaDocumentos() {
+  const falta = pedido.documentos.filter((s) => !s.enviados.length).length;
+  const grupos = [...new Set(pedido.documentos.map((s) => s.grupo))];
+  miolo.innerHTML = `${passos(2)}<h2>Anexe os documentos</h2>
+    <p class="apoio">PDF, JPG ou PNG de até 8 MB cada. Foto 3x4 em JPG ou PNG. ${falta ? `Faltam ${falta}.` : 'Está tudo anexado.'}</p>
+    ${grupos.map((g) => `<div class="grupo-docs"><h3>${esc(g)}</h3><div class="lista">${pedido.documentos.filter((s) => s.grupo === g).map((s) => `
+      <div class="doc"><div><b>${esc(s.nome)}</b><small>${esc(s.ajuda)}</small>
+        ${s.enviados.length ? `<ul class="arquivos">${s.enviados.map((f) => `<li>✓ ${esc(f.nome)} · ${kb(f.tamanho)}<button type="button" data-tirar="${f.id}">Remover</button></li>`).join('')}</ul>` : ''}</div>
+        ${s.max === 1 || s.enviados.length < s.max ? `<label class="mini">${s.enviados.length ? (s.max === 1 ? 'Trocar' : 'Adicionar') : 'Anexar'}<input type="file" data-slot="${esc(s.chave)}" accept="${s.formatos.map((f) => `.${f}${f === 'jpg' ? ',.jpeg' : ''}`).join(',')}" ${s.max > 1 ? 'multiple' : ''}></label>` : ''}</div>`).join('')}</div></div>`).join('')}
+    <button class="cta" id="finalizar" type="button" ${falta ? 'disabled' : ''} style="margin-top:22px"><span>Enviar pedido</span>${ilha()}</button>
+    <p class="apoio" style="margin:12px 0 0;text-align:center">Em seguida você recebe os formulários prontos para assinar.</p>
+    <div style="text-align:center"><button class="link" type="button" id="voltar">Corrigir meus dados</button></div>
+    <div class="guarde">Guarde este endereço para continuar depois: <b>${esc(location.origin)}/cadastro/${esc(token)}</b></div>`;
+  ligarArquivos(telaDocumentos);
   $('#voltar').addEventListener('click', () => { limpar(); telaDados(pedido); });
   $('#finalizar').addEventListener('click', async (ev) => {
     limpar();
     ev.currentTarget.disabled = true;
     try { pedido = await api(`/api/publico/cadastro/${encodeURIComponent(token)}/finalizar`, { method: 'POST', body: {} }); telaEstado(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    catch (e) { mostrar(e.message); ev.currentTarget.disabled = false; }
+  });
+}
+
+// Pendência de documentos pedida pela secretaria: o corretor anexa só o que foi pedido e responde.
+function telaPendencia() {
+  clearInterval(vigia);
+  const pend = pedido.documentos.filter((s) => s.pendente);
+  const desde = new Date(pedido.pendencia.desde).getTime();
+  const novo = (s) => s.enviados.some((f) => new Date(f.criado_em).getTime() >= desde);
+  const falta = pend.filter((s) => !novo(s)).length;
+  const kb = (b) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1).replace('.', ',')} MB`);
+  miolo.innerHTML = `<h2>Precisamos de um ajuste</h2>
+    <div class="nota pendencia-texto">${esc(pedido.pendencia.texto)}</div>
+    <p class="apoio">Anexe apenas o que está abaixo. ${falta ? `Faltam ${falta}.` : 'Está tudo anexado.'}</p>
+    <div class="grupo-docs"><div class="lista">${pend.map((s) => `
+      <div class="doc"><div><b>${esc(s.grupo)} · ${esc(s.nome)}</b><small>${esc(s.ajuda)}</small>
+        ${s.enviados.length ? `<ul class="arquivos">${s.enviados.map((f) => `<li>${new Date(f.criado_em).getTime() >= desde ? '✓ ' : ''}${esc(f.nome)} · ${kb(f.tamanho)}${new Date(f.criado_em).getTime() >= desde ? `<button type="button" data-tirar="${f.id}">Remover</button>` : ' <small>(anterior)</small>'}</li>`).join('')}</ul>` : ''}</div>
+        <label class="mini">${novo(s) ? (s.max === 1 ? 'Trocar' : 'Adicionar') : 'Anexar'}<input type="file" data-slot="${esc(s.chave)}" accept="${s.formatos.map((f) => `.${f}${f === 'jpg' ? ',.jpeg' : ''}`).join(',')}" ${s.max > 1 ? 'multiple' : ''}></label></div>`).join('')}</div></div>
+    <button class="cta" id="responder" type="button" ${falta ? 'disabled' : ''} style="margin-top:22px"><span>Enviar a correção</span>${ilha()}</button>
+    <div style="text-align:center"><button class="link" type="button" id="voltar-estado">Voltar ao acompanhamento</button></div>`;
+  ligarArquivos(telaPendencia);
+  $('#voltar-estado').addEventListener('click', () => { limpar(); telaEstado(); });
+  $('#responder').addEventListener('click', async (ev) => {
+    limpar();
+    ev.currentTarget.disabled = true;
+    try { pedido = await api(`/api/publico/cadastro/${encodeURIComponent(token)}/pendencia/responder`, { method: 'POST', body: {} }); telaEstado(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
     catch (e) { mostrar(e.message); ev.currentTarget.disabled = false; }
   });
 }
@@ -220,8 +400,11 @@ function telaEstado() {
   miolo.innerHTML = `${passos(3)}<div class="estado"><div class="selo-ok">${'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.500"/></svg>'}</div>
     <h2>${esc(titulo)}</h2><p class="apoio">${esc(texto)}</p>
     <p class="apoio"><b>${esc(pedido.numero)}</b> · ${esc(pedido.nome)}</p>
+    ${pedido.email_ligado ? `<p class="apoio" style="font-size:.9rem">Enviamos o protocolo e o link de acompanhamento para ${esc(pedido.email)}.</p>` : ''}
+    ${pedido.pendencia ? `<div class="nota pendencia-texto"><b>Pendência de documentos</b><br>${esc(pedido.pendencia.texto)}</div><button class="cta" type="button" id="resolver-pendencia"><span>Enviar os documentos pedidos</span>${ilha()}</button>` : ''}
     ${pedido.pacote ? `<a class="cta suave" href="/api/publico/cadastro/${encodeURIComponent(token)}/pacote.pdf" target="_blank" rel="noopener"><span>Ver os formulários preenchidos</span>${ilha()}</a>` : ''}
     <div class="guarde">Para acompanhar, guarde este endereço: <b>${esc(location.origin)}/cadastro/${esc(token)}</b></div></div>`;
+  $('#resolver-pendencia')?.addEventListener('click', () => { limpar(); telaPendencia(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
   if (pedido.situacao === 'assinatura' && !a.assinou && !a.recusou) {
     vigia = setInterval(async () => { try { pedido = await api(`/api/publico/cadastro/${encodeURIComponent(token)}`); telaEstado(); } catch { /* tenta de novo */ } }, 20_000);
   }

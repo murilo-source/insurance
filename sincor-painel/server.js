@@ -10,6 +10,7 @@ import { emailLigado, enfileirarConfirmacao, montarEmail, dadosDoEmail, iniciarE
 import * as whats from './whatsapp.js';
 import { diaEm, lembreteDe } from './datas.js';
 import { rotasComunicacao } from './comunicacao.js';
+import { rotasEmailsCadastro } from './cadastro-email.js';
 import { rotasResultados } from './resultados.js';
 import { lotado, darVaga, preencherVagas } from './vagas.js';
 import { rotasDoEvento, programacaoDe, avaliacaoDoConvite } from './evento-extras.js';
@@ -1300,6 +1301,7 @@ rotasPosEvento(app, { admin, eventoPorId, limite });
 
 // ---------- Comunicação: régua, modelos e registro ----------
 rotasComunicacao(app, { admin, eventoPorId, urlBase });
+rotasEmailsCadastro(app, { admin });
 
 // ---------- Início, resultados e banco de pessoas ----------
 rotasResultados(app, { admin, associado: ASSOC });

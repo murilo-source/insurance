@@ -1,7 +1,7 @@
 // Comunicação com os inscritos: régua do evento, modelos das mensagens e registro dos envios.
 import { api, esc, $, fmtQuando, fmtHora, fmtTel } from '/comum.js';
 
-const ABAS = [['regua', 'Régua', '#/comunicacao'], ['modelos', 'Modelos', '#/comunicacao/modelos'], ['registro', 'Registro', '#/comunicacao/registro'], ['whatsapp', 'WhatsApp', '#/whatsapp']];
+const ABAS = [['regua', 'Régua', '#/comunicacao'], ['modelos', 'Modelos', '#/comunicacao/modelos'], ['registro', 'Registro', '#/comunicacao/registro'], ['filiacao', 'Filiação', '#/comunicacao/filiacao'], ['whatsapp', 'WhatsApp', '#/whatsapp']];
 const EMAILS = [['confirmacao', 'Confirmação'], ['lembrete', 'Lembrete'], ['agradecimento', 'Agradecimento']];
 const CANAIS = { email: 'E-mail', whatsapp: 'WhatsApp', aviso: 'Aviso no celular' };
 const TIPOS = { confirmacao: 'Confirmação', lembrete: 'Lembrete', agradecimento: 'Agradecimento', aviso: 'Aviso' };
@@ -9,7 +9,7 @@ const SITUACOES = { enviado: ['verde', 'Enviada'], pendente: ['ouro', 'Na fila']
 
 export const cabecalhoComunicacao = (atual, eventoId = '') => `
   <h1 style="margin-bottom:0">Comunicação</h1>
-  <nav class="abas abas-links">${ABAS.map(([a, r, h]) => `<a href="${h}${eventoId && a !== 'whatsapp' ? `/${eventoId}` : ''}" class="${a === atual ? 'ativo' : ''}">${r}</a>`).join('')}</nav>`;
+  <nav class="abas abas-links">${ABAS.map(([a, r, h]) => `<a href="${h}${eventoId && !['whatsapp', 'filiacao'].includes(a) ? `/${eventoId}` : ''}" class="${a === atual ? 'ativo' : ''}">${r}</a>`).join('')}</nav>`;
 
 const opcoes = (mapa, atual, todos) =>
   `<option value="">${todos}</option>${Object.entries(mapa).map(([v, r]) => `<option value="${v}" ${v === atual ? 'selected' : ''}>${Array.isArray(r) ? r[1] : r}</option>`).join('')}`;
@@ -150,6 +150,81 @@ async function modelos(lugar, ev, tipo) {
   previaDeEmail($('#previa-email'), ev, EMAILS.some(([t]) => t === tipo) ? tipo : 'confirmacao', r.ligado);
 }
 
+
+// ---------- Filiação: e-mails do cadastro do corretor ----------
+const SIT_EMAIL = { enviado: ['verde', 'Enviado'], pendente: ['ouro', 'Na fila'], erro: ['vermelho', 'Com erro'], descartado: ['', 'Não enviado'] };
+const NOME_EMAIL = { recebido: 'Pedido recebido', assinatura: 'Formulários para assinar', analise: 'Pedido em análise', pendencia: 'Pendência de documentos', aprovado: 'Pedido aprovado', acesso: 'Link de volta ao pedido' };
+
+async function filiacao(tela) {
+  tela.innerHTML = `${cabecalhoComunicacao('filiacao')}<div id="conteudo-filiacao"><p class="pequeno suave">Carregando…</p></div>`;
+  const lugar = $('#conteudo-filiacao');
+  const d = await api('/api/comunicacao/filiacao');
+  lugar.innerHTML = `
+    <p class="pequeno suave" style="max-width:70ch">E-mails que o corretor recebe ao se cadastrar para a filiação. Ligue ou desligue cada um e edite o texto quando precisar: vale já para os próximos envios. Pedido não aprovado ou aprovado com ressalva nunca gera e-mail.</p>
+    ${d.ligado ? '' : '<div class="aviso">O envio de e-mails não está ligado neste portal (falta configurar o Resend). Enquanto isso, nenhum destes e-mails sai.</div>'}
+    <p class="pequeno suave">Variáveis nos textos: ${d.variaveis.map((v) => `<code>${esc(v)}</code>`).join(' ')}</p>
+    ${d.emails.map((e) => `
+    <section class="cartao" data-tipo="${e.tipo}">
+      <div class="linha entre" style="align-items:flex-start;gap:14px">
+        <div><h2 style="margin:0">${esc(e.nome)}</h2><p class="pequeno suave" style="margin:4px 0 0">${esc(e.quando)}</p></div>
+        <label class="interruptor" title="Ligar ou desligar este e-mail"><input type="checkbox" data-ativo ${e.ativo ? 'checked' : ''}><span class="trilho"></span><span class="rotulo-int">${e.ativo ? 'Ligado' : 'Desligado'}</span></label>
+      </div>
+      <p class="pequeno suave" style="margin:8px 0 0">Últimos 30 dias: ${e.enviados} enviado(s)${e.na_fila ? `, ${e.na_fila} na fila` : ''}${e.com_erro ? `, ${e.com_erro} com erro` : ''}.${e.editado ? ' Texto editado.' : ''}</p>
+      <details style="margin-top:10px"><summary>Editar o texto e ver a prévia</summary>
+        <div class="campos" style="margin-top:10px">
+          <label>Assunto <input type="text" data-campo="assunto" maxlength="150" value="${esc(e.assunto)}"></label>
+          <label>Título dentro do e-mail <input type="text" data-campo="titulo" maxlength="120" value="${esc(e.titulo)}"></label>
+          <label>Mensagem <textarea data-campo="intro" rows="5" maxlength="1500">${esc(e.intro)}</textarea></label>
+        </div>
+        <div class="linha" style="flex-wrap:wrap;margin:8px 0">
+          <button type="button" class="botao" data-salvar>Salvar</button>
+          <button type="button" class="botao claro" data-previa>Ver prévia</button>
+          ${d.ligado ? '<button type="button" class="botao claro" data-teste>Enviar teste para o meu e-mail</button>' : ''}
+          <button type="button" class="botao claro" data-padrao>Voltar ao texto padrão</button>
+          <span class="pequeno suave" data-resultado></span>
+        </div>
+        <iframe class="modelo-email" title="Prévia do e-mail" sandbox="allow-same-origin" hidden></iframe>
+      </details>
+    </section>`).join('')}
+    <section class="cartao"><h2>Últimos e-mails</h2>
+      ${d.recentes.length ? `<ul class="documentos">${d.recentes.map((m) => `<li><span>${esc(m.assunto || NOME_EMAIL[m.tipo] || m.tipo)}<br><span class="pequeno suave">${esc(m.nome)} · ${esc(m.para)} · ${esc(fmtHora(m.enviado_em || m.criado_em))}${m.erro ? ` · ${esc(m.erro)}` : ''}</span></span><span class="selo ${(SIT_EMAIL[m.status] || [''])[0]}">${esc((SIT_EMAIL[m.status] || ['', m.status])[1])}</span></li>`).join('')}</ul>` : '<p class="pequeno suave">Nenhum e-mail ainda.</p>'}
+    </section>`;
+
+  lugar.querySelectorAll('section[data-tipo]').forEach((cartao) => {
+    const tipo = cartao.dataset.tipo;
+    const resultado = cartao.querySelector('[data-resultado]');
+    const quadro = cartao.querySelector('iframe');
+    const lerCampos = () => Object.fromEntries([...cartao.querySelectorAll('[data-campo]')].map((c) => [c.dataset.campo, c.value]));
+    const dizer = (t) => { resultado.textContent = t; };
+    cartao.querySelector('[data-ativo]').addEventListener('change', async (ev) => {
+      const caixa = ev.currentTarget;
+      try {
+        await api(`/api/comunicacao/filiacao/${tipo}`, { method: 'PUT', body: { ativo: caixa.checked } });
+        cartao.querySelector('.rotulo-int').textContent = caixa.checked ? 'Ligado' : 'Desligado';
+      } catch (e) { caixa.checked = !caixa.checked; dizer(e.message); cartao.querySelector('details').open = true; }
+    });
+    cartao.querySelector('[data-salvar]').addEventListener('click', async () => {
+      try { await api(`/api/comunicacao/filiacao/${tipo}`, { method: 'PUT', body: lerCampos() }); dizer('Salvo. Vale para os próximos envios.'); } catch (e) { dizer(e.message); }
+    });
+    cartao.querySelector('[data-previa]').addEventListener('click', async () => {
+      try {
+        const r = await api(`/api/comunicacao/filiacao/${tipo}/previa`, { body: lerCampos() });
+        quadro.hidden = false;
+        quadro.srcdoc = r.html;
+        dizer(`Assunto: ${r.assunto}`);
+      } catch (e) { dizer(e.message); }
+    });
+    cartao.querySelector('[data-teste]')?.addEventListener('click', async (ev) => {
+      ev.currentTarget.disabled = true;
+      try { const r = await api(`/api/comunicacao/filiacao/${tipo}/teste`, { body: lerCampos() }); dizer(`Teste enviado para ${r.para}.`); } catch (e) { dizer(e.message); }
+      ev.currentTarget.disabled = false;
+    });
+    cartao.querySelector('[data-padrao]').addEventListener('click', async () => {
+      try { await api(`/api/comunicacao/filiacao/${tipo}`, { method: 'PUT', body: { assunto: '', titulo: '', intro: '' } }); await filiacao(tela); } catch (e) { dizer(e.message); }
+    });
+  });
+}
+
 // ---------- Registro ----------
 function linhaDoRegistro(m) {
   const [cor, rotulo] = SITUACOES[m.status] || ['', m.status];
@@ -216,6 +291,7 @@ async function registro(lugar, eventoId, tipoInicial) {
 
 // ---------- A tela ----------
 export async function telaComunicacao(tela, parteAba, parteEvento, parteTipo) {
+  if (parteAba === 'filiacao') { await filiacao(tela); return; }
   // Endereços: #/comunicacao/<evento>, #/comunicacao/modelos/<evento>/<tipo>, #/comunicacao/registro/<evento>/<tipo>.
   const aba = parteAba === 'modelos' || parteAba === 'registro' ? parteAba : 'regua';
   const pedido = aba === 'regua' ? parteAba : parteEvento;

@@ -61,8 +61,13 @@ export async function consultarCnpj(valor) {
     abertura: limpo(j.data_inicio_atividade).slice(0, 10),
     atividade: limpo(j.cnae_fiscal_descricao),
     endereco: [rua, limpo(j.bairro), [limpo(j.municipio), limpo(j.uf)].filter(Boolean).join('/'), cep.length === 8 ? `CEP ${cep.slice(0, 5)}-${cep.slice(5)}` : ''].filter(Boolean).join(' - '),
+    rua,
+    bairro: limpo(j.bairro),
+    cep: cep.length === 8 ? cep : '',
     cidade: limpo(j.municipio),
     uf: limpo(j.uf),
+    // Quadro de sócios e administradores (público na Receita; o CPF vem mascarado e não é guardado).
+    socios: (Array.isArray(j.qsa) ? j.qsa : []).map((x) => ({ nome: limpo(x.nome_socio), qualificacao: limpo(x.qualificacao_socio) })).filter((x) => x.nome).slice(0, 12),
     telefone: soDigitos(j.ddd_telefone_1),
     email: limpo(j.email).toLowerCase(),
     consultado_em: new Date().toISOString(),

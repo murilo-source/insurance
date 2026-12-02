@@ -15,6 +15,9 @@ const { diaEm, somarDia } = await import('./datas.js');
 const { exportar } = await import('./backup.js');
 const regras = await import('./comite-regras.js');
 const cnpj = await import('./cnpj.js');
+const susep = await import('./susep.js');
+const emailPortal = await import('./email.js');
+const cadEmail = await import('./cadastro-email.js');
 const comum = await import('./public/formatos.js');
 const servidor = await subir(0);
 const base = `http://localhost:${servidor.address().port}`;
@@ -855,7 +858,10 @@ test('cadastro público do corretor: documentos, pacote assinado pelo Autentique
   });
   await new Promise((pronto) => lado.listen(0, pronto));
   const esperar = async (condicao) => { for (let i = 0; i < 60; i++) { if (await condicao()) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
-  cnpj.trocarBusca(async () => ({ status: 404, ok: false, json: async () => ({}) })); // sem Receita de verdade no teste
+  // Receita de mentira: só conhece o CNPJ do teste, com endereço, telefone e sócios.
+  cnpj.trocarBusca(async (url) => (url.includes('brasilapi') && url.includes('11222333000181')
+    ? { status: 200, ok: true, json: async () => ({ razao_social: 'CORRETORA CERRADO SEGUROS LTDA', nome_fantasia: 'CERRADO SEGUROS', descricao_situacao_cadastral: 'ATIVA', descricao_tipo_de_logradouro: 'AVENIDA', logradouro: 'GOIAS', numero: '500', bairro: 'CENTRO', municipio: 'GOIANIA', uf: 'GO', cep: '74005010', ddd_telefone_1: '6233334444', email: 'CONTATO@CERRADO.TEST', qsa: [{ nome_socio: 'CARLOS EDUARDO LIMA', qualificacao_socio: 'Sócio-Administrador' }, { nome_socio: 'FERNANDA LIMA PIRES', qualificacao_socio: 'Sócio' }] }) }
+    : { status: 404, ok: false, json: async () => ({}) }));
   const PDF = Buffer.from('%PDF-1.4 documento de teste');
   const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
   const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('dados')]);
@@ -906,9 +912,21 @@ test('cadastro público do corretor: documentos, pacote assinado pelo Autentique
     assert.equal(p.documentos.find((s) => s.chave === 'filhos').enviados.length, 1);
     await ok(enviar(t, 'filhos', 'ana.pdf', PDF));
 
+    // E-mails do cadastro: Resend de mentira, fila rodada à mão.
+    const enviadosPorEmail = [];
+    Object.assign(process.env, { RESEND_API_KEY: 'chave-falsa', EMAIL_REMETENTE: 'Sincor <teste@sincor.test>', URL_PUBLICA: 'http://sincor.test', EMAIL_AUTOMATICO: '0' });
+    emailPortal.trocarEnvioEmail(async (corpo) => { enviadosPorEmail.push(corpo); });
+    const despachar = async () => { await cadEmail.processarFila({ pausaMs: 0 }); };
+    const assuntos = () => enviadosPorEmail.map((m) => m.subject);
     // Sem o Autentique, o pedido fica recebido, com o pacote pronto para a secretaria.
     p = await ok(chamar(null, `${url}/finalizar`, {}));
     assert.deepEqual([p.situacao, p.pacote], ['enviado', true]);
+    assert.equal(p.email_ligado, true);
+    await despachar();
+    assert.equal(enviadosPorEmail.length, 1, 'ao enviar o pedido sai o e-mail com o protocolo');
+    assert.deepEqual(enviadosPorEmail[0].to, ['maria@corretora.test']);
+    assert.match(enviadosPorEmail[0].subject, /^Recebemos o seu pedido de filiação · CAD-001\/\d{4}$/);
+    assert.ok(enviadosPorEmail[0].html.includes('CAD-001') && enviadosPorEmail[0].text.includes(`http://sincor.test/cadastro/${t}`), 'protocolo e link de acompanhamento');
     assert.equal((await chamar(null, `${url}/finalizar`, {})).status, 409);
     assert.equal((await enviar(t, 'titular_rg', 'rg.pdf', PDF)).status, 409, 'enviado não aceita mais arquivos');
     const pacote = await chamar(null, `${url}/pacote.pdf`);
@@ -928,6 +946,42 @@ test('cadastro público do corretor: documentos, pacote assinado pelo Autentique
     const baixado = await chamar(c.sec, `/api/comite/cadastros/${id1}/arquivos/${arq.id}`);
     assert.deepEqual([baixado.status, baixado.json.equals(PDF)], [200, true]);
     assert.equal((await chamar(c.sec, `/api/comite/cadastros/${id1}/autentique/enviar`, {})).status, 409, 'Autentique desligado');
+
+    // Recuperar o link: sempre a mesma resposta; o e-mail só vai para o endereço do cadastro.
+    assert.equal((await chamar(null, '/api/publico/cadastro-recuperar', { documento: '123', email: 'maria@corretora.test' })).status, 422);
+    await ok(chamar(null, '/api/publico/cadastro-recuperar', { documento: '529.982.247-25', email: 'outra@pessoa.test' }));
+    await despachar();
+    assert.equal(enviadosPorEmail.length, 1, 'e-mail que não é do cadastro não recebe nada');
+    await ok(chamar(null, '/api/publico/cadastro-recuperar', { documento: '52998224725', email: 'MARIA@corretora.test' }));
+    await despachar();
+    assert.deepEqual([enviadosPorEmail.length, enviadosPorEmail[1].to, /^Seu link do cadastro/.test(enviadosPorEmail[1].subject)], [2, ['maria@corretora.test'], true]);
+    assert.ok(enviadosPorEmail[1].text.includes(t));
+
+    // Pendência de documentos: a secretaria pede, o corretor recebe e anexa só o que foi pedido.
+    const pendUrl = `/api/comite/cadastros/${id1}/pendencia`;
+    assert.equal((await chamar(c.cons1, pendUrl, { slots: ['titular_rg'], texto: 'O RG está cortado, envie inteiro.' })).status, 403);
+    assert.equal((await chamar(c.sec, pendUrl, { slots: [], texto: 'O RG está cortado, envie inteiro.' })).status, 422, 'marque ao menos um documento');
+    assert.equal((await chamar(c.sec, pendUrl, { slots: ['titular_rg'], texto: 'curto' })).status, 422);
+    await ok(chamar(c.admin, '/api/comunicacao/filiacao/pendencia', { ativo: false }, 'PUT'));
+    assert.equal((await chamar(c.sec, pendUrl, { slots: ['titular_rg'], texto: 'O RG está cortado, envie inteiro.' })).status, 409, 'e-mail desligado em Comunicação');
+    await ok(chamar(c.admin, '/api/comunicacao/filiacao/pendencia', { ativo: true }, 'PUT'));
+    await ok(chamar(c.sec, pendUrl, { slots: ['titular_rg', 'nao_existe'], texto: 'O RG está cortado, envie inteiro.' }));
+    await despachar();
+    assert.equal(enviadosPorEmail.length, 3);
+    assert.match(enviadosPorEmail[2].subject, /^Precisamos de um ajuste nos documentos · CAD-001/);
+    assert.ok(enviadosPorEmail[2].text.includes('O RG está cortado, envie inteiro.') && /Titular · /.test(enviadosPorEmail[2].text), 'o e-mail traz o texto e o documento pedido');
+    p = await ok(chamar(null, url));
+    assert.equal(p.pendencia.texto, 'O RG está cortado, envie inteiro.');
+    assert.deepEqual(p.documentos.filter((s) => s.pendente).map((s) => s.chave), ['titular_rg']);
+    assert.equal((await enviar(t, 'titular_cpf', 'cpf-novo.pdf', PDF)).status, 409, 'só aceita o que foi pedido');
+    assert.equal((await chamar(null, `${url}/pendencia/responder`, {})).status, 422, 'precisa anexar o documento pedido');
+    await ok(enviar(t, 'titular_rg', 'rg-inteiro.pdf', PDF));
+    p = await ok(chamar(null, `${url}/pendencia/responder`, {}));
+    assert.equal(p.pendencia, null);
+    assert.equal((await chamar(null, `${url}/pendencia/responder`, {})).status, 409, 'já respondida');
+    det = await ok(chamar(c.sec, `/api/comite/cadastros/${id1}`));
+    assert.deepEqual([det.pendencia.aberta, det.documentos.find((s) => s.chave === 'titular_rg').enviados.map((f) => f.nome)], [false, ['rg-inteiro.pdf']]);
+    assert.equal(det.emails.enviados.filter((m) => m.status === 'enviado').length, 3, 'a ficha mostra os e-mails enviados');
 
     // Autentique em modo teste: o documento sai como sandbox, o teste conclui e nada vai ao Comitê.
     Object.assign(process.env, { AUTENTIQUE_URL: `http://localhost:${lado.address().port}/graphql`, AUTENTIQUE_TOKEN: 'token-falso-de-teste' });
@@ -977,13 +1031,91 @@ test('cadastro público do corretor: documentos, pacote assinado pelo Autentique
     assert.equal((await chamar(null, '/api/publico/cadastro', dadosPf)).status, 409, 'demanda aberta: não abre outro pedido');
     const lido = await chamar(c.pres, `/api/comite/documentos/${demanda.documentos[0].id}`);
     assert.deepEqual([lido.status, lido.json.equals(PDF_ASSINADO)], [200, true], 'o arquivo assinado fica na demanda');
+    // Chegou ao Comitê: sai o e-mail de pedido em análise; os de assinatura saíram quando a secretaria enviou.
+    await despachar();
+    assert.equal(assuntos().filter((a) => /^Formulários para assinar/.test(a)).length, 2, 'envio em teste e reenvio em modo real');
+    assert.equal(assuntos().filter((a) => /^Pedido em análise no Comitê de Ética/.test(a)).length, 1);
+    // Pendência com o pedido já no Comitê: o arquivo novo entra como peça da demanda, sem apagar o antigo.
+    await ok(chamar(c.sec, pendUrl, { slots: ['titular_endereco'], texto: 'O comprovante de endereço está vencido.' }));
+    await despachar();
+    await ok(enviar(t, 'titular_endereco', 'conta-nova.pdf', PDF));
+    await ok(chamar(null, `${url}/pendencia/responder`, {}));
+    const comReenvio = await ok(chamar(c.pres, `/api/comite/demandas/${det.demanda.id}`));
+    assert.equal(comReenvio.documentos.length, 11);
+    assert.match(comReenvio.documentos.at(-1).nome, /^Titular - .*\(reenvio\)\.pdf$/);
+    // Aprovação: só com parecer favorável; reprovação e ressalva não geram e-mail nenhum.
+    const aprovar = `/api/comite/cadastros/${id1}/avisar-aprovacao`;
+    assert.equal((await chamar(c.sec, aprovar, {})).status, 409, 'sem parecer não há aviso');
+    await q(`update comite_demandas set parecer = 'desfavoravel', situacao = 'concluida' where id = $1`, [det.demanda.id]);
+    assert.equal((await chamar(c.sec, aprovar, {})).status, 409, 'parecer desfavorável: nada é enviado');
+    await q(`update comite_demandas set parecer = 'favoravel' where id = $1`, [det.demanda.id]);
+    assert.equal((await chamar(c.cons1, aprovar, {})).status, 403);
+    await ok(chamar(c.admin, '/api/comunicacao/filiacao/aprovado', { ativo: false }, 'PUT'));
+    assert.equal((await chamar(c.sec, aprovar, {})).status, 409, 'e-mail de aprovação desligado');
+    await ok(chamar(c.admin, '/api/comunicacao/filiacao/aprovado', { ativo: true }, 'PUT'));
+    det = await ok(chamar(c.sec, `/api/comite/cadastros/${id1}`));
+    assert.equal(det.aprovacao.favoravel, true);
+    const antes = enviadosPorEmail.length;
+    await ok(chamar(c.sec, aprovar, {}));
+    await despachar();
+    assert.equal(enviadosPorEmail.length, antes + 1);
+    assert.match(enviadosPorEmail.at(-1).subject, /^Seu pedido de filiação foi aprovado · CAD-001/);
+    assert.equal((await chamar(c.sec, aprovar, {})).status, 409, 'já avisado');
+    assert.equal(enviadosPorEmail.filter((m) => /rovad/.test(m.subject)).length, 1);
+
+    // Comunicação › Filiação: liga/desliga, texto editável, prévia e teste (só o administrador).
+    assert.equal((await chamar(c.sec, '/api/comunicacao/filiacao')).status, 403);
+    let cfg = await ok(chamar(c.admin, '/api/comunicacao/filiacao'));
+    assert.deepEqual(cfg.emails.map((e) => e.tipo), ['recebido', 'assinatura', 'analise', 'pendencia', 'aprovado', 'acesso']);
+    assert.equal(cfg.emails.every((e) => e.ativo && !e.editado), true);
+    assert.ok(cfg.recentes.length >= 5);
+    await ok(chamar(c.admin, '/api/comunicacao/filiacao/recebido', { assunto: 'Chegou! Protocolo {protocolo}', intro: 'Olá, {primeiro_nome}. Anotamos tudo.' }, 'PUT'));
+    cfg = await ok(chamar(c.admin, '/api/comunicacao/filiacao'));
+    assert.equal(cfg.emails[0].editado, true);
+    const previa = await ok(chamar(c.admin, '/api/comunicacao/filiacao/recebido/previa', { titulo: 'Outro título para {nome}' }));
+    assert.equal(previa.assunto, 'Chegou! Protocolo CAD-001/2026');
+    assert.ok(previa.html.includes('Olá, Maria. Anotamos tudo.') && previa.html.includes('Outro título para Maria Aparecida Souza'));
+    await ok(chamar(c.admin, '/api/comunicacao/filiacao/recebido', { ativo: false }, 'PUT'));
+    assert.equal(await cadEmail.enfileirar(id1, 'recebido', 'x'), false, 'desligado não entra na fila');
+    await ok(chamar(c.admin, '/api/comunicacao/filiacao/recebido', { ativo: true, assunto: '', titulo: '', intro: '' }, 'PUT'));
+    assert.equal((await ok(chamar(c.admin, '/api/comunicacao/filiacao'))).emails[0].editado, false, 'voltou ao texto padrão');
+    const teste = await ok(chamar(c.admin, '/api/comunicacao/filiacao/aprovado/teste', {}));
+    assert.equal(teste.para, 'admin@teste.local');
+    assert.match(enviadosPorEmail.at(-1).subject, /^\[TESTE\] /);
+    assert.equal((await chamar(c.admin, '/api/comunicacao/filiacao/inexistente', { ativo: false }, 'PUT')).status, 404);
     delete process.env.AUTENTIQUE_WEBHOOK_SECRET;
     for (const k of ['AUTENTIQUE_URL', 'AUTENTIQUE_TOKEN', 'AUTENTIQUE_SANDBOX']) delete process.env[k];
+    for (const k of ['RESEND_API_KEY', 'EMAIL_REMETENTE', 'URL_PUBLICA', 'EMAIL_AUTOMATICO']) delete process.env[k];
 
     // Pessoa jurídica, sem Autentique: a secretaria leva ao Comitê dizendo como conferiu a assinatura.
     const dadosPj = { tipo: 'pj', aceite: true, nome: 'Corretora Cerrado Seguros Ltda', nome_fantasia: 'Cerrado Seguros', documento: '11222333000181', susep: '200300400', telefone: '6233334444', email: 'contato@cerrado.test', endereco: 'Av. Goiás, 500, Centro', cidade: 'Goiânia', uf: 'GO', titular_nome: 'Carlos Eduardo Lima', titular_cpf: '11144477735', rt_nome: 'Fernanda Lima Pires', rt_cpf: '39053344705', tem_conjuge: false, tem_filhos: false };
     assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPj, titular_cpf: '12345678900' })).status, 422);
     assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPj, documento: '11222333000182' })).status, 422, 'CNPJ inválido');
+    const receita = await ok(chamar(null, '/api/publico/cadastro-cnpj/11222333000181'));
+    assert.deepEqual([receita.rua, receita.bairro, receita.cep, receita.telefone, receita.email, receita.socios.map((x) => x.nome)],
+      ['AVENIDA GOIAS, 500', 'CENTRO', '74005010', '6233334444', 'contato@cerrado.test', ['CARLOS EDUARDO LIMA', 'FERNANDA LIMA PIRES']]);
+    assert.equal((await chamar(null, '/api/publico/cadastro-cnpj/11222333000182')).status, 422);
+    assert.equal((await chamar(null, '/api/publico/cadastro-cnpj/11444777000161')).status, 404, 'CNPJ que a Receita não conhece');
+    // SUSEP de mentira: a empresa (CNPJ), uma pessoa (CPF mascarado, como a SUSEP devolve) e uma pessoa com registro suspenso.
+    const regSusep = (cpfCnpj, protocolo, nome, situacao) => ({ corretorId: 'x', cpfCnpj, protocolo, nome, recadastrado: true, situacao, produtos: 'Seguros de Danos, Seguros de Pessoas' });
+    susep.trocarBusca(async (url) => {
+      const doc = url.split('cpfCnpj=')[1];
+      const registros = doc === '11222333000181' ? [regSusep(doc, '200300400', 'CORRETORA CERRADO SEGUROS LTDA', 'Ativo')]
+        : doc === '52998224725' ? [regSusep('***982247**', '100200300', 'MARIA APARECIDA SOUZA', 'Ativo')]
+        : doc === '11144477735' ? [regSusep('***444777**', '300400500', 'JOAO SUSPENSO', 'Cancelado')]
+        : doc === '39053344705' ? [regSusep('***999999**', '999', 'OUTRA PESSOA', 'Ativo')] : [];
+      return { ok: true, status: 200, json: async () => ({ retorno: { registros } }) };
+    });
+    assert.deepEqual(await ok(chamar(null, '/api/publico/cadastro-susep/11222333000181')),
+      { found: true, numero: '200300400', situacao: 'Ativo', ativo: true, produtos: 'Seguros de Danos, Seguros de Pessoas', nome: 'CORRETORA CERRADO SEGUROS LTDA' });
+    const porCpf = await ok(chamar(null, '/api/publico/cadastro-susep/529.982.247-25'));
+    assert.deepEqual([porCpf.found, porCpf.numero, porCpf.nome, porCpf.ativo], [true, '100200300', 'MARIA APARECIDA SOUZA', true]);
+    assert.equal((await ok(chamar(null, '/api/publico/cadastro-susep/11144477735'))).ativo, false, 'registro que não está ativo');
+    assert.equal((await ok(chamar(null, '/api/publico/cadastro-susep/39053344705'))).found, false, 'CPF mascarado que não bate com o digitado');
+    assert.equal((await ok(chamar(null, '/api/publico/cadastro-susep/11444777000161'))).found, false, 'sem registro na SUSEP');
+    assert.equal((await chamar(null, '/api/publico/cadastro-susep/12345678900')).status, 422, 'CPF inválido');
+    susep.trocarBusca(async () => { throw new Error('fora do ar'); });
+    assert.equal((await chamar(null, '/api/publico/cadastro-susep/52998224725')).status, 502, 'SUSEP fora do ar: preenche à mão');
     const pj = await ok(chamar(null, '/api/publico/cadastro', dadosPj));
     assert.match(pj.numero, /^CAD-002\//);
     const urlPj = `/api/publico/cadastro/${pj.token}`;

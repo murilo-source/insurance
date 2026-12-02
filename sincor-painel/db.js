@@ -556,6 +556,37 @@ create table if not exists comite_cadastro_arquivos (
   criado_em timestamptz not null default now()
 );
 create index if not exists comite_cadastro_arquivos_cadastro on comite_cadastro_arquivos (cadastro_id);
+-- Pendência de documentos pedida pela secretaria (o corretor responde pelo link do pedido) e aviso de aprovação.
+alter table comite_cadastros add column if not exists pendencia text;
+alter table comite_cadastros add column if not exists pendencia_slots text;
+alter table comite_cadastros add column if not exists pendencia_em timestamptz;
+alter table comite_cadastros add column if not exists pendencia_resolvida_em timestamptz;
+alter table comite_cadastros add column if not exists aprovacao_avisada_em timestamptz;
+-- E-mails do cadastro do corretor (protocolo, assinatura, análise, pendência, aprovação e recuperação do link).
+create table if not exists comite_cadastro_emails (
+  id integer generated always as identity primary key,
+  cadastro_id integer not null references comite_cadastros(id) on delete cascade,
+  tipo text not null,
+  para text not null,
+  chave text not null unique,
+  assunto text,
+  status text not null default 'pendente' check (status in ('pendente','enviado','erro','descartado')),
+  tentativas integer not null default 0,
+  erro text,
+  proxima_em timestamptz not null default now(),
+  criado_em timestamptz not null default now(),
+  enviado_em timestamptz
+);
+create index if not exists comite_cadastro_emails_cadastro on comite_cadastro_emails (cadastro_id);
+-- Liga/desliga e textos editáveis de cada e-mail do cadastro (Comunicação › Filiação). Sem linha = padrão e ligado.
+create table if not exists cadastro_comunicacao (
+  tipo text primary key,
+  ativo boolean not null default true,
+  assunto text,
+  titulo text,
+  intro text,
+  atualizado_em timestamptz not null default now()
+);
 -- Dados da notificação ao denunciado (ofício, data, resumo, quem assina, anexos).
 alter table comite_processos add column if not exists notificacao text;
 -- Termos de comparecimento e parecer do relator feitos pelos modelos; depois de registrados, não mudam.

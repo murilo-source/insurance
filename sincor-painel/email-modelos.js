@@ -26,12 +26,12 @@ export function lerAgradecimento(valor) {
 export const tamanhoLegivel = (b) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1).replace('.', ',')} MB`);
 
 // ---------- Peças ----------
-const rotulo = (texto, cor = OURO) =>
+export const rotulo = (texto, cor = OURO) =>
   `<div style="font-size:11px;font-weight:700;letter-spacing:2.5px;text-transform:uppercase;color:${cor}">${esc(texto)}</div>`;
 
-const paragrafo = (html, extra = '') => `<p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#344054;${extra}">${html}</p>`;
+export const paragrafo = (html, extra = '') => `<p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#344054;${extra}">${html}</p>`;
 
-function botao(link, texto, { fundo = OURO, cor = '#14213d' } = {}) {
+export function botao(link, texto, { fundo = OURO, cor = '#14213d' } = {}) {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:6px 0 4px">
 <table role="presentation" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="${fundo}" style="background:${fundo};border-radius:999px">
 <a href="${esc(link)}" style="display:inline-block;padding:16px 42px;font-family:${FONTE};font-size:16px;font-weight:700;color:${cor};text-decoration:none">${esc(texto)}&nbsp;&nbsp;&rarr;</a>
@@ -55,7 +55,7 @@ ${detalhe.map((t) => `<div style="font-size:13.5px;line-height:1.5;color:${SUAVE
 </td></tr></table>`;
 }
 
-const passos = (lista) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px">
+export const passos = (lista) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px">
 ${lista.map((t, i) => `<tr><td width="44" valign="top" style="padding:0 0 12px">
 <table role="presentation" cellpadding="0" cellspacing="0"><tr><td width="30" height="30" align="center" valign="middle" bgcolor="#fbf1da" style="background:#fbf1da;border-radius:15px;font-size:13px;font-weight:700;color:#7a5200">${i + 1}</td></tr></table></td>
 <td valign="middle" style="padding:0 0 12px;font-size:14.5px;line-height:1.55;color:#344054">${esc(t)}</td></tr>`).join('')}</table>`;
@@ -81,7 +81,7 @@ ${rotulo('Certificado')}
 ${botao(url, 'Baixar certificado')}</td></tr></table>`;
 
 // ---------- Moldura ----------
-function moldura({ site, d, previa, chapeu, titulo, miolo, motivo }) {
+export function moldura({ site, d, previa, chapeu, titulo, miolo, motivo }) {
   const parceiro = d.parceiro_id && d.parceiro_logo
     ? `<tr><td align="center" style="background:#ffffff;padding:20px 24px 0">
 <div style="font-size:10px;font-weight:700;letter-spacing:2.5px;text-transform:uppercase;color:#98a2b3;margin-bottom:10px">Apoio</div>

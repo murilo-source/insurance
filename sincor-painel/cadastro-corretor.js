@@ -5,9 +5,12 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { q, tx } from './db.js';
-import { Erro, texto } from './validar.js';
+import { Erro, texto, soDigitos } from './validar.js';
 import { diaEm } from './datas.js';
 import { consultarCnpj } from './cnpj.js';
+import { consultarSusep } from './susep.js';
+import { emailLigado } from './email.js';
+import { enfileirar, emailAtivo, emailsDe, processarFila as enviarEmails } from './cadastro-email.js';
 import {
   autentiqueLigado, modoTeste, criarDocumento, consultarDocumento, excluirDocumento, reenviarAssinaturas, baixarArquivo,
 } from './autentique.js';
@@ -15,7 +18,8 @@ import { TIPOS, FORMATOS, MAXIMO_ARQUIVO, MODELOS_OFICIAIS, documentosExigidos, 
 
 const COLUNAS = `id, numero, ano, seq, tipo, nome, documento, email, telefone, dados, situacao, aceite_em, finalizado_em, pacote_hash,
   autentique_id, autentique_signer, autentique_teste, autentique_enviado_em, autentique_checado_em, autentique_erro,
-  visto_em, assinado_em, recusou_em, recusa_motivo, demanda_id, levado_por, criado_em, token`;
+  visto_em, assinado_em, recusou_em, recusa_motivo, demanda_id, levado_por, criado_em, token,
+  pendencia, pendencia_slots, pendencia_em, pendencia_resolvida_em, aprovacao_avisada_em`;
 const LIMITE_RASCUNHOS = 300;
 const LIMITE_ARQUIVOS = 40;
 const VARREDURA_MS = 10 * 60_000;
@@ -30,6 +34,7 @@ const IDENTIFICA = {
   png: (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
 };
 const SITUACAO = { rascunho: 'Em preenchimento', enviado: 'Recebido', assinatura: 'Aguardando assinatura', no_comite: 'No Comitê' };
+const pendenciaAberta = (c) => Boolean(c.pendencia && c.pendencia_em && !c.pendencia_resolvida_em);
 const pronto = (c) => ({ ...c, dados: json(c.dados, {}), tipo_nome: TIPOS[c.tipo], situacao_nome: SITUACAO[c.situacao] });
 
 // ctx traz o que é do módulo do Comitê: perfis, registro, avisos e a numeração das demandas.
@@ -52,7 +57,8 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
   const arquivosDe = (id) => q('select id, slot, nome, tipo, tamanho, sha256, criado_em from comite_cadastro_arquivos where cadastro_id = $1 order by id', [id]);
   async function documentosDe(c) {
     const arq = await arquivosDe(c.id);
-    return documentosExigidos(c.tipo, c.dados).map((s) => ({ ...s, enviados: arq.filter((a) => a.slot === s.chave) }));
+    const pedidos = pendenciaAberta(c) ? json(c.pendencia_slots, []) : [];
+    return documentosExigidos(c.tipo, c.dados).map((s) => ({ ...s, enviados: arq.filter((a) => a.slot === s.chave), pendente: pedidos.includes(s.chave) }));
   }
 
   // Um CPF/CNPJ não abre dois pedidos ao mesmo tempo (o pedido já decidido pelo Comitê não impede um novo).
@@ -70,7 +76,23 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
     numero: c.numero, tipo: c.tipo, tipo_nome: c.tipo_nome, situacao: c.situacao, nome: c.nome, documento: c.documento, email: c.email,
     telefone: c.telefone, dados: c.dados, documentos: await documentosDe(c),
     assinatura: { via: c.autentique_id ? 'autentique' : 'secretaria', teste: c.autentique_teste, recusou: Boolean(c.recusou_em), assinou: Boolean(c.assinado_em), visto: Boolean(c.visto_em) },
-    pacote: Boolean(c.pacote_hash),
+    pacote: Boolean(c.pacote_hash), email_ligado: emailLigado(),
+    pendencia: pendenciaAberta(c) ? { texto: c.pendencia, desde: c.pendencia_em } : null,
+  });
+
+  // Dados públicos da Receita para já deixar o cadastro da empresa preenchido (endereço, contato e sócios).
+  app.get('/api/publico/cadastro-cnpj/:cnpj', limite(40), async (req, res) => {
+    const e = await consultarCnpj(req.params.cnpj);
+    res.json({
+      razao_social: e.razao_social, nome_fantasia: e.nome_fantasia, situacao: e.situacao, ativa: e.ativa, rua: e.rua, bairro: e.bairro, cep: e.cep,
+      cidade: e.cidade, uf: e.uf, telefone: e.telefone, email: e.email, socios: e.socios || [],
+    });
+  });
+
+  // Registro na SUSEP de uma corretora (CNPJ) ou de um corretor pessoa física (CPF): número, situação e ramos.
+  app.get('/api/publico/cadastro-susep/:doc', limite(40), async (req, res) => {
+    const e = await consultarSusep(req.params.doc);
+    res.json(e.found ? { found: true, numero: e.numero, situacao: e.situacao, ativo: e.ativo, produtos: e.produtos, nome: e.nome } : { found: false });
   });
 
   app.post('/api/publico/cadastro', limite(8), async (req, res) => {
@@ -116,9 +138,12 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
 
   app.post('/api/publico/cadastro/:token/arquivo', limite(80), express.raw({ type: 'application/octet-stream', limit: MAXIMO_ARQUIVO }), async (req, res) => {
     const c = await porToken(req.params.token);
-    if (c.situacao !== 'rascunho') throw new Erro(409, 'O pedido já foi enviado e não aceita mais arquivos.');
     const slot = documentosExigidos(c.tipo, c.dados).find((s) => s.chave === req.query.slot);
     if (!slot) throw new Erro(422, 'Documento desconhecido.');
+    // Depois de enviado, só aceita arquivo dos documentos que a secretaria pediu na pendência.
+    if (c.situacao !== 'rascunho' && !(pendenciaAberta(c) && json(c.pendencia_slots, []).includes(slot.chave))) {
+      throw new Erro(409, 'O pedido já foi enviado e não aceita mais arquivos.');
+    }
     const nome = texto(req.query.nome, 120).replace(/[\\/"\r\n]/g, '-');
     const ext = (nome.toLowerCase().split('.').pop() || '').replace('jpeg', 'jpg');
     if (!nome.includes('.') || !FORMATOS[ext] || !slot.formatos.includes(ext)) {
@@ -141,8 +166,10 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
 
   app.delete('/api/publico/cadastro/:token/arquivo/:id', limite(80), async (req, res) => {
     const c = await porToken(req.params.token);
-    if (c.situacao !== 'rascunho') throw new Erro(409, 'O pedido já foi enviado.');
-    await q('delete from comite_cadastro_arquivos where id = $1 and cadastro_id = $2', [Math.trunc(Number(req.params.id)) || 0, c.id]);
+    const id = Math.trunc(Number(req.params.id)) || 0;
+    const [arq] = await q('select slot from comite_cadastro_arquivos where id = $1 and cadastro_id = $2', [id, c.id]);
+    if (c.situacao !== 'rascunho' && !(arq && pendenciaAberta(c) && json(c.pendencia_slots, []).includes(arq.slot))) throw new Erro(409, 'O pedido já foi enviado.');
+    await q('delete from comite_cadastro_arquivos where id = $1 and cadastro_id = $2', [id, c.id]);
     res.json({ documentos: await documentosDe(c) });
   });
 
@@ -153,6 +180,52 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
     const faltam = (await documentosDe(c)).filter((s) => !s.enviados.length);
     if (faltam.length) throw new Erro(422, `Faltam documentos: ${faltam.map((s) => `${s.grupo} · ${s.nome}`).join('; ')}.`);
     await finalizar(c);
+    res.json(await visao(await porToken(req.params.token)));
+  });
+
+  // Quem perdeu o link pede de volta: vai sempre para o e-mail do cadastro, nunca para o que foi digitado.
+  app.post('/api/publico/cadastro-recuperar', limite(6), async (req, res) => {
+    if (!emailLigado() || !(await emailAtivo('acesso'))) throw new Erro(503, 'O envio de e-mail não está disponível agora. Fale com a secretaria do SINCOR-GO.');
+    const documento = soDigitos(req.body?.documento);
+    const email = texto(req.body?.email, 160).toLowerCase();
+    if (documento.length !== 11 && documento.length !== 14) throw new Erro(422, 'Informe o CPF ou o CNPJ do cadastro.');
+    if (!email.includes('@')) throw new Erro(422, 'Informe o e-mail do cadastro.');
+    const [c] = await q('select id from comite_cadastros where documento = $1 and lower(email) = $2 order by criado_em desc limit 1', [documento, email]);
+    if (c) {
+      const [{ n }] = await q(`select count(*)::int as n from comite_cadastro_emails where cadastro_id = $1 and tipo = 'acesso' and criado_em > now() - interval '24 hours'`, [c.id]);
+      if (n < 3) await enfileirar(c.id, 'acesso', String(Date.now())).catch(() => {});
+    }
+    res.json({ ok: true });
+  });
+
+  // O corretor responde a pendência: anexou os documentos pedidos e avisa a secretaria.
+  app.post('/api/publico/cadastro/:token/pendencia/responder', limite(10), async (req, res) => {
+    const c = await porToken(req.params.token);
+    if (!pendenciaAberta(c)) throw new Erro(409, 'Não há pendência aberta neste pedido.');
+    const pedidos = json(c.pendencia_slots, []);
+    const novos = await q('select slot from comite_cadastro_arquivos where cadastro_id = $1 and criado_em >= $2', [c.id, c.pendencia_em]);
+    const faltam = pedidos.filter((k) => !novos.some((a) => a.slot === k));
+    if (faltam.length) {
+      const nomes = new Map(documentosExigidos(c.tipo, c.dados).map((x) => [x.chave, `${x.grupo} · ${x.nome}`]));
+      throw new Erro(422, `Falta anexar: ${faltam.map((k) => nomes.get(k) || k).join('; ')}.`);
+    }
+    await q('update comite_cadastros set pendencia_resolvida_em = now() where id = $1 and pendencia_resolvida_em is null', [c.id]);
+    // Se o pedido já está no Comitê, os arquivos novos entram como peças do processo, sem apagar os antigos.
+    if (c.demanda_id) {
+      const arquivos = await q('select slot, nome, tipo, tamanho, sha256, conteudo from comite_cadastro_arquivos where cadastro_id = $1 and criado_em >= $2 order by id', [c.id, c.pendencia_em]);
+      const docs = documentosExigidos(c.tipo, c.dados);
+      await tx(async (db) => {
+        let [{ peca }] = await db.q('select coalesce(max(peca), 0) as peca from comite_documentos where demanda_id = $1', [c.demanda_id]);
+        for (const a of arquivos) {
+          const sl = docs.find((x) => x.chave === a.slot);
+          const ext = a.nome.toLowerCase().split('.').pop();
+          await db.q(`insert into comite_documentos (demanda_id, peca, nome, tipo, tamanho, sha256, conteudo, autor_nome) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+            [c.demanda_id, ++peca, `${sl ? `${sl.grupo} - ${sl.nome}` : a.slot} (reenvio).${ext}`.slice(0, 150), a.tipo, a.tamanho, a.sha256, Buffer.from(a.conteudo), c.nome]);
+        }
+      });
+    }
+    await registrar('respondeu a pendência de documentos', c.numero);
+    await avisarSecretaria(`${c.nome} respondeu a pendência de documentos do cadastro ${c.numero}.`, '/admin#/cadastro/' + c.id).catch(() => {});
     res.json(await visao(await porToken(req.params.token)));
   });
 
@@ -181,6 +254,7 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
       // Se o Autentique falhar, o pedido fica recebido e a secretaria envia de novo pela tela.
       await enviarAssinatura(await porId(c.id)).catch((e) => q('update comite_cadastros set autentique_erro = $2 where id = $1', [c.id, String(e.message).slice(0, 300)]));
     }
+    await enfileirar(c.id, 'recebido').catch(() => {});
   }
 
   // ---------- Assinatura pelo Autentique ----------
@@ -304,7 +378,10 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
       await registrar(`abriu a demanda ${d.numero} (${por})`, c.numero, db);
       return d;
     });
-    if (nova) await avisarSecretaria('Chegou um pedido de filiação para análise do Comitê.', `/admin#/demanda/${nova.id}`).catch(() => {});
+    if (nova) {
+      await avisarSecretaria('Chegou um pedido de filiação para análise do Comitê.', `/admin#/demanda/${nova.id}`).catch(() => {});
+      await enfileirar(id, 'analise').catch(() => {});
+    }
     return nova;
   }
 
@@ -327,13 +404,16 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
 
   app.get('/api/comite/cadastros/:id', membro('secretaria'), async (req, res) => {
     const c = await porId(req.params.id);
-    const [d] = c.demanda_id ? await q('select id, numero from comite_demandas where id = $1', [c.demanda_id]) : [];
+    const [d] = c.demanda_id ? await q('select id, numero, situacao, parecer from comite_demandas where id = $1', [c.demanda_id]) : [];
     const aberto = ['enviado', 'assinatura'].includes(c.situacao);
     await anotar(req, 'abriu o cadastro', c.numero);
     res.json({
       id: c.id, numero: c.numero, tipo: c.tipo, tipo_nome: c.tipo_nome, nome: c.nome, documento: c.documento, email: c.email, telefone: c.telefone,
       dados: c.dados, situacao: c.situacao, situacao_nome: c.situacao_nome, criado_em: c.criado_em, finalizado_em: c.finalizado_em, aceite_em: c.aceite_em,
-      pacote: Boolean(c.pacote_hash), pacote_hash: c.pacote_hash, levado_por: c.levado_por, demanda: d || null,
+      pacote: Boolean(c.pacote_hash), pacote_hash: c.pacote_hash, levado_por: c.levado_por, demanda: d ? { id: d.id, numero: d.numero } : null,
+      pendencia: c.pendencia ? { texto: c.pendencia, slots: json(c.pendencia_slots, []), em: c.pendencia_em, resolvida_em: c.pendencia_resolvida_em, aberta: pendenciaAberta(c) } : null,
+      aprovacao: { favoravel: d?.parecer === 'favoravel' && d?.situacao === 'concluida', avisada_em: c.aprovacao_avisada_em },
+      emails: { editar: req.usuario?.papel === 'admin', ligado: emailLigado(), pendencia_ativo: await emailAtivo('pendencia'), aprovado_ativo: await emailAtivo('aprovado'), enviados: await emailsDe(c.id) },
       documentos: await documentosDe(c),
       modelos_provisorios: { proposta: !MODELOS_OFICIAIS.proposta, vida: !MODELOS_OFICIAIS.vida },
       autentique: {
@@ -342,7 +422,7 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
         teste_concluido: Boolean(c.assinado_em && c.autentique_teste),
       },
       pode: { enviar_assinatura: aberto && autentiqueLigado() && !c.autentique_id, refazer_envio: aberto && autentiqueLigado() && Boolean(c.autentique_id), atualizar: c.situacao === 'assinatura' && autentiqueLigado(),
-        levar: aberto, excluir: c.situacao !== 'no_comite' },
+        levar: aberto, excluir: c.situacao !== 'no_comite', pedir_documentos: ['enviado', 'assinatura', 'no_comite'].includes(c.situacao) },
     });
   });
 
@@ -366,6 +446,7 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
   app.post('/api/comite/cadastros/:id/autentique/enviar', membro('secretaria'), limite(10), async (req, res) => {
     const c = await porId(req.params.id);
     await enviarAssinatura(c, { recomecar: sim(req.body?.refazer) });
+    await enfileirar(c.id, 'assinatura', String(Date.now())).catch(() => {});
     await anotar(req, `enviou o pacote para assinatura pelo Autentique${modoTeste() ? ' (modo teste)' : ''}`, c.numero);
     res.json({ ok: true });
   });
@@ -396,6 +477,44 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
     res.json({ ok: true, demanda_id: nova.id });
   });
 
+  // Pendência de documentos: a secretaria diz o que falta e o corretor recebe por e-mail (se o aviso estiver ligado em Comunicação).
+  app.post('/api/comite/cadastros/:id/pendencia', membro('secretaria'), limite(20), async (req, res) => {
+    const c = await porId(req.params.id);
+    if (!['enviado', 'assinatura', 'no_comite'].includes(c.situacao)) throw new Erro(409, 'O cadastro ainda está em preenchimento: o corretor ainda pode anexar tudo.');
+    const validos = new Set(documentosExigidos(c.tipo, c.dados).map((x) => x.chave));
+    const slots = [...new Set([].concat(req.body?.slots ?? []).map(String))].filter((k) => validos.has(k));
+    if (!slots.length) throw new Erro(422, 'Marque ao menos um documento.');
+    const motivo = String(req.body?.texto ?? '').replace(/\r/g, '').trim().slice(0, 1000);
+    if (motivo.length < 10) throw new Erro(422, 'Explique o que precisa ser enviado ou corrigido (ao menos 10 letras).');
+    if (!emailLigado()) throw new Erro(409, 'O envio de e-mails não está ligado neste portal.');
+    if (!(await emailAtivo('pendencia'))) throw new Erro(409, 'O e-mail de pendência está desativado em Comunicação › Filiação.');
+    const [r] = await q('update comite_cadastros set pendencia = $2, pendencia_slots = $3, pendencia_em = now(), pendencia_resolvida_em = null where id = $1 returning pendencia_em', [c.id, motivo, JSON.stringify(slots)]);
+    await enfileirar(c.id, 'pendencia', String(new Date(r.pendencia_em).getTime()));
+    await anotar(req, `pediu documentos ao corretor (${slots.length}): ${motivo.slice(0, 120)}`, c.numero);
+    res.json({ ok: true });
+  });
+  app.delete('/api/comite/cadastros/:id/pendencia', membro('secretaria'), async (req, res) => {
+    const c = await porId(req.params.id);
+    if (!pendenciaAberta(c)) throw new Erro(409, 'Não há pendência aberta.');
+    await q('update comite_cadastros set pendencia_resolvida_em = now() where id = $1', [c.id]);
+    await anotar(req, 'cancelou a pendência de documentos', c.numero);
+    res.json({ ok: true });
+  });
+
+  // Só a aprovação gera e-mail ao corretor. Não aprovado ou aprovado com ressalva: a secretaria trata por fora, sem aviso.
+  app.post('/api/comite/cadastros/:id/avisar-aprovacao', membro('secretaria'), limite(10), async (req, res) => {
+    const c = await porId(req.params.id);
+    const [d] = c.demanda_id ? await q('select situacao, parecer from comite_demandas where id = $1', [c.demanda_id]) : [];
+    if (!d || d.situacao !== 'concluida' || d.parecer !== 'favoravel') throw new Erro(409, 'O aviso só sai depois do parecer favorável do Comitê.');
+    if (c.aprovacao_avisada_em) throw new Erro(409, 'A aprovação já foi avisada ao corretor.');
+    if (!emailLigado()) throw new Erro(409, 'O envio de e-mails não está ligado neste portal.');
+    if (!(await emailAtivo('aprovado'))) throw new Erro(409, 'O e-mail de aprovação está desativado em Comunicação › Filiação.');
+    await enfileirar(c.id, 'aprovado');
+    await q('update comite_cadastros set aprovacao_avisada_em = now() where id = $1', [c.id]);
+    await anotar(req, 'avisou o corretor da aprovação do pedido', c.numero);
+    res.json({ ok: true });
+  });
+
   app.delete('/api/comite/cadastros/:id', membro('secretaria'), async (req, res) => {
     const c = await porId(req.params.id);
     if (c.situacao === 'no_comite') throw new Erro(409, 'O pedido já está no Comitê e fica no registro.');
@@ -414,6 +533,7 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
     }
   };
   setInterval(() => varrer().catch(() => {}), VARREDURA_MS).unref();
+  if (process.env.EMAIL_AUTOMATICO !== '0') setInterval(() => enviarEmails().catch(() => {}), 60_000).unref();
   // Cadastro que ninguém terminou em 30 dias é apagado (tem documentos pessoais).
   const limpar = () => q(`delete from comite_cadastros where situacao = 'rascunho' and criado_em < now() - interval '30 days'`).catch(() => {});
   setInterval(limpar, 24 * 3600_000).unref();

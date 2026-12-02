@@ -1082,6 +1082,7 @@ export async function telaDocumentos() {
 }
 
 // ---------- Admissões: cadastros de corretor feitos pelo site ----------
+const EMAIL_SITUACAO = { enviado: ['verde', 'Enviado'], pendente: ['ouro', 'Na fila'], erro: ['vermelho', 'Com erro'], descartado: ['', 'Não enviado'] };
 const SITUACAO_CADASTRO = { rascunho: ['', 'Preenchendo'], enviado: ['ouro', 'Recebido'], assinatura: ['ouro', 'Aguardando assinatura'], no_comite: ['verde', 'No Comitê'] };
 const tamanhoArq = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
@@ -1126,16 +1127,26 @@ export async function telaCadastro(id) {
       ${linhaDado(pj ? 'Razão social' : 'Nome', c.nome)}${linhaDado(pj ? 'Nome fantasia' : '', d.nome_fantasia)}${linhaDado(pj ? 'CNPJ' : 'CPF', fmtDoc(c.documento))}
       ${linhaDado('Registro na SUSEP', d.susep)}${linhaDado('RG', d.rg)}${linhaDado('Nascimento', d.nascimento && dia(d.nascimento))}
       ${linhaDado('E-mail', c.email)}${linhaDado('Celular', fmtTel(c.telefone))}${linhaDado('Endereço', `${d.endereco}, ${d.cidade}/${d.uf}`)}
-      ${linhaDado('Sócio titular', pj && `${d.titular_nome} · CPF ${fmtDoc(d.titular_cpf)}`)}${linhaDado('Responsável técnico', pj && `${d.rt_nome} · CPF ${fmtDoc(d.rt_cpf)}`)}
+      ${linhaDado('Sócio titular', pj && `${d.titular_nome} · CPF ${fmtDoc(d.titular_cpf)}`)}${linhaDado('Responsável técnico', pj && `${d.rt_nome} · CPF ${fmtDoc(d.rt_cpf)}${d.rt_susep ? ` · SUSEP ${d.rt_susep}` : ''}`)}
       ${linhaDado('Cônjuge', d.tem_conjuge ? d.conjuge_nome : 'não inclui')}${linhaDado('Filhos', d.tem_filhos ? d.filhos_nomes : 'não inclui')}
       ${linhaDado('Pedido criado', fmtHora(c.criado_em))}</dl></section>
+    ${c.pendencia ? `<div class="destaque"><span class="pequeno">Pendência de documentos</span>
+      <div class="linha entre"><h2>${c.pendencia.aberta ? 'Aguardando o corretor' : 'Respondida'}</h2>${c.pendencia.aberta ? '<button type="button" class="botao claro mini" id="cancelar-pendencia">Cancelar pendência</button>' : ''}</div>
+      <p class="pequeno" style="white-space:pre-line">${esc(c.pendencia.texto)}</p>
+      <p class="pequeno suave">Pedida em ${esc(fmtHora(c.pendencia.em))}${c.pendencia.resolvida_em ? ` · ${c.pendencia.aberta ? 'cancelada' : 'respondida'} em ${esc(fmtHora(c.pendencia.resolvida_em))}` : ''}</p></div>` : ''}
     <section class="cartao"><h2>Documentos anexados</h2>
       ${c.documentos.map((s) => `<div style="margin:8px 0"><b>${esc(s.grupo)} · ${esc(s.nome)}</b>
         ${s.enviados.length ? `<ul class="documentos">${s.enviados.map((f) => `<li><span>${esc(f.nome)} <span class="pequeno suave">${tamanhoArq(f.tamanho)}</span></span><a class="botao claro mini" target="_blank" rel="noopener" href="/api/comite/cadastros/${c.id}/arquivos/${f.id}">Abrir</a></li>`).join('')}</ul>` : '<div class="pequeno" style="color:#a3231b">Não enviado</div>'}</div>`).join('')}</section>
     <div class="linha" style="margin-top:14px;flex-wrap:wrap">
+      ${c.pode.pedir_documentos ? '<button type="button" class="botao claro" id="pedir-documentos">Pedir documentos</button>' : ''}
+      ${c.aprovacao.favoravel && !c.aprovacao.avisada_em ? '<button type="button" class="botao" id="avisar-aprovacao">Avisar a aprovação ao corretor</button>' : ''}
       ${c.pode.levar ? '<button type="button" class="botao claro" id="levar">Levar ao Comitê sem assinatura eletrônica</button>' : ''}
       ${c.pode.refazer_envio ? '<button type="button" class="botao claro" id="refazer">Cancelar o envio e enviar de novo</button>' : ''}
-      ${c.pode.excluir ? '<button type="button" class="botao perigo" id="excluir">Excluir o cadastro</button>' : ''}</div>`;
+      ${c.pode.excluir ? '<button type="button" class="botao perigo" id="excluir">Excluir o cadastro</button>' : ''}</div>
+    ${c.aprovacao.avisada_em ? `<p class="pequeno suave">Aprovação avisada ao corretor em ${esc(fmtHora(c.aprovacao.avisada_em))}.</p>` : ''}
+    ${!c.emails.ligado ? '<div class="aviso">O envio de e-mails não está ligado neste portal: o corretor não recebe protocolo nem avisos.</div>' : ''}
+    <section class="cartao"><div class="linha entre"><h2>E-mails ao corretor</h2>${c.emails.editar ? '<a class="botao claro mini" href="#/comunicacao/filiacao">Ligar, desligar e editar</a>' : ''}</div>
+      ${c.emails.enviados.length ? `<ul class="documentos">${c.emails.enviados.map((m) => `<li><span>${esc(m.assunto || m.tipo)} <span class="pequeno suave">${esc(fmtHora(m.enviado_em || m.criado_em))}</span>${m.erro ? `<br><span class="pequeno">${esc(m.erro)}</span>` : ''}</span>${selo(EMAIL_SITUACAO[m.status] || ['', m.status])}</li>`).join('')}</ul>` : '<p class="pequeno suave" style="margin:6px 0 0">Nenhum e-mail enviado ainda.</p>'}</section>`;
   const chamar = (rota, botao, depois = recarregar) => async (ev) => {
     ev.target.disabled = true;
     try { await api(`/api/comite/cadastros/${c.id}/${rota}`, { method: 'POST', body: botao?.() ?? {} }); await depois(); } catch (e) { erroNaTela(e); ev.target.disabled = false; }
@@ -1154,6 +1165,29 @@ export async function telaCadastro(id) {
     const r = await api(`/api/comite/cadastros/${c.id}/enviar-ao-comite`, { body: v });
     location.hash = `#/demanda/${r.demanda_id}`;
   }));
+  $('#pedir-documentos')?.addEventListener('click', () => {
+    if (!c.emails.ligado) { erroNaTela(new Error('O envio de e-mails não está ligado neste portal.')); return; }
+    if (!c.emails.pendencia_ativo) { erroNaTela(new Error('O e-mail de pendência está desativado em Comunicação › Filiação.')); return; }
+    formulario('Pedir documentos', `
+      <p>O corretor recebe um e-mail com o que você escrever e um link para anexar só o que foi pedido. Marque os documentos:</p>
+      <div style="display:grid;gap:6px;margin:8px 0">${c.documentos.map((s) => `<label class="linha" style="gap:8px;font-weight:500"><input type="checkbox" name="slot" value="${esc(s.chave)}" style="width:auto"> ${esc(s.grupo)} · ${esc(s.nome)}</label>`).join('')}</div>
+      <label>O que precisa ser enviado ou corrigido <textarea name="texto" required minlength="10" maxlength="1000" rows="4" placeholder="Ex.: o RG está cortado; envie frente e verso inteiros, em foco."></textarea></label>`,
+    'Enviar ao corretor', async (_v, fd) => {
+      await api(`/api/comite/cadastros/${c.id}/pendencia`, { body: { slots: fd.getAll('slot'), texto: fd.get('texto') } });
+      await recarregar();
+    });
+  });
+  $('#cancelar-pendencia')?.addEventListener('click', () => formulario('Cancelar a pendência', '<p>O corretor deixa de poder anexar arquivos. Nenhum e-mail é enviado.</p>', 'Cancelar pendência', async () => {
+    await api(`/api/comite/cadastros/${c.id}/pendencia`, { method: 'DELETE' });
+    await recarregar();
+  }, { perigo: true }));
+  $('#avisar-aprovacao')?.addEventListener('click', () => {
+    if (!c.emails.aprovado_ativo) { erroNaTela(new Error('O e-mail de aprovação está desativado em Comunicação › Filiação.')); return; }
+    formulario('Avisar a aprovação', `<p>O corretor recebe um e-mail dizendo que o Comitê aprovou o pedido ${esc(c.numero)}. Use só quando a aprovação for plena, sem ressalva.</p>`, 'Enviar e-mail', async () => {
+      await api(`/api/comite/cadastros/${c.id}/avisar-aprovacao`, { method: 'POST', body: {} });
+      await recarregar();
+    });
+  });
   $('#excluir')?.addEventListener('click', () => formulario('Excluir o cadastro', '<p>Os dados e os documentos anexados são apagados. Esta ação não volta.</p>', 'Excluir', async () => {
     await api(`/api/comite/cadastros/${c.id}`, { method: 'DELETE' });
     location.hash = '#/cadastros';

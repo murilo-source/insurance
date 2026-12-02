@@ -79,6 +79,7 @@ export function validarDados(tipo, b = {}) {
     dados.titular_cpf = soDigitos(b.titular_cpf);
     dados.rt_nome = texto(b.rt_nome, 120);
     dados.rt_cpf = soDigitos(b.rt_cpf);
+    dados.rt_susep = texto(b.rt_susep, 40);
     if (dados.titular_nome.length < 5) throw new Erro(422, 'Informe o nome do sócio titular.');
     if (!cpfValido(dados.titular_cpf)) throw new Erro(422, 'CPF do sócio titular inválido.');
     if (dados.rt_nome.length < 5) throw new Erro(422, 'Informe o nome do responsável técnico.');
@@ -156,7 +157,7 @@ function dadosDoProponente(f, c) {
   if (pj) {
     f.secao('2 Sócio titular e responsável técnico');
     campo(f, 'Sócio titular', `${d.titular_nome} · CPF ${cpfFmt(d.titular_cpf)}`);
-    campo(f, 'Responsável técnico', `${d.rt_nome} · CPF ${cpfFmt(d.rt_cpf)}`);
+    campo(f, 'Responsável técnico', `${d.rt_nome} · CPF ${cpfFmt(d.rt_cpf)}${d.rt_susep ? ` · SUSEP ${d.rt_susep}` : ''}`);
   }
   f.secao(`${pj ? 3 : 2} Cônjuge e filhos`);
   campo(f, 'Cônjuge', d.tem_conjuge ? d.conjuge_nome : 'não inclui');

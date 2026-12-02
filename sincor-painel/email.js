@@ -150,6 +150,8 @@ let enviar = async (corpo, chave) => {
   throw Object.assign(new Error(`${j.name || 'erro'}: ${j.message || r.status}`), { status: r.status, nome: j.name });
 };
 export const trocarEnvioEmail = (fn) => { enviar = fn; }; // usado pelos testes
+// Mesmo envio da fila de inscritos, para outros e-mails do portal (cadastro do corretor).
+export const enviarPeloResend = (corpo, chave) => enviar(corpo, chave);
 
 const mudar = (id, status, erro = null, esperaSeg = 0, contar = 0) =>
   q(
