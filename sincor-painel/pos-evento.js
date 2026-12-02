@@ -38,7 +38,7 @@ const enviarPdf = (res, pdf, nome) => {
   res.send(pdf);
 };
 
-export function rotasPosEvento(app, { admin, eventoPorId, limite }) {
+export function rotasPosEvento(app, { admin, comunicacao = admin, eventoPorId, limite }) {
   // Logo do apoio para os e-mails (programas de e-mail não aceitam a imagem embutida).
   app.get('/logo/parceiro/:id', async (req, res) => {
     const [p] = await q('select logo from parceiros where id = $1', [Number(req.params.id) || 0]);
@@ -49,7 +49,7 @@ export function rotasPosEvento(app, { admin, eventoPorId, limite }) {
   });
 
   // Modelo de cada e-mail com dados de exemplo, antes mesmo de haver inscritos.
-  app.get('/api/eventos/:id/email-previa', admin, async (req, res) => {
+  app.get('/api/eventos/:id/email-previa', comunicacao, async (req, res) => {
     const tipo = TIPOS_DE_EMAIL.includes(req.query.tipo) ? req.query.tipo : 'confirmacao';
     const d = await exemploParaPrevia(Number(req.params.id) || 0);
     if (!d) throw new Erro(404, 'Evento não encontrado.');
@@ -59,7 +59,7 @@ export function rotasPosEvento(app, { admin, eventoPorId, limite }) {
     // Endereço completo: a prévia abre em um quadro isolado, onde caminho relativo não carrega as imagens.
     res.type('html').send(montarEmail(tipo, d, agora, `${req.protocol}://${req.get('host')}`).html);
   });
-  app.post('/api/eventos/:id/email-teste', admin, limite(10), async (req, res) => {
+  app.post('/api/eventos/:id/email-teste', comunicacao, limite(10), async (req, res) => {
     const ev = await eventoPorId(req.params.id);
     if (!emailLigado()) throw new Erro(409, 'O envio de e-mail ainda não está configurado neste painel.');
     const tipo = TIPOS_DE_EMAIL.includes(req.body?.tipo) ? req.body.tipo : 'confirmacao';

@@ -1,5 +1,5 @@
 // Consulta de CNPJ nos dados públicos da Receita Federal, com as mesmas fontes do portal da MG Riscos:
-// BrasilAPI, a minhareceita.org como reserva e a OpenCNPJ para completar o endereço. Sem chave.
+// BrasilAPI, a minhareceita.org como reserva e a OpenCNPJ para completar endereço, e-mail e telefone. Sem chave.
 import { Erro, soDigitos, cnpjValido } from './validar.js';
 
 const GUARDAR = 24 * 3600 * 1000;
@@ -46,9 +46,16 @@ export async function consultarCnpj(valor) {
   if (!j?.razao_social) throw new Erro(502, 'Não consegui consultar a Receita agora. Preencha à mão.');
 
   let rua = ruaDe(j, j.descricao_tipo_de_logradouro);
-  if (!rua) { // às vezes a base vem sem logradouro
+  let email = limpo(j.email).toLowerCase();
+  let telefone = soDigitos(j.ddd_telefone_1);
+  // A BrasilAPI e a minhareceita vêm sem o e-mail (e às vezes sem logradouro ou telefone): a OpenCNPJ completa.
+  if (!rua || !email || !telefone) {
     const outra = (await pedir(`https://api.opencnpj.org/${cnpj}`)).dados;
-    if (outra) rua = ruaDe(outra, outra.tipo_logradouro);
+    if (outra) {
+      if (!rua) rua = ruaDe(outra, outra.tipo_logradouro);
+      if (!email) email = limpo(outra.email).toLowerCase();
+      if (!telefone) { const t = Array.isArray(outra.telefones) ? outra.telefones.find((x) => x && !x.is_fax && x.numero) : null; if (t) telefone = soDigitos(`${t.ddd ?? ''}${t.numero}`); }
+    }
   }
   const cep = soDigitos(j.cep);
   const situacao = limpo(j.descricao_situacao_cadastral);
@@ -68,8 +75,8 @@ export async function consultarCnpj(valor) {
     uf: limpo(j.uf),
     // Quadro de sócios e administradores (público na Receita; o CPF vem mascarado e não é guardado).
     socios: (Array.isArray(j.qsa) ? j.qsa : []).map((x) => ({ nome: limpo(x.nome_socio), qualificacao: limpo(x.qualificacao_socio) })).filter((x) => x.nome).slice(0, 12),
-    telefone: soDigitos(j.ddd_telefone_1),
-    email: limpo(j.email).toLowerCase(),
+    telefone,
+    email,
     consultado_em: new Date().toISOString(),
   };
   if (guardados.size >= MAXIMO) guardados.delete(guardados.keys().next().value);

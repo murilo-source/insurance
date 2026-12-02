@@ -21,6 +21,9 @@ export const GLIFO = {
   atas: glifo('<path d="M6 3.500h8.500L19 8v12.500H6z"/><path d="M14.500 3.500V8H19"/><path d="M9 16c1.500-3 2.500-3 2.500-1s1 2 2 .500 1.500-.500 2 .500"/>'),
   'comite-documentos': glifo('<path d="M4 6.500A1.500 1.500 0 0 1 5.500 5H9l2 2h7.500A1.500 1.500 0 0 1 20 8.500V18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M12 16v-5M9.500 13l2.500-2.500 2.500 2.500"/>'),
   cadastros: glifo('<path d="M6 3.500h8.500L19 8v12.500H6z"/><path d="M14.500 3.500V8H19"/><circle cx="12.500" cy="12.500" r="2"/><path d="M8.800 18c.5-1.700 1.800-2.500 3.700-2.500s3.200.8 3.700 2.500"/>'),
+  filiacao: glifo('<path d="M6 3.500h8.500L19 8v12.500H6z"/><path d="M14.500 3.500V8H19"/><circle cx="12.500" cy="12.500" r="2"/><path d="M8.800 18c.5-1.700 1.800-2.500 3.700-2.500s3.200.8 3.700 2.500"/>'),
+  emails: glifo('<rect x="3" y="5.500" width="18" height="13" rx="2.500"/><path d="M3.500 7.500l8.500 6 8.500-6"/>'),
+  whatsapp: glifo('<path d="M4 20l1.200-4A8 8 0 1 1 8.300 18.900z"/><path d="M9.200 9.200c.3 2.700 2.900 5.300 5.600 5.600l1.100-1.300-2-1-.9.6c-.8-.4-1.600-1.200-2-2l.6-.9-1-2z"/>'),
   'comite-membros': glifo('<circle cx="9" cy="9" r="3.500"/><path d="M2.500 19.500c.8-3.200 3.300-4.800 6.500-4.800s5.700 1.600 6.500 4.800"/><path d="M17 8v6M14 11h6"/>'),
   mais: glifo('<circle cx="5.500" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="18.500" cy="12" r="1.500"/>'),
 };
@@ -28,19 +31,22 @@ export const GLIFO = {
 // O portal tem dois módulos, cada um com o seu menu. [tela, nome, na barra do celular?]
 export const GRUPOS = [
   { titulo: 'Dia a dia', itens: [['inicio', 'Início', true], ['eventos', 'Eventos', true], ['visitas', 'Visitas'], ['votacoes', 'Votações']] },
-  { titulo: 'Acompanhamento', itens: [['comunicacao', 'Comunicação', true], ['resultados', 'Resultados', true]] },
+  { titulo: 'Acompanhamento', itens: [['resultados', 'Resultados', true]] },
   { titulo: 'Cadastros', itens: [['associados', 'Associados'], ['parceiros', 'Parceiros'], ['equipe', 'Equipe']] },
   { titulo: 'Em teste', itens: [['facial', 'Teste facial']] },
 ];
 // A portaria vê só o que usa.
 const PORTARIA = [{ titulo: 'Dia a dia', itens: [['eventos', 'Eventos', true], ['visitas', 'Visitas', true]] }];
+// Terceiro módulo: e-mails e WhatsApp dos dois lados (eventos e Comitê). Quem entra é o administrador ou quem ele marcou na Equipe.
+const COMUNICACAO = [{ titulo: 'Mensagens', itens: [['comunicacao', 'E-mails', true], ['filiacao', 'Filiação', true], ['whatsapp', 'WhatsApp', true]] }];
 const COMITE = [
   { titulo: 'Dia a dia', itens: [['comite', 'Painel', true], ['processos', 'Processos', true], ['demandas', 'Demandas'], ['agenda', 'Agenda', true], ['atas', 'Atas', true]] },
   { titulo: 'Cadastros', itens: [['comite-documentos', 'Documentos'], ['comite-membros', 'Membros']] },
 ];
 
 // perfil: { admin, portaria, comite, montar }. "montar" é o administrador antes de os dirigentes terem acesso.
-export function gruposDe({ admin, portaria, comite, montar, secretaria }, modulo = 'eventos') {
+export function gruposDe({ admin, portaria, comite, montar, secretaria, comunicacao }, modulo = 'eventos') {
+  if (modulo === 'comunicacao') return comunicacao ? COMUNICACAO : [];
   if (modulo !== 'comite') return admin ? GRUPOS : portaria ? PORTARIA : [];
   // Os cadastros de corretor (pedidos ainda sem decisão) são da secretaria.
   if (comite) return secretaria ? COMITE.map((g) => (g.titulo === 'Dia a dia' ? { ...g, itens: [...g.itens, ['cadastros', 'Admissões']] } : g)) : COMITE;

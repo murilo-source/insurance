@@ -16,7 +16,7 @@ const dentro = $('#janela-dentro');
 let eu = null;
 
 const ehAdmin = () => eu?.papel === 'admin';
-const perfil = () => ({ admin: ehAdmin(), portaria: eu.papel === 'portaria', comite: Boolean(eu.comite), secretaria: Boolean(eu.comite?.secretaria), montar: eu.montar_comite });
+const perfil = () => ({ admin: ehAdmin(), portaria: eu.papel === 'portaria', comite: Boolean(eu.comite), secretaria: Boolean(eu.comite?.secretaria), montar: eu.montar_comite, comunicacao: Boolean(eu.comunicacao) });
 const erroHtml = (e) => `<div class="aviso erro">${esc(e.message)}</div>`;
 
 function abrirJanela(html) {
@@ -109,6 +109,8 @@ function telaPortal() {
   const modulos = [
     (p.admin || p.portaria) && { id: 'eventos', href: p.admin ? '#/inicio' : '#/eventos', icone: GLIFO.eventos, nome: 'Eventos',
       texto: p.admin ? 'Inscrições, portaria, sorteios, votações e resultados' : 'Portaria e visitas à sede' },
+    p.comunicacao && { id: 'comunicacao', href: '#/comunicacao', icone: GLIFO.comunicacao, nome: 'Comunicação',
+      texto: 'E-mails e WhatsApp dos eventos e da filiação' },
     (p.comite || p.montar) && { id: 'comite', href: p.comite ? '#/comite' : '#/comite-membros', icone: GLIFO.comite, nome: 'Comitê de Ética',
       texto: p.comite ? 'Processos, demandas, agenda, atas e documentos' : 'Liberar o acesso dos membros' },
   ].filter(Boolean);
@@ -1475,8 +1477,9 @@ async function telaEquipe() {
     <h1>Equipe</h1>
     <p class="suave">"Portaria" lê QR Code e confirma presença. "Administrador" também cria eventos, emite ingressos, sorteia e cuida dos associados.</p>
     <div class="cartao rolagem" style="padding:6px 10px"><table>
-      <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th></th></tr></thead>
+      <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Comunicação</th><th></th></tr></thead>
       <tbody>${lista.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${{ admin: 'Administrador', portaria: 'Portaria', comite: 'Comitê de Ética' }[u.papel]}</td>
+        <td>${u.papel === 'admin' ? '<span class="suave pequeno">sempre</span>' : `<label class="interruptor" title="Libera o módulo Comunicação para este usuário"><input type="checkbox" data-comunicacao="${u.id}" ${u.comunicacao ? 'checked' : ''}><span class="trilho"></span></label>`}</td>
         <td style="text-align:right">${u.id === eu.id ? '<span class="suave pequeno">você</span>' : `<button class="botao claro mini" data-id="${u.id}" data-ativo="${u.ativo}">${u.ativo ? 'Desativar' : 'Reativar'}</button>`}</td></tr>`).join('')}</tbody>
     </table></div>
     <form class="cartao" id="f-equipe">
@@ -1490,6 +1493,9 @@ async function telaEquipe() {
       <div class="aviso erro aviso-form" hidden></div>
       <button class="botao" type="submit">Criar usuário</button>
     </form>`;
+  tela.querySelectorAll('[data-comunicacao]').forEach((c) => c.addEventListener('change', async () => {
+    try { await api(`/api/equipe/${c.dataset.comunicacao}/comunicacao`, { body: { ativo: c.checked } }); } catch (e) { c.checked = !c.checked; alert(e.message); }
+  }));
   tela.querySelectorAll('[data-id]').forEach((b) => b.addEventListener('click', async () => {
     await api(`/api/equipe/${b.dataset.id}/ativo`, { body: { ativo: b.dataset.ativo !== 'true' } });
     telaEquipe();
@@ -1509,7 +1515,8 @@ async function telaEquipe() {
 
 // ---------- Navegação ----------
 // Telas que acendem o item de outra no menu.
-const PAI = { evento: 'eventos', votacao: 'votacoes', whatsapp: 'comunicacao', pessoas: 'resultados', processo: 'processos', demanda: 'demandas', reuniao: 'agenda', ata: 'atas' };
+const PAI = { evento: 'eventos', votacao: 'votacoes', pessoas: 'resultados', processo: 'processos', demanda: 'demandas', reuniao: 'agenda', ata: 'atas' };
+const DO_COMUNICACAO = ['comunicacao', 'filiacao', 'whatsapp'];
 const DO_COMITE = ['comite', 'processos', 'processo', 'demandas', 'demanda', 'agenda', 'reuniao', 'atas', 'ata', 'cadastros', 'cadastro', 'comite-documentos', 'comite-membros'];
 
 async function rota() {
@@ -1519,7 +1526,7 @@ async function rota() {
     portal: telaPortal, 'comite-mais': () => { tela.innerHTML = paginaMais(); },
     inicio: () => telaInicio(tela, eu).then(() => cartaoAvisos().catch(() => {})),
     eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id),
-    associados: telaAssociados, parceiros: telaParceiros, comunicacao: () => telaComunicacao(tela, id, ...resto), whatsapp: telaWhatsApp,
+    associados: telaAssociados, parceiros: telaParceiros, comunicacao: () => telaComunicacao(tela, id, ...resto), filiacao: () => telaComunicacao(tela, 'filiacao'), whatsapp: telaWhatsApp,
     resultados: () => telaResultados(tela, id), pessoas: () => telaPessoas(tela), equipe: telaEquipe, mais: () => { tela.innerHTML = paginaMais(); },
     visitas: () => telaVisitas(tela, ehAdmin()),
     comite: telaComite, processos: telaProcessos, processo: () => telaProcesso(id), demandas: telaDemandas, demanda: () => telaDemanda(id),
@@ -1530,18 +1537,19 @@ async function rota() {
   const doComite = (x) => x === 'comite-mais' || DO_COMITE.includes(x);
   const pode = (x) => {
     if (x === 'portal') return true;
+    if (DO_COMUNICACAO.includes(x)) return p.comunicacao;
     if (doComite(x)) return p.comite || (p.montar && x === 'comite-membros');
     return p.admin || (p.portaria && ['eventos', 'evento', 'visitas'].includes(x));
   };
   const atual = telas[secao] && pode(secao) ? secao : 'portal';
   if (atual !== 'portal') {
     // Dentro de um módulo, o menu lateral é só dele.
-    const modulo = doComite(atual) ? 'comite' : 'eventos';
+    const modulo = doComite(atual) ? 'comite' : DO_COMUNICACAO.includes(atual) ? 'comunicacao' : 'eventos';
     document.body.classList.remove('entrada');
     $('#topo').hidden = false;
-    $('#modulo-nome').textContent = modulo === 'comite' ? 'Comitê de Ética' : 'Eventos';
+    $('#modulo-nome').textContent = { comite: 'Comitê de Ética', comunicacao: 'Comunicação' }[modulo] || 'Eventos';
     montarMenu($('#menu'), p, modulo);
-    marcarMenu($('#menu'), PAI[atual] || atual);
+    marcarMenu($('#menu'), atual === 'comunicacao' && id === 'filiacao' ? 'filiacao' : PAI[atual] || atual);
     tela.classList.toggle('comite', modulo === 'comite');
   }
   try {

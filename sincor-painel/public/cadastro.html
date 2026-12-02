@@ -16,6 +16,7 @@
 <title>Associe-se | Sincor-GO</title>
 <style>
   .tela { max-width: 600px; }
+
   .pub .campo select { width: 100%; margin-top: 7px; padding: 15px 16px; border-radius: 16px; border: 1.5px solid transparent; background: #f2f4f7; font: 600 1.02rem var(--fonte); color: var(--tinta); }
   .pub .campo input, .pub .campo textarea { width: 100%; box-sizing: border-box; }
   .duas { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
@@ -51,11 +52,19 @@
   .doc > div { min-width: 0; flex: 1 1 200px; }
   .doc b { display: block; font-size: .95rem; }
   .doc small { color: var(--tinta-suave); font-size: .8rem; }
+  .acoes-fim { display: grid; gap: 12px; justify-items: center; margin-top: 8px; }
+  .acoes-fim .cta { width: min(100%, 460px); }
+  .saidas { display: flex; gap: 18px; justify-content: center; flex-wrap: wrap; margin-top: 16px; }
+  .saidas .link { text-decoration: underline; }
+  .acoes-doc { display: flex; gap: 8px; flex: 0 0 auto !important; flex-wrap: wrap; justify-content: flex-end; }
   .doc .arquivos { list-style: none; margin: 6px 0 0; padding: 0; font-size: .85rem; }
   .doc .arquivos li { display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; color: #0f6b3c; font-weight: 600; }
   .doc .arquivos button { background: none; border: 0; color: #a3231b; font: 600 .8rem var(--fonte); cursor: pointer; padding: 6px; }
   .mini { appearance: none; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--marca) 10%, #fff); color: var(--marca); font: 700 .85rem var(--fonte); padding: 11px 16px; cursor: pointer; white-space: nowrap; }
   .mini:disabled { opacity: .5; }
+  .socio-linha { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; align-items: end; }
+  .socio-linha .tirar { grid-column: 1 / -1; justify-self: start; margin: -6px 0 14px; }
+  @media (max-width: 700px) { .socio-linha { grid-template-columns: 1fr; } }
   .mini input { display: none; }
   .link { background: none; border: 0; color: var(--marca); font: 700 .9rem var(--fonte); text-decoration: underline; cursor: pointer; padding: 8px 0; }
   .estado { text-align: center; }
@@ -85,13 +94,43 @@
     .doc { border-bottom: 1px solid #f0f2f5; }
     .estado { max-width: 640px; margin: 0 auto; }
   }
+  /* Tema azul e ouro, o mesmo da entrada do portal. Só vale aqui, no cadastro do corretor. */
+  :root { --ouro: #d3a94f; --ouro-claro: #ecd08a; --ouro-escuro: #b98d2e; }
+  .logo-cad { height: 62px; width: auto; display: block; margin: 0 auto; filter: drop-shadow(0 6px 18px rgba(0, 0, 0, .35)); }
+  .heroi h1 { text-shadow: 0 2px 22px rgba(0, 20, 60, .45); }
+  .heroi h1::after { content: ""; display: block; width: 64px; height: 4px; border-radius: 4px; margin: 14px auto 0; background: linear-gradient(90deg, var(--ouro-claro), var(--ouro-escuro)); }
+  .meta li { background: rgba(211, 169, 79, .16) !important; border: 1px solid rgba(236, 208, 138, .45) !important; color: #f6e3b0 !important; }
+  .folha { border: 1px solid rgba(236, 208, 138, .55); box-shadow: 0 40px 90px -30px rgba(0, 12, 40, .75), 0 0 0 6px rgba(255, 255, 255, .07), inset 0 1px 0 rgba(255, 255, 255, .9); position: relative; }
+  .folha::before { content: ""; position: absolute; left: 28px; right: 28px; top: 0; height: 3px; border-radius: 0 0 4px 4px; background: linear-gradient(90deg, transparent, var(--ouro) 20%, var(--ouro-claro) 50%, var(--ouro) 80%, transparent); }
+  .passos i.on { background: linear-gradient(90deg, var(--ouro-escuro), var(--ouro-claro)); box-shadow: 0 0 10px rgba(211, 169, 79, .55); }
+  .miolo h2 { color: #0a2a5a; }
+  .bloco-form > h3, .grupo-docs > h3 { display: flex; align-items: center; gap: 10px; color: #0a2a5a; }
+  .bloco-form > h3::before, .grupo-docs > h3::before { content: ""; width: 5px; height: 1.1em; border-radius: 3px; background: linear-gradient(180deg, var(--ouro-claro), var(--ouro-escuro)); }
+  .pub .campo input:focus, .pub .campo select:focus, .pub .campo textarea:focus { border-color: var(--ouro) !important; box-shadow: 0 0 0 5px rgba(211, 169, 79, .22) !important; background: #fff; }
+  .pub .campo { color: #5a6a86; }
+  .aceite input:checked { background: var(--ouro) !important; border-color: var(--ouro) !important; }
+  .cta:not(.suave) { background: linear-gradient(180deg, #efd48f, var(--ouro) 55%, #b98d2e); color: #14233d; box-shadow: 0 18px 34px -14px rgba(185, 141, 46, .85), inset 0 1px 0 rgba(255, 255, 255, .55); }
+  .cta:not(.suave):hover { box-shadow: 0 24px 42px -14px rgba(185, 141, 46, .95), inset 0 1px 0 rgba(255, 255, 255, .55); }
+  .cta:not(.suave):disabled { background: linear-gradient(180deg, #d9dee8, #c3cad8); color: #fff; box-shadow: none; }
+  .cta.suave { background: #fbf4e0; box-shadow: inset 0 0 0 1.5px rgba(211, 169, 79, .7); color: #0a2a5a; }
+  .cta.suave:hover { background: #f8ecc9; }
+  .mini { background: #fbf1d7; color: #6d4b00; box-shadow: inset 0 0 0 1px rgba(211, 169, 79, .55); }
+  .mini:hover { background: #f6e5b4; }
+  .escolha-tipo button { border-color: rgba(211, 169, 79, .45); background: linear-gradient(180deg, #fff, #fcf8ec); }
+  .escolha-tipo button:hover, .escolha-tipo button:focus-visible { border-color: var(--ouro) !important; box-shadow: 0 22px 44px -22px rgba(185, 141, 46, .75) !important; }
+  .escolha-tipo .icone-tipo { background: linear-gradient(145deg, #0d3a78, #0a2a5a); color: var(--ouro-claro); box-shadow: 0 10px 20px -10px rgba(10, 42, 90, .8); }
+  .tipos input:checked + span { background: #fbf4e0; border-color: var(--ouro); }
+  .selo-ok { background: radial-gradient(circle at 30% 25%, #f7e7b8, #e4c46f); color: #0a2a5a; box-shadow: 0 0 0 7px rgba(211, 169, 79, .22), 0 14px 30px -12px rgba(185, 141, 46, .8); }
+  .guarde { background: #fbf4e0; border: 1px solid rgba(211, 169, 79, .45); }
+  .nota { border-color: rgba(211, 169, 79, .6); }
+  .info-susep.ok { color: #0f6b3c; }
+  .saidas .link { color: #0a2a5a; text-decoration-color: var(--ouro); text-decoration-thickness: 2px; text-underline-offset: 4px; }
 </style>
 </head>
 <body class="pub">
 <div class="tela">
   <header class="heroi">
-    <div class="marca-casa"><span class="logo-sincor" role="img" aria-label="Sincor-GO"></span></div>
-    <span class="eyebrow">Sincor-GO</span>
+    <div class="marca-casa"><img class="logo-cad" src="/marca/sincor-go-40-anos.png" alt="Sincor-GO 40 anos" width="1280" height="344"></div>
     <h1>Associe-se ao sindicato</h1>
     <ul class="meta"><li>Corretor de seguros, pessoa física ou jurídica</li></ul>
   </header>
@@ -103,6 +142,7 @@
 </div>
 <script type="module">
 import { api, $, esc, mascaras, ilha } from '/comum.js';
+import { tirarFoto } from '/cadastro-foto.js';
 
 const miolo = $('#miolo');
 const aviso = $('#aviso');
@@ -150,7 +190,7 @@ let tipoEscolhido = false;
 function telaEscolha() {
   tipoEscolhido = false;
   miolo.innerHTML = `<h2>Como você atua?</h2>
-    <p class="apoio">Escolha o seu tipo de cadastro. Leva poucos minutos e os formulários já saem prontos para assinar.</p>
+    <p class="apoio">Escolha o seu tipo de cadastro. Leva poucos minutos e o formulário já sai preenchido, pronto para assinar.</p>
     <div class="escolha-tipo">
       <button type="button" data-tipo="pf"><span class="icone-tipo">${GLIFO_PF}</span><b>Pessoa física</b><small>Corretor de seguros autônomo, com registro próprio na SUSEP.</small><em>Continuar &rarr;</em></button>
       <button type="button" data-tipo="pj"><span class="icone-tipo">${GLIFO_PJ}</span><b>Pessoa jurídica</b><small>Corretora de seguros, com CNPJ e responsável técnico.</small><em>Continuar &rarr;</em></button>
@@ -168,10 +208,10 @@ function telaDados(d = {}) {
   const editando = Boolean(pedido);
   miolo.innerHTML = `${passos(1)}<form id="form">
     <h2>${editando ? 'Seus dados' : tipo === 'pj' ? 'Dados da corretora' : 'Seus dados'}</h2>
-    <p class="apoio">Com eles já deixamos prontos os formulários para você assinar. Depois você anexa os documentos.</p>
+    <p class="apoio">Com eles já deixamos o formulário preenchido para você assinar. Depois você anexa os documentos.</p>
     ${editando ? '' : `<div class="tipo-atual"><span>${tipo === 'pj' ? 'Pessoa jurídica' : 'Pessoa física'}<small>${tipo === 'pj' ? 'Corretora' : 'Corretor autônomo'}</small></span><button class="link" type="button" id="trocar-tipo">Trocar</button></div>`}
     <div id="campos"></div>
-    ${editando ? '' : `<label class="aceite"><input type="checkbox" name="aceite" required><span>Autorizo o Sincor-GO a usar meus dados e documentos para analisar o pedido de filiação, preparar os formulários e levá-lo ao Comitê de Ética (LGPD).</span></label>`}
+    ${editando ? '' : `<label class="aceite"><input type="checkbox" name="aceite" required><span>Autorizo o Sincor-GO a usar meus dados e documentos para analisar o pedido de filiação, preparar o formulário e levá-lo ao Comitê de Ética (LGPD).</span></label>`}
     <button class="cta" type="submit"><span>${editando ? 'Salvar e continuar' : 'Continuar'}</span>${ilha()}</button>
   </form>`;
   const form = $('#form');
@@ -182,22 +222,26 @@ function telaDados(d = {}) {
       ${pj
         ? `${campo('CNPJ da empresa', 'documento', v('documento'), 'inputmode="numeric" data-mascara="cnpj" data-preenche="nome" placeholder="00.000.000/0000-00" required')}
            ${campo('Razão social', 'nome', v('nome'), 'autocomplete="organization" required', 'l2')}${campo('Nome fantasia <span class="opcional">(opcional)</span>', 'nome_fantasia', v('nome_fantasia'))}`
-        : `${campo('Nome completo', 'nome', v('nome'), 'autocomplete="name" placeholder="Como está no documento" required', 'l3')}
-           <div class="duas">${campo('CPF', 'documento', v('documento'), 'inputmode="numeric" data-mascara="cpf" placeholder="000.000.000-00" required')}${campo('RG', 'rg', v('rg'), 'required')}</div>
-           ${campo('Data de nascimento', 'nascimento', v('nascimento'), 'type="date" required')}`}
+        : `${campo('CPF', 'documento', v('documento'), 'inputmode="numeric" data-mascara="cpf" placeholder="000.000.000-00" required')}
+           ${campo('Nome completo', 'nome', v('nome'), 'autocomplete="name" placeholder="Como está no documento" required', 'l2')}
+           <div class="duas">${campo('RG', 'rg', v('rg'), 'required')}${campo('Data de nascimento', 'nascimento', v('nascimento'), 'type="date" required')}</div>`}
       ${campo(pj ? 'Registro da empresa na SUSEP' : 'Registro na SUSEP', 'susep', v('susep'), 'required')}
       <p class="apoio l3 info-susep" id="info-susep" hidden></p>
       <div class="duas">${campo('Celular com DDD', 'telefone', v('telefone'), 'type="tel" inputmode="numeric" data-mascara="tel" autocomplete="tel" placeholder="(62) 90000-0000" required')}
         ${campo('E-mail', 'email', v('email'), 'type="email" autocomplete="email" inputmode="email" autocapitalize="none" required', pj ? 'l3' : '')}</div>
-      <p class="apoio l3" style="margin:-6px 0 14px">É nesse e-mail que chega o pedido de assinatura dos formulários.</p>
+      <p class="apoio l3" style="margin:-6px 0 14px">É nesse e-mail que chega o pedido de assinatura do formulário.</p>
       ${campo('Endereço', 'endereco', v('endereco'), 'autocomplete="street-address" placeholder="Rua, número, bairro" required', 'l2')}
       ${campo('CEP', 'cep', v('cep'), 'inputmode="numeric" autocomplete="postal-code"')}
       ${campo('Cidade', 'cidade', v('cidade'), 'autocomplete="address-level2" required', 'l2')}
       ${campo('UF', 'uf', v('uf'), 'maxlength="2" autocapitalize="characters" autocomplete="address-level1" required')}
       ${pj ? `<div class="bloco-form"><h3>Sócio titular e responsável técnico</h3><datalist id="lista-socios"></datalist><p class="apoio" id="aviso-socios" hidden></p>
-        <div class="campos">${campo('Nome do sócio titular', 'titular_nome', v('titular_nome'), 'required list="lista-socios" autocomplete="off"')}${campo('CPF do sócio titular', 'titular_cpf', v('titular_cpf'), 'inputmode="numeric" data-mascara="cpf" required')}
-        ${campo('Nome do responsável técnico', 'rt_nome', v('rt_nome'), 'required list="lista-socios" autocomplete="off"')}${campo('CPF do responsável técnico', 'rt_cpf', v('rt_cpf'), 'inputmode="numeric" data-mascara="cpf" required')}
-        ${campo('Registro do responsável técnico na SUSEP <span class="opcional">(opcional)</span>', 'rt_susep', v('rt_susep'))}<p class="apoio info-susep" id="info-rt-susep" hidden></p></div></div>` : ''}
+        <div class="campos">${campo('CPF do sócio titular', 'titular_cpf', v('titular_cpf'), 'inputmode="numeric" data-mascara="cpf" placeholder="000.000.000-00" required')}${campo('Nome do sócio titular', 'titular_nome', v('titular_nome'), 'required list="lista-socios" autocomplete="off"')}
+        ${campo('CPF do responsável técnico', 'rt_cpf', v('rt_cpf'), 'inputmode="numeric" data-mascara="cpf" placeholder="000.000.000-00" required')}${campo('Nome do responsável técnico', 'rt_nome', v('rt_nome'), 'required list="lista-socios" autocomplete="off"')}
+        ${campo('Registro do responsável técnico na SUSEP <span class="opcional">(opcional)</span>', 'rt_susep', v('rt_susep'))}<p class="apoio info-susep" id="info-rt-susep" hidden></p></div>
+        <h3 style="margin-top:20px">Demais sócios</h3>
+        <p class="apoio">Se a corretora tem outros sócios, inclua cada um com nome e CPF.</p>
+        <div id="socios-extra"></div>
+        <button type="button" class="mini" id="mais-socio">+ Adicionar sócio</button></div>` : ''}
       <div class="bloco-form"><h3>${pj ? 'Cônjuge e filhos do sócio titular' : 'Cônjuge e filhos'}</h3>
         <p class="apoio">Para o seguro de vida em grupo. Marque só se for incluir.</p>
         <label class="aceite" style="margin:8px 0"><input type="checkbox" name="tem_conjuge" ${dados.tem_conjuge ? 'checked' : ''}><span>Incluir cônjuge</span></label>
@@ -205,6 +249,10 @@ function telaDados(d = {}) {
         <label class="aceite" style="margin:8px 0"><input type="checkbox" name="tem_filhos" ${dados.tem_filhos ? 'checked' : ''}><span>Incluir filhos</span></label>
         <div id="filhos" ${dados.tem_filhos ? '' : 'hidden'}>${campo('Nome dos filhos <span class="opcional">(separe por vírgula)</span>', 'filhos_nomes', dados.filhos_nomes || '')}</div></div>`;
     mascaras($('#campos'));
+    if (pj) {
+      (dados.socios || []).forEach((x) => novoSocio(x.nome, x.cpf));
+      $('#mais-socio').addEventListener('click', () => novoSocio().querySelector('input').focus());
+    }
     consultas(form, pj);
     form.tem_conjuge.addEventListener('change', () => { $('#conjuge').hidden = !form.tem_conjuge.checked; form.conjuge_nome.required = form.tem_conjuge.checked; });
     form.tem_filhos.addEventListener('change', () => { $('#filhos').hidden = !form.tem_filhos.checked; form.filhos_nomes.required = form.tem_filhos.checked; });
@@ -222,6 +270,8 @@ function telaDados(d = {}) {
       const corpo = Object.fromEntries(new FormData(form).entries());
       corpo.tem_conjuge = form.tem_conjuge.checked;
       corpo.tem_filhos = form.tem_filhos.checked;
+      corpo.socios = [...form.querySelectorAll('.socio-linha')].map((l) => ({ nome: l.querySelector('[name=socio_nome]').value, cpf: l.querySelector('[name=socio_cpf]').value }));
+      delete corpo.socio_nome; delete corpo.socio_cpf;
       corpo.tipo = pedido ? pedido.tipo : tipo;
       if (pedido) {
         pedido = await api(`/api/publico/cadastro/${encodeURIComponent(token)}`, { method: 'PUT', body: corpo });
@@ -246,10 +296,29 @@ function telaDados(d = {}) {
 //  - PF: SUSEP da pessoa (número do registro e nome);
 //  - responsável técnico (PJ): SUSEP dele, pelo CPF.
 // Só preenche campo vazio (ou preenchido por uma consulta), para não apagar o que a pessoa escreveu.
+// Uma linha de sócio (nome e CPF). Vale para corretora com um sócio ou com dez.
+function novoSocio(nome = '', cpf = '', daReceita = false) {
+  const linha = document.createElement('div');
+  linha.className = 'socio-linha';
+  if (daReceita) linha.dataset.receita = '1';
+  linha.innerHTML = `${campo('Nome do sócio', 'socio_nome', nome, 'required autocomplete="off"')}${campo('CPF do sócio', 'socio_cpf', cpf, 'required inputmode="numeric" data-mascara="cpf" placeholder="000.000.000-00"')}<button type="button" class="mini tirar" aria-label="Remover sócio">Remover</button>`;
+  $('#socios-extra').append(linha);
+  mascaras(linha);
+  linha.querySelector('.tirar').addEventListener('click', () => linha.remove());
+  linha.querySelector('[name=socio_cpf]').addEventListener('input', (e) => {
+    const n = e.target.value.replace(/\D/g, '');
+    if (n.length !== 11) return;
+    api(`/api/publico/cadastro-susep/${n}`).then((r) => { const c = linha.querySelector('[name=socio_nome]'); if (r.found && !c.value) c.value = r.nome; }).catch(() => {});
+  });
+  return linha;
+}
+
 function consultas(form, pj) {
   const preencher = (nome, valor) => {
     const c = form.elements[nome];
-    if (!c || !valor) return;
+    if (!c) return;
+    // Outra empresa sem este dado: o que veio da consulta anterior sai, para não ficar o nome da empresa errada.
+    if (!valor) { if (c.dataset.daReceita) { c.value = ''; delete c.dataset.daReceita; } return; }
     if (!c.value || c.dataset.daReceita) { c.value = valor; c.dataset.daReceita = '1'; c.addEventListener('input', () => delete c.dataset.daReceita, { once: true }); }
   };
   const aoDigitar = (campo, tamanho, fazer) => {
@@ -284,24 +353,30 @@ function consultas(form, pj) {
       susepDe(n, 'susep', '#info-susep', 'da empresa').catch(() => {});
       const e = await api(`/api/publico/cadastro-cnpj/${n}`);
       preencher('nome', e.razao_social);
-      if (e.nome_fantasia) preencher('nome_fantasia', e.nome_fantasia);
+      preencher('nome_fantasia', e.nome_fantasia);
       preencher('endereco', [e.rua, e.bairro].filter(Boolean).join(', '));
       preencher('cidade', e.cidade);
       preencher('uf', e.uf);
       preencher('cep', /^\d{8}$/.test(e.cep) ? `${e.cep.slice(0, 5)}-${e.cep.slice(5)}` : e.cep);
-      if (e.telefone) { const t = e.telefone.length === 11 ? `(${e.telefone.slice(0, 2)}) ${e.telefone.slice(2, 7)}-${e.telefone.slice(7)}` : e.telefone.length === 10 ? `(${e.telefone.slice(0, 2)}) ${e.telefone.slice(2, 6)}-${e.telefone.slice(6)}` : ''; preencher('telefone', t); }
+      { const tel = e.telefone || ''; const t = tel.length === 11 ? `(${tel.slice(0, 2)}) ${tel.slice(2, 7)}-${tel.slice(7)}` : tel.length === 10 ? `(${tel.slice(0, 2)}) ${tel.slice(2, 6)}-${tel.slice(6)}` : ''; preencher('telefone', t); }
       preencher('email', e.email);
       const socios = e.socios || [];
       $('#lista-socios').innerHTML = socios.map((x) => `<option value="${esc(x.nome)}">${esc(x.qualificacao)}</option>`).join('');
       const aviso = $('#aviso-socios');
       if (socios.length) {
         aviso.hidden = false;
-        aviso.innerHTML = `Sócios na Receita: ${socios.map((x) => `<b>${esc(x.nome)}</b> (${esc(x.qualificacao)})`).join('; ')}. Escolha nos campos abaixo e informe o CPF de cada um.`;
+        aviso.innerHTML = `Sócios na Receita: ${socios.map((x) => `<b>${esc(x.nome)}</b> (${esc(x.qualificacao)})`).join('; ')}. Informe o CPF do sócio titular e do responsável técnico, e inclua os demais sócios logo abaixo.`;
         const principal = socios.find((x) => /administrador/i.test(x.qualificacao)) || socios[0];
-        preencher('titular_nome', principal.nome);
+        if (form.titular_cpf.value.replace(/\D/g, '').length !== 11) preencher('titular_nome', principal.nome); // com o CPF já digitado, vale o nome dele
+        // Os outros sócios da Receita entram como linhas à parte, só faltando o CPF de cada um.
+        $('#socios-extra').querySelectorAll('[data-receita]').forEach((l) => l.remove());
+        const jaTem = (nome) => [...$('#socios-extra').querySelectorAll('[name=socio_nome]')].some((c) => c.value.trim().toUpperCase() === nome.toUpperCase());
+        socios.filter((x) => x.nome !== principal.nome && !jaTem(x.nome)).slice(0, 30).forEach((x) => novoSocio(x.nome, '', true));
       }
       if (!e.ativa) mostrar(`Na Receita, esta empresa está como "${e.situacao}". Confira o CNPJ.`);
     });
+    // O CPF do sócio titular também traz o nome, quando ele tem registro na SUSEP.
+    aoDigitar(form.titular_cpf, 11, async (n) => { const e = await api(`/api/publico/cadastro-susep/${n}`); if (e.found) preencher('titular_nome', e.nome); });
     aoDigitar(form.rt_cpf, 11, (n) => susepDe(n, 'rt_susep', '#info-rt-susep', 'deste CPF', 'rt_nome'));
   } else {
     aoDigitar(form.documento, 11, (n) => susepDe(n, 'susep', '#info-susep', 'deste CPF', 'nome'));
@@ -310,18 +385,28 @@ function consultas(form, pj) {
 
 // Anexar, trocar e remover arquivos. refazer: a tela a redesenhar depois de cada ação.
 function ligarArquivos(refazer) {
-  miolo.querySelectorAll('input[type=file]').forEach((i) => i.addEventListener('change', async () => {
+  const enviar = async (slot, arquivos, rotulo) => {
     limpar();
-    const arquivos = [...i.files];
-    const rotulo = i.closest('label');
-    rotulo.firstChild.textContent = 'Enviando…';
+    if (rotulo) rotulo.firstChild.textContent = 'Enviando…';
     for (const a of arquivos) {
       try {
-        const r = await api(`/api/publico/cadastro/${encodeURIComponent(token)}/arquivo?slot=${encodeURIComponent(i.dataset.slot)}&nome=${encodeURIComponent(a.name)}`, { raw: a });
+        const r = await api(`/api/publico/cadastro/${encodeURIComponent(token)}/arquivo?slot=${encodeURIComponent(slot)}&nome=${encodeURIComponent(a.name)}`, { raw: a });
         pedido.documentos = r.documentos;
       } catch (e) { mostrar(`${a.name}: ${e.message}`); break; }
     }
     refazer();
+  };
+  miolo.querySelectorAll('input[type=file]').forEach((i) => i.addEventListener('change', () => enviar(i.dataset.slot, [...i.files], i.closest('label'))));
+  // Foto tirada na hora: só sai da câmera com rosto centralizado, de frente e fundo claro.
+  miolo.querySelectorAll('[data-camera]').forEach((b) => b.addEventListener('click', async () => {
+    const arquivo = await tirarFoto();
+    if (arquivo) enviar(b.dataset.camera, [arquivo]);
+  }));
+  // O documento de identidade é a CNH: vale como RG e CPF, então é um envio só.
+  miolo.querySelectorAll('[data-cnh]').forEach((c) => c.addEventListener('change', async () => {
+    limpar();
+    try { pedido = await api(`/api/publico/cadastro/${encodeURIComponent(token)}/cnh`, { body: { pessoa: c.dataset.cnh, cnh: c.checked } }); refazer(); }
+    catch (e) { c.checked = !c.checked; mostrar(e.message); }
   }));
   miolo.querySelectorAll('[data-tirar]').forEach((b) => b.addEventListener('click', async () => {
     try { pedido.documentos = (await api(`/api/publico/cadastro/${encodeURIComponent(token)}/arquivo/${b.dataset.tirar}`, { method: 'DELETE' })).documentos; refazer(); } catch (e) { mostrar(e.message); }
@@ -335,12 +420,19 @@ function telaDocumentos() {
   const grupos = [...new Set(pedido.documentos.map((s) => s.grupo))];
   miolo.innerHTML = `${passos(2)}<h2>Anexe os documentos</h2>
     <p class="apoio">PDF, JPG ou PNG de até 8 MB cada. Foto 3x4 em JPG ou PNG. ${falta ? `Faltam ${falta}.` : 'Está tudo anexado.'}</p>
-    ${grupos.map((g) => `<div class="grupo-docs"><h3>${esc(g)}</h3><div class="lista">${pedido.documentos.filter((s) => s.grupo === g).map((s) => `
+    ${grupos.map((g) => {
+      const docs = pedido.documentos.filter((s) => s.grupo === g);
+      const pessoa = docs.find((s) => s.identidade)?.identidade;
+      return `<div class="grupo-docs"><h3>${esc(g)}</h3>
+      ${pessoa ? `<label class="aceite" style="margin:0 0 10px"><input type="checkbox" data-cnh="${pessoa}" ${pedido.dados?.[`${pessoa}_cnh`] ? 'checked' : ''}><span>Meu documento é a <b>CNH</b> (vale como RG e CPF: um envio só)</span></label>` : ''}
+      <div class="lista">${docs.map((s) => `
       <div class="doc"><div><b>${esc(s.nome)}</b><small>${esc(s.ajuda)}</small>
         ${s.enviados.length ? `<ul class="arquivos">${s.enviados.map((f) => `<li>✓ ${esc(f.nome)} · ${kb(f.tamanho)}<button type="button" data-tirar="${f.id}">Remover</button></li>`).join('')}</ul>` : ''}</div>
-        ${s.max === 1 || s.enviados.length < s.max ? `<label class="mini">${s.enviados.length ? (s.max === 1 ? 'Trocar' : 'Adicionar') : 'Anexar'}<input type="file" data-slot="${esc(s.chave)}" accept="${s.formatos.map((f) => `.${f}${f === 'jpg' ? ',.jpeg' : ''}`).join(',')}" ${s.max > 1 ? 'multiple' : ''}></label>` : ''}</div>`).join('')}</div></div>`).join('')}
+        <div class="acoes-doc">${s.max === 1 || s.enviados.length < s.max ? `<label class="mini">${s.enviados.length ? (s.max === 1 ? 'Trocar' : 'Adicionar') : 'Anexar'}<input type="file" data-slot="${esc(s.chave)}" accept="${s.formatos.map((f) => `.${f}${f === 'jpg' ? ',.jpeg' : ''}`).join(',')}" ${s.max > 1 ? 'multiple' : ''}></label>` : ''}
+        ${s.foto ? `<button type="button" class="mini" data-camera="${esc(s.chave)}">Tirar agora</button>` : ''}</div></div>`).join('')}</div></div>`;
+    }).join('')}
     <button class="cta" id="finalizar" type="button" ${falta ? 'disabled' : ''} style="margin-top:22px"><span>Enviar pedido</span>${ilha()}</button>
-    <p class="apoio" style="margin:12px 0 0;text-align:center">Em seguida você recebe os formulários prontos para assinar.</p>
+    <p class="apoio" style="margin:12px 0 0;text-align:center">Em seguida você recebe, no e-mail informado, o pedido para assinar o formulário preenchido.</p>
     <div style="text-align:center"><button class="link" type="button" id="voltar">Corrigir meus dados</button></div>
     <div class="guarde">Guarde este endereço para continuar depois: <b>${esc(location.origin)}/cadastro/${esc(token)}</b></div>`;
   ligarArquivos(telaDocumentos);
@@ -367,7 +459,8 @@ function telaPendencia() {
     <div class="grupo-docs"><div class="lista">${pend.map((s) => `
       <div class="doc"><div><b>${esc(s.grupo)} · ${esc(s.nome)}</b><small>${esc(s.ajuda)}</small>
         ${s.enviados.length ? `<ul class="arquivos">${s.enviados.map((f) => `<li>${new Date(f.criado_em).getTime() >= desde ? '✓ ' : ''}${esc(f.nome)} · ${kb(f.tamanho)}${new Date(f.criado_em).getTime() >= desde ? `<button type="button" data-tirar="${f.id}">Remover</button>` : ' <small>(anterior)</small>'}</li>`).join('')}</ul>` : ''}</div>
-        <label class="mini">${novo(s) ? (s.max === 1 ? 'Trocar' : 'Adicionar') : 'Anexar'}<input type="file" data-slot="${esc(s.chave)}" accept="${s.formatos.map((f) => `.${f}${f === 'jpg' ? ',.jpeg' : ''}`).join(',')}" ${s.max > 1 ? 'multiple' : ''}></label></div>`).join('')}</div></div>
+        <div class="acoes-doc"><label class="mini">${novo(s) ? (s.max === 1 ? 'Trocar' : 'Adicionar') : 'Anexar'}<input type="file" data-slot="${esc(s.chave)}" accept="${s.formatos.map((f) => `.${f}${f === 'jpg' ? ',.jpeg' : ''}`).join(',')}" ${s.max > 1 ? 'multiple' : ''}></label>
+        ${s.foto ? `<button type="button" class="mini" data-camera="${esc(s.chave)}">Tirar agora</button>` : ''}</div></div>`).join('')}</div></div>
     <button class="cta" id="responder" type="button" ${falta ? 'disabled' : ''} style="margin-top:22px"><span>Enviar a correção</span>${ilha()}</button>
     <div style="text-align:center"><button class="link" type="button" id="voltar-estado">Voltar ao acompanhamento</button></div>`;
   ligarArquivos(telaPendencia);
@@ -392,18 +485,26 @@ function telaEstado() {
   } else if (pedido.situacao === 'assinatura') {
     if (a.recusou) { titulo = 'Assinatura recusada'; texto = 'Você recusou a assinatura no Autentique. Se foi engano, fale com a secretaria do Sincor-GO para enviarmos de novo.'; }
     else if (a.assinou) { titulo = a.teste ? 'Assinatura de teste recebida' : 'Assinatura recebida'; texto = a.teste ? 'Este portal está em modo de teste: a assinatura não vale e o pedido não segue ao Comitê.' : 'Recebemos a sua assinatura. Estamos levando o pedido ao Comitê de Ética.'; }
-    else { titulo = 'Assine os formulários'; texto = `Enviamos os formulários para ${pedido.email}, pelo Autentique. Abra o e-mail, confira e assine. Quando você assinar, o pedido segue para o Comitê de Ética.`; }
+    else { titulo = 'Assine o formulário'; texto = `Enviamos o formulário preenchido para ${pedido.email}, pelo Autentique. Abra o e-mail (olhe também o spam), confira e assine. Quando você assinar, o pedido segue para o Comitê de Ética.`; }
   } else {
     titulo = 'Pedido recebido';
-    texto = 'Recebemos os seus dados e documentos. A secretaria do Sincor-GO vai enviar os formulários para a sua assinatura.';
+    texto = `Recebemos os seus dados e documentos. Agora é só acessar o seu e-mail (${pedido.email}): o pedido para assinar o formulário preenchido chega por lá. Olhe também a caixa de spam.`;
   }
   miolo.innerHTML = `${passos(3)}<div class="estado"><div class="selo-ok">${'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.500"/></svg>'}</div>
     <h2>${esc(titulo)}</h2><p class="apoio">${esc(texto)}</p>
     <p class="apoio"><b>${esc(pedido.numero)}</b> · ${esc(pedido.nome)}</p>
     ${pedido.email_ligado ? `<p class="apoio" style="font-size:.9rem">Enviamos o protocolo e o link de acompanhamento para ${esc(pedido.email)}.</p>` : ''}
     ${pedido.pendencia ? `<div class="nota pendencia-texto"><b>Pendência de documentos</b><br>${esc(pedido.pendencia.texto)}</div><button class="cta" type="button" id="resolver-pendencia"><span>Enviar os documentos pedidos</span>${ilha()}</button>` : ''}
-    ${pedido.pacote ? `<a class="cta suave" href="/api/publico/cadastro/${encodeURIComponent(token)}/pacote.pdf" target="_blank" rel="noopener"><span>Ver os formulários preenchidos</span>${ilha()}</a>` : ''}
-    <div class="guarde">Para acompanhar, guarde este endereço: <b>${esc(location.origin)}/cadastro/${esc(token)}</b></div></div>`;
+    <div class="acoes-fim">
+      ${pedido.pacote ? `<a class="cta suave" href="/api/publico/cadastro/${encodeURIComponent(token)}/pacote.pdf" target="_blank" rel="noopener" download="Formulario-preenchido.pdf"><span>Baixar cópia do formulário preenchido</span>${ilha()}</a>` : ''}
+      <a class="cta suave" href="https://www.sincorgo.com/outrosbenef%C3%ADcios" rel="noopener"><span>Conhecer os benefícios do sindicato</span>${ilha()}</a>
+    </div>
+    <div class="guarde" style="margin-top:22px">Para acompanhar, guarde este endereço: <b>${esc(location.origin)}/cadastro/${esc(token)}</b></div>
+    <div class="saidas"><a class="link" href="https://www.sincorgo.com" rel="noopener">Ir para o site do Sincor-GO</a><button class="link" type="button" id="outro-cadastro">Fazer outro cadastro</button></div></div>`;
+  $('#outro-cadastro').addEventListener('click', () => {
+    clearInterval(vigia); guardar(null); token = null; pedido = null; tipoEscolhido = null;
+    history.replaceState(null, '', '/cadastro'); limpar(); telaEscolha(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
   $('#resolver-pendencia')?.addEventListener('click', () => { limpar(); telaPendencia(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
   if (pedido.situacao === 'assinatura' && !a.assinou && !a.recusou) {
     vigia = setInterval(async () => { try { pedido = await api(`/api/publico/cadastro/${encodeURIComponent(token)}`); telaEstado(); } catch { /* tenta de novo */ } }, 20_000);

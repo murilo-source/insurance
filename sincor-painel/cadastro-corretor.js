@@ -124,13 +124,29 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
   app.put('/api/publico/cadastro/:token', limite(30), async (req, res) => {
     const c = await porToken(req.params.token);
     if (c.situacao !== 'rascunho') throw new Erro(409, 'O pedido já foi enviado e não pode mais ser alterado. Fale com a secretaria.');
-    const v = validarDados(c.tipo, req.body ?? {});
+    // A escolha pela CNH é feita na tela de documentos: o formulário de dados não a perde.
+    const v = validarDados(c.tipo, { ...(req.body ?? {}), titular_cnh: c.dados?.titular_cnh, conjuge_cnh: c.dados?.conjuge_cnh });
     await conferirRepetido(v.documento, c.id);
     await tx(async (db) => {
       await db.q('update comite_cadastros set nome = $2, documento = $3, email = $4, telefone = $5, dados = $6 where id = $1 and situacao = $7',
         [c.id, v.nome, v.documento, v.email, v.telefone, JSON.stringify(v.dados), 'rascunho']);
       // Se tirou o cônjuge ou os filhos, os arquivos desses documentos saem junto.
       const validos = documentosExigidos(c.tipo, v.dados).map((s) => s.chave);
+      await db.q('delete from comite_cadastro_arquivos where cadastro_id = $1 and not (slot = any($2::text[]))', [c.id, validos]);
+    });
+    res.json(await visao(await porToken(req.params.token)));
+  });
+
+  // Marca (ou desmarca) que o documento de identidade é a CNH: ela vale como RG e CPF e some um dos envios.
+  app.post('/api/publico/cadastro/:token/cnh', limite(30), async (req, res) => {
+    const c = await porToken(req.params.token);
+    if (c.situacao !== 'rascunho') throw new Erro(409, 'O pedido já foi enviado e não pode mais ser alterado.');
+    const pessoa = req.body?.pessoa === 'conjuge' ? 'conjuge' : req.body?.pessoa === 'titular' ? 'titular' : null;
+    if (!pessoa) throw new Erro(422, 'Pessoa desconhecida.');
+    const dados = { ...(c.dados ?? {}), [`${pessoa}_cnh`]: req.body?.cnh === true };
+    await tx(async (db) => {
+      await db.q('update comite_cadastros set dados = $2 where id = $1 and situacao = $3', [c.id, JSON.stringify(dados), 'rascunho']);
+      const validos = documentosExigidos(c.tipo, dados).map((x) => x.chave);
       await db.q('delete from comite_cadastro_arquivos where cadastro_id = $1 and not (slot = any($2::text[]))', [c.id, validos]);
     });
     res.json(await visao(await porToken(req.params.token)));
@@ -413,7 +429,7 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
       pacote: Boolean(c.pacote_hash), pacote_hash: c.pacote_hash, levado_por: c.levado_por, demanda: d ? { id: d.id, numero: d.numero } : null,
       pendencia: c.pendencia ? { texto: c.pendencia, slots: json(c.pendencia_slots, []), em: c.pendencia_em, resolvida_em: c.pendencia_resolvida_em, aberta: pendenciaAberta(c) } : null,
       aprovacao: { favoravel: d?.parecer === 'favoravel' && d?.situacao === 'concluida', avisada_em: c.aprovacao_avisada_em },
-      emails: { editar: req.usuario?.papel === 'admin', ligado: emailLigado(), pendencia_ativo: await emailAtivo('pendencia'), aprovado_ativo: await emailAtivo('aprovado'), enviados: await emailsDe(c.id) },
+      emails: { editar: req.usuario?.papel === 'admin' || Boolean(req.usuario?.comunicacao), ligado: emailLigado(), pendencia_ativo: await emailAtivo('pendencia'), aprovado_ativo: await emailAtivo('aprovado'), enviados: await emailsDe(c.id) },
       documentos: await documentosDe(c),
       modelos_provisorios: { proposta: !MODELOS_OFICIAIS.proposta, vida: !MODELOS_OFICIAIS.vida },
       autentique: {

@@ -27,9 +27,9 @@ export const EMAILS_CADASTRO = {
     intro: 'Seus dados e documentos chegaram ao Sincor-GO. Guarde o número do protocolo:',
   },
   assinatura: {
-    nome: 'Formulários para assinar', quando: 'Quando a secretaria envia os formulários para assinatura pelo Autentique (o envio automático já é avisado no e-mail de pedido recebido).',
-    assunto: 'Formulários para assinar · {protocolo}', titulo: 'Os formulários estão prontos para assinar',
-    intro: 'Enviamos os formulários do pedido {protocolo} para este e-mail, pelo Autentique. Abra a mensagem (olhe também o spam), confira e assine todos de uma vez. Quando você assinar, o pedido segue para o Comitê de Ética.',
+    nome: 'Formulário para assinar', quando: 'Quando a secretaria envia o formulário para assinatura pelo Autentique (o envio automático já é avisado no e-mail de pedido recebido).',
+    assunto: 'Formulário para assinar · {protocolo}', titulo: 'O formulário está pronto para assinar',
+    intro: 'Enviamos o formulário preenchido do pedido {protocolo} para este e-mail, pelo Autentique. Abra a mensagem (olhe também o spam), confira e assine. Quando você assinar, o pedido segue para o Comitê de Ética.',
   },
   analise: {
     nome: 'Pedido em análise', quando: 'Quando o pedido vai para o Comitê de Ética (assinatura recebida ou levado pela secretaria).',
@@ -91,8 +91,8 @@ export async function guardarConfiguracao(tipo, b) {
 // ---------- Montagem ----------
 const ROTULO_BOTAO = { recebido: 'Acompanhar o pedido', assinatura: 'Acompanhar o pedido', analise: 'Acompanhar o pedido', pendencia: 'Enviar os documentos', aprovado: '', acesso: 'Ver o pedido' };
 const PASSOS = (c) => (c.situacao === 'assinatura'
-  ? ['Abra o e-mail do Autentique (olhe também o spam) e assine os formulários, todos de uma vez.', 'Assim que você assinar, o pedido segue para o Comitê de Ética.', 'A secretaria entra em contato quando houver novidade.']
-  : ['A secretaria do Sincor-GO vai enviar os formulários para você assinar.', 'Depois da assinatura, o pedido segue para o Comitê de Ética.', 'Você acompanha tudo pelo botão abaixo.']);
+  ? ['Abra o e-mail do Autentique (olhe também o spam) e assine o formulário.', 'Assim que você assinar, o pedido segue para o Comitê de Ética.', 'A secretaria entra em contato quando houver novidade.']
+  : ['A secretaria do Sincor-GO vai enviar o formulário preenchido para você assinar.', 'Depois da assinatura, o pedido segue para o Comitê de Ética.', 'Você acompanha tudo pelo botão abaixo.']);
 
 // c: o cadastro (nome, numero, token, situacao, pendencia, slotsNomes). cfg: o texto em uso (veja configuracao).
 export function montarEmailCadastro(tipo, c, cfg = EMAILS_CADASTRO[tipo], base = site()) {

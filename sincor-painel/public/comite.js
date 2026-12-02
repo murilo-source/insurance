@@ -1127,7 +1127,7 @@ export async function telaCadastro(id) {
       ${linhaDado(pj ? 'Razão social' : 'Nome', c.nome)}${linhaDado(pj ? 'Nome fantasia' : '', d.nome_fantasia)}${linhaDado(pj ? 'CNPJ' : 'CPF', fmtDoc(c.documento))}
       ${linhaDado('Registro na SUSEP', d.susep)}${linhaDado('RG', d.rg)}${linhaDado('Nascimento', d.nascimento && dia(d.nascimento))}
       ${linhaDado('E-mail', c.email)}${linhaDado('Celular', fmtTel(c.telefone))}${linhaDado('Endereço', `${d.endereco}, ${d.cidade}/${d.uf}`)}
-      ${linhaDado('Sócio titular', pj && `${d.titular_nome} · CPF ${fmtDoc(d.titular_cpf)}`)}${linhaDado('Responsável técnico', pj && `${d.rt_nome} · CPF ${fmtDoc(d.rt_cpf)}${d.rt_susep ? ` · SUSEP ${d.rt_susep}` : ''}`)}
+      ${linhaDado('Sócio titular', pj && `${d.titular_nome} · CPF ${fmtDoc(d.titular_cpf)}`)}${linhaDado('Responsável técnico', pj && `${d.rt_nome} · CPF ${fmtDoc(d.rt_cpf)}${d.rt_susep ? ` · SUSEP ${d.rt_susep}` : ''}`)}${linhaDado('Demais sócios', pj && (d.socios || []).map((x) => `${x.nome} · CPF ${fmtDoc(x.cpf)}`).join('; '))}
       ${linhaDado('Cônjuge', d.tem_conjuge ? d.conjuge_nome : 'não inclui')}${linhaDado('Filhos', d.tem_filhos ? d.filhos_nomes : 'não inclui')}
       ${linhaDado('Pedido criado', fmtHora(c.criado_em))}</dl></section>
     ${c.pendencia ? `<div class="destaque"><span class="pequeno">Pendência de documentos</span>

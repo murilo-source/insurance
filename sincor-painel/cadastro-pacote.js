@@ -23,17 +23,20 @@ export function documentosExigidos(tipo, dados = {}) {
   const lista = [];
   if (tipo === 'pj') lista.push(t('contrato_social', 'Empresa', 'Contrato social consolidado', 'Cópia do contrato social com todas as alterações.', { max: 3 }));
   const quem = tipo === 'pj' ? 'Sócio titular' : 'Titular';
+  // RG e CPF, ou a CNH sozinha (vale como os dois): quem marca a CNH não manda o mesmo documento duas vezes.
+  const identidade = (pessoa, grupo, cnh) => (cnh
+    ? [t(`${pessoa}_cnh`, grupo, 'CNH', 'Frente e verso, em um só arquivo. Vale como RG e CPF.', { identidade: pessoa })]
+    : [t(`${pessoa}_rg`, grupo, 'RG', 'Frente e verso, em um só arquivo.', { identidade: pessoa }),
+      t(`${pessoa}_cpf`, grupo, 'CPF', 'Cópia do CPF. Se for a CNH, marque “Meu documento é a CNH” acima.', { identidade: pessoa })]);
   lista.push(
-    t('titular_rg', quem, 'RG', 'Frente e verso, em um só arquivo.'),
-    t('titular_cpf', quem, 'CPF', 'Cópia do CPF (ou da CNH, se tiver o número).'),
+    ...identidade('titular', quem, dados.titular_cnh),
     t('titular_endereco', quem, 'Comprovante de endereço', 'Conta de luz, água ou telefone dos últimos 3 meses.'),
-    t('titular_foto', quem, 'Foto 3x4', 'Foto de rosto, fundo claro.', { formatos: FOTO }),
+    t('titular_foto', quem, 'Foto 3x4', 'Fundo branco, rosto centralizado. Anexe ou tire agora.', { formatos: FOTO, foto: true }),
   );
-  if (tipo === 'pj') lista.push(t('rt_foto', 'Responsável técnico', 'Foto 3x4', 'Foto de rosto, fundo claro.', { formatos: FOTO }));
+  if (tipo === 'pj') lista.push(t('rt_foto', 'Responsável técnico', 'Foto 3x4', 'Fundo branco, rosto centralizado. Anexe ou tire agora.', { formatos: FOTO, foto: true }));
   if (dados.tem_conjuge) {
     lista.push(
-      t('conjuge_rg', 'Cônjuge', 'RG', 'Frente e verso, em um só arquivo.'),
-      t('conjuge_cpf', 'Cônjuge', 'CPF', 'Cópia do CPF (ou da CNH, se tiver o número).'),
+      ...identidade('conjuge', 'Cônjuge', dados.conjuge_cnh),
       t('conjuge_certidao', 'Cônjuge', 'Certidão de casamento', 'Cópia da certidão.'),
     );
   }
@@ -63,7 +66,7 @@ export function validarDados(tipo, b = {}) {
   if (endereco.length < 5 || cidade.length < 2 || !/^[A-Z]{2}$/.test(uf)) throw new Erro(422, 'Informe o endereço completo, com cidade e UF.');
   const dados = {
     susep, endereco, cidade, uf, cep: soDigitos(b.cep).slice(0, 8),
-    tem_conjuge: sim(b.tem_conjuge), tem_filhos: sim(b.tem_filhos),
+    tem_conjuge: sim(b.tem_conjuge), tem_filhos: sim(b.tem_filhos), titular_cnh: sim(b.titular_cnh), conjuge_cnh: sim(b.conjuge_cnh),
   };
   if (dados.tem_conjuge) {
     dados.conjuge_nome = texto(b.conjuge_nome, 120);
@@ -84,6 +87,17 @@ export function validarDados(tipo, b = {}) {
     if (!cpfValido(dados.titular_cpf)) throw new Erro(422, 'CPF do sócio titular inválido.');
     if (dados.rt_nome.length < 5) throw new Erro(422, 'Informe o nome do responsável técnico.');
     if (!cpfValido(dados.rt_cpf)) throw new Erro(422, 'CPF do responsável técnico inválido.');
+    // Demais sócios: corretora pode ter vários. Só nome e CPF de cada um.
+    const lista = (Array.isArray(b.socios) ? b.socios : []).map((x) => ({ nome: texto(x?.nome, 120), cpf: soDigitos(x?.cpf) })).filter((x) => x.nome || x.cpf);
+    if (lista.length > 30) throw new Erro(422, 'Informe no máximo 30 sócios.');
+    const vistos = new Set([dados.titular_cpf]);
+    for (const x of lista) {
+      if (x.nome.length < 5) throw new Erro(422, 'Informe o nome completo de cada sócio.');
+      if (!cpfValido(x.cpf)) throw new Erro(422, `CPF inválido para o sócio ${x.nome}.`);
+      if (vistos.has(x.cpf)) throw new Erro(422, `O CPF de ${x.nome} aparece repetido nos sócios.`);
+      vistos.add(x.cpf);
+    }
+    dados.socios = lista;
   } else {
     const nasc = texto(b.nascimento, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(nasc) || Number.isNaN(Date.parse(`${nasc}T12:00:00Z`)) || nasc > new Date().toISOString().slice(0, 10) || nasc < '1900-01-01') throw new Erro(422, 'Informe a data de nascimento.');
@@ -158,6 +172,7 @@ function dadosDoProponente(f, c) {
     f.secao('2 Sócio titular e responsável técnico');
     campo(f, 'Sócio titular', `${d.titular_nome} · CPF ${cpfFmt(d.titular_cpf)}`);
     campo(f, 'Responsável técnico', `${d.rt_nome} · CPF ${cpfFmt(d.rt_cpf)}${d.rt_susep ? ` · SUSEP ${d.rt_susep}` : ''}`);
+    for (const x of d.socios || []) campo(f, 'Sócio', `${x.nome} · CPF ${cpfFmt(x.cpf)}`);
   }
   f.secao(`${pj ? 3 : 2} Cônjuge e filhos`);
   campo(f, 'Cônjuge', d.tem_conjuge ? d.conjuge_nome : 'não inclui');

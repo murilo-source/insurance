@@ -886,6 +886,22 @@ test('cadastro público do corretor: documentos, pacote assinado pelo Autentique
     assert.equal(p.situacao, 'rascunho');
     assert.equal((await chamar(null, `${url}/finalizar`, {})).status, 422, 'sem documentos não finaliza');
 
+    // CNH: um só envio vale como RG e CPF; desmarcar volta aos dois e leva o arquivo da CNH junto.
+    assert.equal((await chamar(null, `${url}/cnh`, { pessoa: 'ninguem', cnh: true })).status, 422);
+    p = await ok(chamar(null, `${url}/cnh`, { pessoa: 'titular', cnh: true }));
+    assert.deepEqual(p.documentos.map((x) => x.chave).slice(0, 3), ['titular_cnh', 'titular_endereco', 'titular_foto'], 'a CNH substitui RG e CPF');
+    assert.equal((await enviar(t, 'titular_rg', 'rg.pdf', PDF)).status, 422, 'com a CNH marcada, o RG separado não existe');
+    p = await ok(enviar(t, 'titular_cnh', 'cnh.pdf', PDF));
+    assert.equal(p.documentos.find((x) => x.chave === 'titular_cnh').enviados.length, 1);
+    p = await ok(chamar(null, `${url}/cnh`, { pessoa: 'titular', cnh: false }));
+    assert.deepEqual(p.documentos.slice(0, 2).map((x) => [x.chave, x.enviados.length]), [['titular_rg', 0], ['titular_cpf', 0]]);
+    assert.equal((await ok(chamar(null, url))).dados.titular_cnh, false);
+    // A escolha pela CNH sobrevive a "Corrigir meus dados".
+    await ok(chamar(null, `${url}/cnh`, { pessoa: 'conjuge', cnh: true }));
+    p = await ok(chamar(null, url, dadosPf, 'PUT'));
+    assert.ok(p.documentos.some((x) => x.chave === 'conjuge_cnh') && !p.documentos.some((x) => x.chave === 'conjuge_rg'));
+    p = await ok(chamar(null, `${url}/cnh`, { pessoa: 'conjuge', cnh: false }));
+
     // Arquivos: só o tipo certo, conferido pelo conteúdo.
     assert.equal((await enviar(t, 'titular_foto', 'foto.pdf', PDF)).status, 422, 'foto só em JPG ou PNG');
     assert.equal((await enviar(t, 'titular_rg', 'rg.pdf', Buffer.from('isto nao e um pdf'))).status, 422, 'o conteúdo precisa ser do tipo do nome');
@@ -1033,7 +1049,7 @@ test('cadastro público do corretor: documentos, pacote assinado pelo Autentique
     assert.deepEqual([lido.status, lido.json.equals(PDF_ASSINADO)], [200, true], 'o arquivo assinado fica na demanda');
     // Chegou ao Comitê: sai o e-mail de pedido em análise; os de assinatura saíram quando a secretaria enviou.
     await despachar();
-    assert.equal(assuntos().filter((a) => /^Formulários para assinar/.test(a)).length, 2, 'envio em teste e reenvio em modo real');
+    assert.equal(assuntos().filter((a) => /^Formulário para assinar/.test(a)).length, 2, 'envio em teste e reenvio em modo real');
     assert.equal(assuntos().filter((a) => /^Pedido em análise no Comitê de Ética/.test(a)).length, 1);
     // Pendência com o pedido já no Comitê: o arquivo novo entra como peça da demanda, sem apagar o antigo.
     await ok(chamar(c.sec, pendUrl, { slots: ['titular_endereco'], texto: 'O comprovante de endereço está vencido.' }));
@@ -1088,9 +1104,15 @@ test('cadastro público do corretor: documentos, pacote assinado pelo Autentique
     for (const k of ['RESEND_API_KEY', 'EMAIL_REMETENTE', 'URL_PUBLICA', 'EMAIL_AUTOMATICO']) delete process.env[k];
 
     // Pessoa jurídica, sem Autentique: a secretaria leva ao Comitê dizendo como conferiu a assinatura.
-    const dadosPj = { tipo: 'pj', aceite: true, nome: 'Corretora Cerrado Seguros Ltda', nome_fantasia: 'Cerrado Seguros', documento: '11222333000181', susep: '200300400', telefone: '6233334444', email: 'contato@cerrado.test', endereco: 'Av. Goiás, 500, Centro', cidade: 'Goiânia', uf: 'GO', titular_nome: 'Carlos Eduardo Lima', titular_cpf: '11144477735', rt_nome: 'Fernanda Lima Pires', rt_cpf: '39053344705', tem_conjuge: false, tem_filhos: false };
+    const outro = { nome: 'Paulo Roberto Dias', cpf: '529.982.247-25' };
+    const dadosPj = { tipo: 'pj', aceite: true, socios: [outro, { nome: '', cpf: '' }], nome: 'Corretora Cerrado Seguros Ltda', nome_fantasia: 'Cerrado Seguros', documento: '11222333000181', susep: '200300400', telefone: '6233334444', email: 'contato@cerrado.test', endereco: 'Av. Goiás, 500, Centro', cidade: 'Goiânia', uf: 'GO', titular_nome: 'Carlos Eduardo Lima', titular_cpf: '11144477735', rt_nome: 'Fernanda Lima Pires', rt_cpf: '39053344705', tem_conjuge: false, tem_filhos: false };
     assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPj, titular_cpf: '12345678900' })).status, 422);
     assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPj, documento: '11222333000182' })).status, 422, 'CNPJ inválido');
+    // Demais sócios: nome e CPF de cada um, sem repetir o titular nem entre si.
+    assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPj, socios: [{ nome: 'Fulano', cpf: '' }] })).status, 422, 'sócio sem CPF');
+    assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPj, socios: [{ ...outro, cpf: '111.444.777-35' }] })).status, 422, 'repete o titular');
+    assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPj, socios: [outro, outro] })).status, 422, 'repete entre si');
+    assert.equal((await chamar(null, '/api/publico/cadastro', { ...dadosPj, socios: Array.from({ length: 31 }, () => outro) })).status, 422);
     const receita = await ok(chamar(null, '/api/publico/cadastro-cnpj/11222333000181'));
     assert.deepEqual([receita.rua, receita.bairro, receita.cep, receita.telefone, receita.email, receita.socios.map((x) => x.nome)],
       ['AVENIDA GOIAS, 500', 'CENTRO', '74005010', '6233334444', 'contato@cerrado.test', ['CARLOS EDUARDO LIMA', 'FERNANDA LIMA PIRES']]);
@@ -1117,6 +1139,8 @@ test('cadastro público do corretor: documentos, pacote assinado pelo Autentique
     susep.trocarBusca(async () => { throw new Error('fora do ar'); });
     assert.equal((await chamar(null, '/api/publico/cadastro-susep/52998224725')).status, 502, 'SUSEP fora do ar: preenche à mão');
     const pj = await ok(chamar(null, '/api/publico/cadastro', dadosPj));
+    const [{ dados: gravados }] = await q('select dados from comite_cadastros order by id desc limit 1');
+    assert.deepEqual((typeof gravados === 'string' ? JSON.parse(gravados) : gravados).socios, [{ nome: 'Paulo Roberto Dias', cpf: '52998224725' }], 'a linha vazia some, o sócio fica guardado');
     assert.match(pj.numero, /^CAD-002\//);
     const urlPj = `/api/publico/cadastro/${pj.token}`;
     p = await ok(chamar(null, urlPj));
@@ -1162,4 +1186,47 @@ test('desligar membro corta o acesso, e a cópia de segurança leva o Comitê', 
   assert.equal(copia.tabelas.comite_cadastros.length, 2);
   assert.equal(copia.tabelas.comite_cadastro_arquivos.length, 15, 'os documentos do corretor vão na cópia');
   assert.equal(copia.tabelas.comite_demanda_votos.length, 3);
+});
+
+test('Comunicação é um módulo à parte: administrador ou quem ele marcar na Equipe', async () => {
+  await ok(chamar(c.admin, '/api/equipe', { nome: 'Ana da Portaria', email: 'ana@teste.local', senha: 'provisoria-1', papel: 'portaria' }));
+  const [{ id: ana }] = await q("select id from usuarios where email = 'ana@teste.local'");
+  await q('update usuarios set trocar_senha = false where id = $1', [ana]);
+  const cAna = await entrar('ana@teste.local', 'provisoria-1');
+  const rotas = ['/api/whatsapp', '/api/comunicacao/filiacao'];
+
+  // Sem a marca: nada de Comunicação, e /api/eu avisa a tela.
+  assert.equal((await ok(chamar(cAna, '/api/eu'))).comunicacao, false);
+  for (const r of rotas) assert.equal((await chamar(cAna, r)).status, 403, r);
+  assert.equal((await chamar(cAna, '/api/equipe/' + ana + '/comunicacao', { ativo: true })).status, 403, 'só o administrador marca');
+
+  // Marcada: entra nas rotas de e-mail e WhatsApp, mas não vira administradora do resto.
+  await ok(chamar(c.admin, `/api/equipe/${ana}/comunicacao`, { ativo: true }));
+  assert.equal((await ok(chamar(cAna, '/api/eu'))).comunicacao, true);
+  for (const r of rotas) assert.equal((await chamar(cAna, r)).status, 200, r);
+  assert.equal((await chamar(cAna, '/api/eventos')).status, 200, 'a tela de e-mails lista os eventos');
+  assert.equal((await chamar(cAna, '/api/equipe')).status, 403);
+  assert.equal((await chamar(cAna, '/api/comite/painel')).status, 403);
+  assert.equal((await ok(chamar(c.admin, '/api/equipe'))).find((u) => u.id === ana).comunicacao, true);
+
+  // Tirada a marca, o acesso acaba na hora. O administrador não precisa de marca.
+  await ok(chamar(c.admin, `/api/equipe/${ana}/comunicacao`, { ativo: false }));
+  assert.equal((await chamar(cAna, '/api/whatsapp')).status, 403);
+  assert.equal((await ok(chamar(c.admin, '/api/eu'))).comunicacao, true);
+  const [adm] = await q("select id from usuarios where papel = 'admin' limit 1");
+  assert.equal((await chamar(c.admin, `/api/equipe/${adm.id}/comunicacao`, { ativo: true })).status, 422);
+});
+
+test('CNPJ: a fonte principal vem sem e-mail e telefone, e a OpenCNPJ completa', async () => {
+  const responder = (corpo) => ({ ok: true, status: 200, json: async () => corpo });
+  const base = { razao_social: 'MG GESTAO LTDA', descricao_situacao_cadastral: 'ATIVA', descricao_tipo_de_logradouro: 'RUA', logradouro: 'CENTRAL', numero: '1', municipio: 'GOIANIA', uf: 'GO', cep: '74000000' };
+  cnpj.trocarBusca(async (url) => (url.includes('opencnpj')
+    ? responder({ email: 'CONTATO@MGRISCOS.COM', telefones: [{ ddd: '62', numero: '96862769', is_fax: false }] })
+    : responder({ ...base, email: null, ddd_telefone_1: '' })));
+  try {
+    const e = await cnpj.consultarCnpj('00000000000191');
+    assert.deepEqual([e.email, e.telefone], ['contato@mgriscos.com', '6296862769']);
+  } finally {
+    cnpj.trocarBusca(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+  }
 });

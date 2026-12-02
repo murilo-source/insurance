@@ -311,6 +311,8 @@ create table if not exists avisos_enviados (
 alter table usuarios add column if not exists trocar_senha boolean not null default false;
 alter table usuarios drop constraint if exists usuarios_papel_check;
 alter table usuarios add constraint usuarios_papel_check check (papel in ('admin','portaria','comite'));
+-- Acesso ao módulo Comunicação, marcado pelo administrador na tela Equipe.
+alter table usuarios add column if not exists comunicacao boolean not null default false;
 create table if not exists comite_membros (
   id integer generated always as identity primary key,
   usuario_id integer not null unique references usuarios(id) on delete cascade,

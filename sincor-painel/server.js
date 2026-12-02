@@ -98,12 +98,13 @@ function cookie(req, nome) {
   const m = (req.headers.cookie || '').match(new RegExp(`(?:^|; )${nome}=([^;]+)`));
   return m ? decodeURIComponent(m[1]) : null;
 }
-function logado(papeis) {
+// extra: coluna de acesso que também libera a rota (por exemplo, 'comunicacao', marcada na tela Equipe).
+function logado(papeis, extra) {
   return async (req, res, next) => {
     const c = cookie(req, 'sessao');
     const [u] = c
       ? await q(
-          `select u.id, u.nome, u.email, u.papel, u.trocar_senha from sessoes s join usuarios u on u.id = s.usuario_id
+          `select u.id, u.nome, u.email, u.papel, u.trocar_senha, u.comunicacao from sessoes s join usuarios u on u.id = s.usuario_id
            where s.token_hash = $1 and s.expira > now() and u.ativo`,
           [sha(c)],
         )
@@ -111,7 +112,7 @@ function logado(papeis) {
     if (!u) throw new Erro(401, 'Faça login para continuar.');
     // Senha entregue por outra pessoa vale só para o primeiro acesso: antes de qualquer coisa, o dono cria a dele.
     if (u.trocar_senha && !SEM_TROCA.has(req.path)) throw new Erro(403, 'Crie a sua senha antes de continuar.');
-    if (papeis && !papeis.includes(u.papel)) throw new Erro(403, 'Seu usuário não tem permissão para isso.');
+    if (papeis && !papeis.includes(u.papel) && !(extra && u[extra])) throw new Erro(403, 'Seu usuário não tem permissão para isso.');
     req.usuario = u;
     next();
   };
@@ -121,6 +122,8 @@ const SEM_TROCA = new Set(['/api/eu', '/api/minha-senha']);
 const qualquer = logado();
 const equipe = logado(['admin', 'portaria']);
 const admin = logado(['admin']);
+// Comunicação (e-mails e WhatsApp dos dois módulos): administrador ou quem o administrador marcou na tela Equipe.
+const comunicacao = logado(['admin'], 'comunicacao');
 
 app.post('/api/login', limite(10), async (req, res) => {
   const email = texto(req.body?.email).toLowerCase();
@@ -138,7 +141,7 @@ app.post('/api/logout', async (req, res) => {
   res.clearCookie('sessao', { path: '/' });
   res.json({ ok: true });
 });
-app.get('/api/eu', qualquer, async (req, res) => res.json({ ...req.usuario, ...(await comiteDoUsuario(req.usuario)) }));
+app.get('/api/eu', qualquer, async (req, res) => res.json({ ...req.usuario, comunicacao: req.usuario.papel === 'admin' || Boolean(req.usuario.comunicacao), ...(await comiteDoUsuario(req.usuario)) }));
 app.post('/api/minha-senha', qualquer, limite(10), async (req, res) => {
   const atual = String(req.body?.atual ?? '');
   const nova = String(req.body?.nova ?? '');
@@ -429,7 +432,7 @@ async function eventoPorId(id) {
   return ev;
 }
 
-app.get('/api/eventos', equipe, async (req, res) => {
+app.get('/api/eventos', logado(['admin', 'portaria'], 'comunicacao'), async (req, res) => {
   res.json((await q(`${RESUMO_EVENTO} order by e.criado_em desc`)).map(({ segredo, agradecimento, ...e }) => e));
 });
 app.post('/api/eventos', admin, async (req, res) => {
@@ -1263,7 +1266,7 @@ app.post('/api/eventos/:id/aviso', admin, async (req, res) => {
 });
 
 // ---------- E-mails (Resend) ----------
-app.get('/api/eventos/:id/emails', admin, async (req, res) => {
+app.get('/api/eventos/:id/emails', comunicacao, async (req, res) => {
   const ev = await eventoPorId(req.params.id);
   const [c] = await q(
     `select (count(*) filter (where m.status = 'enviado'))::int as enviados,
@@ -1297,11 +1300,11 @@ app.get('/api/participantes/:id/email-previa', admin, async (req, res) => {
 });
 
 // ---------- Depois do evento ----------
-rotasPosEvento(app, { admin, eventoPorId, limite });
+rotasPosEvento(app, { admin, comunicacao, eventoPorId, limite });
 
 // ---------- Comunicação: régua, modelos e registro ----------
-rotasComunicacao(app, { admin, eventoPorId, urlBase });
-rotasEmailsCadastro(app, { admin });
+rotasComunicacao(app, { admin: comunicacao, eventoPorId, urlBase });
+rotasEmailsCadastro(app, { admin: comunicacao });
 
 // ---------- Início, resultados e banco de pessoas ----------
 rotasResultados(app, { admin, associado: ASSOC });
@@ -1324,25 +1327,25 @@ app.get('/api/participantes/:id/mensagem', equipe, async (req, res) => {
   const numero = telefone ? whats.numeroBr(telefone) : '';
   res.json({ texto, link: `https://wa.me/${numero}?text=${encodeURIComponent(texto)}` });
 });
-app.get('/api/whatsapp', admin, async (req, res) => res.json(await whats.resumo()));
-app.post('/api/whatsapp/conectar', admin, async (req, res) => res.json(await whats.conectar()));
-app.post('/api/whatsapp/desconectar', admin, async (req, res) => {
+app.get('/api/whatsapp', comunicacao, async (req, res) => res.json(await whats.resumo()));
+app.post('/api/whatsapp/conectar', comunicacao, async (req, res) => res.json(await whats.conectar()));
+app.post('/api/whatsapp/desconectar', comunicacao, async (req, res) => {
   await whats.ligarEnvio(false);
   await whats.desconectar();
   res.json({ ok: true });
 });
-app.post('/api/whatsapp/envio', admin, async (req, res) => {
+app.post('/api/whatsapp/envio', comunicacao, async (req, res) => {
   await whats.ligarEnvio(req.body?.ativo === true);
   res.json(await whats.resumo());
 });
-app.post('/api/whatsapp/teste', admin, limite(10), async (req, res) => {
+app.post('/api/whatsapp/teste', comunicacao, limite(10), async (req, res) => {
   await whats.enviarTeste(req.body?.telefone);
   res.json({ ok: true });
 });
 
 // ---------- Equipe ----------
 app.get('/api/equipe', admin, async (req, res) => {
-  res.json(await q('select id, nome, email, papel, ativo from usuarios order by nome'));
+  res.json(await q('select id, nome, email, papel, ativo, comunicacao from usuarios order by nome'));
 });
 app.post('/api/equipe', admin, async (req, res) => {
   const nome = texto(req.body?.nome, 120);
@@ -1355,6 +1358,15 @@ app.post('/api/equipe', admin, async (req, res) => {
   const [dup] = await q('select 1 as ok from usuarios where email = $1', [email]);
   if (dup) throw new Erro(409, 'Já existe um usuário com este e-mail.');
   await q('insert into usuarios (nome, email, senha, papel) values ($1,$2,$3,$4)', [nome, email, hashSenha(senha), papel]);
+  res.json({ ok: true });
+});
+// Quem recebe acesso ao módulo Comunicação (e-mails e WhatsApp), além do administrador.
+app.post('/api/equipe/:id/comunicacao', admin, async (req, res) => {
+  const id = Number(req.params.id) || 0;
+  const [u] = await q('select id, papel from usuarios where id = $1', [id]);
+  if (!u) throw new Erro(404, 'Usuário não encontrado.');
+  if (u.papel === 'admin') throw new Erro(422, 'O administrador já tem acesso à Comunicação.');
+  await q('update usuarios set comunicacao = $2 where id = $1', [id, req.body?.ativo === true]);
   res.json({ ok: true });
 });
 app.post('/api/equipe/:id/ativo', admin, async (req, res) => {
