@@ -231,7 +231,10 @@ function telaDados(d = {}) {
         ${campo('E-mail', 'email', v('email'), 'type="email" autocomplete="email" inputmode="email" autocapitalize="none" required', pj ? 'l3' : '')}</div>
       <p class="apoio l3" style="margin:-6px 0 14px">É nesse e-mail que chega o pedido de assinatura do formulário.</p>
       ${campo('CEP', 'cep', v('cep'), 'inputmode="numeric" autocomplete="postal-code" data-mascara="cep" placeholder="00000-000"')}
-      ${campo('Endereço', 'endereco', v('endereco'), 'autocomplete="street-address" placeholder="Rua, número, bairro" required', 'l2')}
+      ${campo('Rua', 'rua', dados.rua ?? dados.endereco ?? '', 'autocomplete="address-line1" placeholder="Rua, avenida, quadra…" required', 'l2')}
+      ${campo('Número', 'numero', v('numero'), 'autocomplete="off" placeholder="Ou S/N" required')}
+      ${campo('Complemento <span class="opcional">(opcional)</span>', 'complemento', v('complemento'), 'autocomplete="address-line2" placeholder="Sala, andar, quadra, lote"')}
+      ${campo('Bairro', 'bairro', v('bairro'), 'autocomplete="address-level3"')}
       <p class="apoio l3 info-cep" id="info-cep" hidden></p>
       ${campo('Cidade', 'cidade', v('cidade'), 'autocomplete="address-level2" required', 'l2')}
       ${campo('UF', 'uf', v('uf'), 'maxlength="2" autocapitalize="characters" autocomplete="address-level1" required')}
@@ -354,12 +357,13 @@ function consultas(form, pj) {
     const aviso = $('#info-cep');
     const e = await api(`/api/publico/cadastro-cep/${n}`);
     if (!e.found) { aviso.hidden = false; aviso.textContent = 'Não encontramos este CEP. Confira os números ou preencha o endereço à mão.'; return; }
-    preencher('endereco', e.rua ? `${e.rua}, ` : '');
+    preencher('rua', e.rua);
+    preencher('bairro', e.bairro);
     preencher('cidade', e.cidade);
     preencher('uf', e.uf);
-    aviso.hidden = !(e.rua || e.bairro);
-    aviso.textContent = `${e.rua ? 'Falta só o número' : 'Informe o endereço'}${e.bairro ? ` (bairro: ${e.bairro})` : ''}.`;
-    if (e.rua && form.endereco.dataset.daReceita) { form.endereco.focus(); const t = form.endereco.value.length; form.endereco.setSelectionRange(t, t); }
+    aviso.hidden = !e.rua;
+    aviso.textContent = e.rua ? 'Agora é só informar o número e, se tiver, o complemento.' : 'Este CEP é geral da cidade: informe a rua, o número e o bairro.';
+    if (form.rua.value && !form.numero.value) form.numero.focus();
   });
   if (pj) {
     aoDigitar(form.documento, 14, async (n) => {
@@ -367,7 +371,10 @@ function consultas(form, pj) {
       const e = await api(`/api/publico/cadastro-cnpj/${n}`);
       preencher('nome', e.razao_social);
       preencher('nome_fantasia', e.nome_fantasia);
-      preencher('endereco', [e.rua, e.bairro].filter(Boolean).join(', '));
+      preencher('rua', e.logradouro);
+      preencher('numero', e.numero);
+      preencher('complemento', e.complemento);
+      preencher('bairro', e.bairro);
       preencher('cidade', e.cidade);
       preencher('uf', e.uf);
       preencher('cep', /^\d{8}$/.test(e.cep) ? `${e.cep.slice(0, 5)}-${e.cep.slice(5)}` : e.cep);

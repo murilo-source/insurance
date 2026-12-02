@@ -22,13 +22,17 @@ async function pedir(url) {
   }
 }
 
-function ruaDe(j, tipo) {
+// Logradouro (com o tipo: RUA, AVENIDA), número e complemento, cada um no seu campo.
+function partesDe(j, tipo) {
   const nome = limpo(j.logradouro);
-  if (!nome) return '';
+  if (!nome) return null;
   const prefixo = limpo(tipo);
-  const rua = prefixo && !nome.toUpperCase().startsWith(prefixo.toUpperCase()) ? `${prefixo} ${nome}` : nome;
-  return [rua, limpo(j.numero)].filter(Boolean).join(', ') + (limpo(j.complemento) ? ` ${limpo(j.complemento)}` : '');
+  return { logradouro: prefixo && !nome.toUpperCase().startsWith(prefixo.toUpperCase()) ? `${prefixo} ${nome}` : nome, numero: limpo(j.numero), complemento: limpo(j.complemento) };
 }
+const ruaDe = (j, tipo) => {
+  const p = partesDe(j, tipo);
+  return p ? [p.logradouro, p.numero].filter(Boolean).join(', ') + (p.complemento ? ` ${p.complemento}` : '') : '';
+};
 
 export async function consultarCnpj(valor) {
   const cnpj = soDigitos(valor);
@@ -45,6 +49,7 @@ export async function consultarCnpj(valor) {
   const j = resposta.dados;
   if (!j?.razao_social) throw new Erro(502, 'Não consegui consultar a Receita agora. Preencha à mão.');
 
+  let partes = partesDe(j, j.descricao_tipo_de_logradouro);
   let rua = ruaDe(j, j.descricao_tipo_de_logradouro);
   let email = limpo(j.email).toLowerCase();
   let telefone = soDigitos(j.ddd_telefone_1);
@@ -52,7 +57,7 @@ export async function consultarCnpj(valor) {
   if (!rua || !email || !telefone) {
     const outra = (await pedir(`https://api.opencnpj.org/${cnpj}`)).dados;
     if (outra) {
-      if (!rua) rua = ruaDe(outra, outra.tipo_logradouro);
+      if (!rua) { rua = ruaDe(outra, outra.tipo_logradouro); partes = partesDe(outra, outra.tipo_logradouro); }
       if (!email) email = limpo(outra.email).toLowerCase();
       if (!telefone) { const t = Array.isArray(outra.telefones) ? outra.telefones.find((x) => x && !x.is_fax && x.numero) : null; if (t) telefone = soDigitos(`${t.ddd ?? ''}${t.numero}`); }
     }
@@ -69,6 +74,9 @@ export async function consultarCnpj(valor) {
     atividade: limpo(j.cnae_fiscal_descricao),
     endereco: [rua, limpo(j.bairro), [limpo(j.municipio), limpo(j.uf)].filter(Boolean).join('/'), cep.length === 8 ? `CEP ${cep.slice(0, 5)}-${cep.slice(5)}` : ''].filter(Boolean).join(' - '),
     rua,
+    logradouro: partes?.logradouro ?? '',
+    numero: partes?.numero ?? '',
+    complemento: partes?.complemento ?? '',
     bairro: limpo(j.bairro),
     cep: cep.length === 8 ? cep : '',
     cidade: limpo(j.municipio),

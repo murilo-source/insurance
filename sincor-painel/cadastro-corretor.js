@@ -85,7 +85,7 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
   app.get('/api/publico/cadastro-cnpj/:cnpj', limite(40), async (req, res) => {
     const e = await consultarCnpj(req.params.cnpj);
     res.json({
-      razao_social: e.razao_social, nome_fantasia: e.nome_fantasia, situacao: e.situacao, ativa: e.ativa, rua: e.rua, bairro: e.bairro, cep: e.cep,
+      razao_social: e.razao_social, nome_fantasia: e.nome_fantasia, situacao: e.situacao, ativa: e.ativa, rua: e.rua, logradouro: e.logradouro, numero: e.numero, complemento: e.complemento, bairro: e.bairro, cep: e.cep,
       cidade: e.cidade, uf: e.uf, telefone: e.telefone, email: e.email, socios: e.socios || [],
     });
   });

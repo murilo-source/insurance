@@ -60,12 +60,19 @@ export function validarDados(tipo, b = {}) {
   if (telefone.length < 10 || telefone.length > 11) throw new Erro(422, 'Informe o celular com DDD.');
   const susep = texto(b.susep, 40);
   if (susep.length < 3) throw new Erro(422, 'Informe o número do registro na SUSEP.');
-  const endereco = texto(b.endereco, 200);
+  // Rua, número, complemento e bairro vêm em campos separados e formam o endereço da ficha.
+  const separado = b.rua !== undefined;
+  const partes = separado ? { rua: texto(b.rua, 120), numero: texto(b.numero, 20), complemento: texto(b.complemento, 80), bairro: texto(b.bairro, 80) } : {};
+  if (separado) {
+    if (partes.rua.length < 3) throw new Erro(422, 'Informe a rua.');
+    if (!partes.numero) throw new Erro(422, 'Informe o número do endereço (ou S/N, se não tiver).');
+  }
+  const endereco = separado ? [partes.rua, partes.numero, partes.complemento, partes.bairro].filter(Boolean).join(', ') : texto(b.endereco, 200);
   const cidade = texto(b.cidade, 80);
   const uf = texto(b.uf, 2).toUpperCase();
   if (endereco.length < 5 || cidade.length < 2 || !/^[A-Z]{2}$/.test(uf)) throw new Erro(422, 'Informe o endereço completo, com cidade e UF.');
   const dados = {
-    susep, endereco, cidade, uf, cep: soDigitos(b.cep).slice(0, 8),
+    susep, endereco, ...partes, cidade, uf, cep: soDigitos(b.cep).slice(0, 8),
     tem_conjuge: sim(b.tem_conjuge), tem_filhos: sim(b.tem_filhos), titular_cnh: sim(b.titular_cnh), conjuge_cnh: sim(b.conjuge_cnh),
   };
   if (dados.tem_conjuge) {

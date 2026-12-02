@@ -576,6 +576,7 @@ test('CNPJ: consulta na Receita com reserva, formulários preenchidos e dados gu
     const completo = await ok(chamar(c.sec, `/api/cnpj/${CNPJ}`));
     assert.deepEqual([completo.razao_social, completo.ativa, completo.telefone, completo.email], ['EMPRESA FICTICIA LTDA', true, '6230000000', 'contato@exemplo.test']);
     assert.equal(completo.endereco, 'RUA DAS FLORES, 10 - CENTRO - GOIANIA/GO - CEP 74000-000');
+    assert.deepEqual([completo.logradouro, completo.numero], ['RUA DAS FLORES', '10'], 'rua e número também vêm separados');
     assert.deepEqual(urls, ['brasilapi.com.br', 'minhareceita.org', 'api.opencnpj.org']);
     const publico = await ok(chamar(null, `/api/publico/cnpj/${CNPJ}`));
     assert.deepEqual(Object.keys(publico).sort(), ['ativa', 'cidade', 'nome_fantasia', 'razao_social', 'situacao', 'uf'], 'ao público não vai contato nem endereço');
@@ -902,6 +903,13 @@ test('cadastro público do corretor: documentos, pacote assinado pelo Autentique
     p = await ok(chamar(null, url, dadosPf, 'PUT'));
     assert.ok(p.documentos.some((x) => x.chave === 'conjuge_cnh') && !p.documentos.some((x) => x.chave === 'conjuge_rg'));
     p = await ok(chamar(null, `${url}/cnh`, { pessoa: 'conjuge', cnh: false }));
+    // Endereço em campos separados: rua, número, complemento e bairro formam o endereço da ficha; sem número não passa.
+    assert.equal((await chamar(null, url, { ...dadosPf, rua: 'Rua das Flores', numero: '', bairro: 'Setor Bueno' }, 'PUT')).status, 422);
+    await ok(chamar(null, url, { ...dadosPf, rua: 'Rua das Flores', numero: '100', complemento: 'Sala 2', bairro: 'Setor Bueno' }, 'PUT'));
+    const [{ dados: gravado }] = await q('select dados from comite_cadastros where documento = $1 order by id desc limit 1', [dadosPf.documento]);
+    const g = typeof gravado === 'string' ? JSON.parse(gravado) : gravado;
+    assert.deepEqual([g.endereco, g.rua, g.numero, g.complemento, g.bairro], ['Rua das Flores, 100, Sala 2, Setor Bueno', 'Rua das Flores', '100', 'Sala 2', 'Setor Bueno']);
+    await ok(chamar(null, url, dadosPf, 'PUT'));
 
     // Arquivos: só o tipo certo, conferido pelo conteúdo.
     assert.equal((await enviar(t, 'titular_foto', 'foto.pdf', PDF)).status, 422, 'foto só em JPG ou PNG');
