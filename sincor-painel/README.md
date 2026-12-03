@@ -202,9 +202,9 @@ O painel do Comitê tem os botões **Nova demanda ou filiação**, **Registrar p
 
 A secretaria pode enviar a ata para assinatura por e-mail, pelo Autentique, em vez de pela senha do portal. Fica pronto, mas só liga com a chave de API: `node ligar-autentique.mjs` (começa em modo teste). Passo a passo, modo teste, produção e webhook em [docs/AUTENTIQUE.md](docs/AUTENTIQUE.md).
 
-### Cadastro do corretor para se associar (PF ou PJ)
+### Filie-se: cadastro do corretor (PF ou PJ)
 
-Página pública em `/cadastro` (o link para divulgar). O corretor escolhe pessoa física ou jurídica, preenche os dados, anexa os documentos obrigatórios (RG, CPF, comprovante de endereço e foto 3x4 do titular; contrato social e foto do responsável técnico na PJ; cônjuge e filhos quando incluídos) e finaliza. O portal monta o pacote já preenchido (proposta de admissão, termos de adesão ao Código de Ética (SINCOR-GO e FENACOR), termo do seguro de vida em grupo e a relação dos arquivos) e o manda por e-mail para ele assinar pelo Autentique. Assinado, o pedido cai na esteira do Comitê como demanda de filiação, com o pacote assinado e todos os documentos anexados (análise e voto como em qualquer filiação). Os pedidos aparecem para a secretaria em **Admissões**.
+Página pública em `/cadastro` (o link para divulgar e o destino do botão "Filie-se" do site). Com `URL_SITE` definida, a página mostra "Voltar ao site". O corretor escolhe pessoa física ou jurídica, preenche os dados, anexa os documentos obrigatórios (RG, CPF, comprovante de endereço e foto 3x4 do titular; contrato social e foto do responsável técnico na PJ; cônjuge e filhos quando incluídos) e finaliza. O portal monta o pacote já preenchido (proposta de admissão, termos de adesão ao Código de Ética (SINCOR-GO e FENACOR), termo do seguro de vida em grupo e a relação dos arquivos) e o manda por e-mail para ele assinar pelo Autentique. Assinado, o pedido cai na esteira do Comitê como demanda de filiação, com o pacote assinado e todos os documentos anexados (análise e voto como em qualquer filiação). Os pedidos aparecem para a secretaria em **Admissões**.
 
 - Sem o Autentique ligado, o pedido fica *Recebido*: a secretaria baixa o pacote e usa **Levar ao Comitê sem assinatura eletrônica**, dizendo como a assinatura foi conferida (fica no registro e na demanda).
 - Em modo teste do Autentique, a assinatura não vale e o pedido nunca segue ao Comitê sozinho.
@@ -256,6 +256,7 @@ Variáveis de ambiente (a lista completa, com e-mail e WhatsApp, está em `.env.
 | `DATABASE_URL` | Endereço do Postgres. Sem ela, usa o banco embutido na pasta `dados/` |
 | `ADMIN_EMAIL`, `ADMIN_SENHA` | Primeiro administrador, criado só quando o banco está vazio |
 | `URL_PUBLICA` | Endereço oficial do painel, usado dentro dos QR Codes (ex.: `https://eventos.sincorgo.com.br`) |
+| `URL_SITE` | Endereço do site do sindicato, para o botão "Voltar ao site" da página de filiação |
 | `NODE_ENV=production` | Exige https para o login |
 | `PORT` | Porta do servidor (padrão 3000) |
 

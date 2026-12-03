@@ -1,4 +1,4 @@
-// Cadastro público do corretor (PF ou PJ) para se associar ao SINCOR-GO.
+// Cadastro público do corretor (PF ou PJ) para se filiar ao SINCOR-GO.
 // O corretor preenche os dados e anexa os documentos obrigatórios; o portal monta os formulários já preenchidos, manda
 // para ele assinar pelo Autentique e, assinado, abre a demanda de filiação do Comitê de Ética com tudo anexado.
 // Sem o Autentique ligado, a secretaria baixa o pacote e leva o pedido ao Comitê à mão.

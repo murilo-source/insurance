@@ -13,7 +13,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/estilo.css">
 <link rel="stylesheet" href="/publico.css">
-<title>Associe-se | Sincor-GO</title>
+<title>Filie-se | Sincor-GO</title>
 <style>
   .tela { max-width: 600px; }
 
@@ -96,6 +96,9 @@
   }
   /* Tema azul e ouro, o mesmo da entrada do portal. Só vale aqui, no cadastro do corretor. */
   :root { --ouro: #d3a94f; --ouro-claro: #ecd08a; --ouro-escuro: #b98d2e; }
+  .voltar-site { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 10px 18px 10px 14px; border-radius: 999px; font-weight: 700; font-size: .88rem; text-decoration: none; color: #f6e3b0; background: rgba(255, 255, 255, .1); border: 1px solid rgba(236, 208, 138, .45); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: background .3s var(--mola), transform .3s var(--mola); }
+  .voltar-site:hover, .voltar-site:focus-visible { background: rgba(255, 255, 255, .18); transform: translateX(-3px); }
+  .voltar-site svg { width: 18px; height: 18px; }
   .logo-cad { height: 62px; width: auto; display: block; margin: 0 auto; filter: drop-shadow(0 6px 18px rgba(0, 0, 0, .35)); }
   .heroi h1 { text-shadow: 0 2px 22px rgba(0, 20, 60, .45); }
   .heroi h1::after { content: ""; display: block; width: 64px; height: 4px; border-radius: 4px; margin: 14px auto 0; background: linear-gradient(90deg, var(--ouro-claro), var(--ouro-escuro)); }
@@ -129,9 +132,10 @@
 </head>
 <body class="pub">
 <div class="tela">
+  <!--voltar-ao-site-->
   <header class="heroi">
     <div class="marca-casa"><img class="logo-cad" src="/marca/sincor-go-40-anos.png" alt="Sincor-GO 40 anos" width="1280" height="344"></div>
-    <h1>Associe-se ao sindicato</h1>
+    <h1>Filie-se ao sindicato</h1>
     <ul class="meta"><li>Corretor de seguros, pessoa física ou jurídica</li></ul>
   </header>
   <main>

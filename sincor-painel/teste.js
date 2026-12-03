@@ -437,6 +437,24 @@ test('usuário de portaria confere e dá entrada, mas não sorteia nem vende', a
   assert.equal((await api('/api/eu')).status, 200);
 });
 
+test('filie-se: nome da página e volta ao site só com endereço válido', async () => {
+  const pagina = async () => (await fetch(`${base}/cadastro`)).text();
+  const antes = process.env.URL_SITE;
+  try {
+    delete process.env.URL_SITE;
+    const sem = await pagina();
+    assert.match(sem, /<h1>Filie-se ao sindicato<\/h1>/);
+    assert.match(sem, /<title>Filie-se \| Sincor-GO<\/title>/);
+    assert.ok(!sem.includes('Voltar ao site') && !sem.includes('<!--voltar-ao-site-->'));
+    process.env.URL_SITE = 'https://site.sincor.test/?a=1&b="2"';
+    assert.ok((await pagina()).includes('href="https://site.sincor.test/?a=1&amp;b=&quot;2&quot;"'));
+    process.env.URL_SITE = 'javascript:alert(1)';
+    assert.ok(!(await pagina()).includes('Voltar ao site'));
+  } finally {
+    if (antes === undefined) delete process.env.URL_SITE; else process.env.URL_SITE = antes;
+  }
+});
+
 test('perfil: seguradora e parceiro contam à parte das corretoras', async () => {
   assert.equal((await api('/api/login', { body: { email: 'admin@teste.local', senha: 'senha-de-teste' } })).status, 200);
   const ev = (await api('/api/eventos', { body: { nome: 'Encontro com parceiros', tipo: 'aberto', quando: '2001-05-10T08:30', local: 'Sede' } })).json;

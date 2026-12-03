@@ -1420,6 +1420,12 @@ const quandoTexto = (v) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/.exec(v || '');
   return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` às ${m[4]}` : ''}` : v || '';
 };
+// Volta ao site do sindicato, nas páginas que trazem a marca. Só aparece com URL_SITE (http ou https) definida.
+const voltarAoSite = () => {
+  const u = (process.env.URL_SITE || '').trim();
+  if (!/^https?:\/\//i.test(u)) return '';
+  return `<a class="voltar-site" href="${escHtml(u)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Voltar ao site</a>`;
+};
 const comPrevia = (arquivo, dados) => async (req, res) => {
   const base = urlBase(req);
   const d = (await dados(req.params)) || { titulo: 'Eventos | Sincor-GO', descricao: 'Eventos do Sindicato dos Corretores de Seguros de Goiás.' };
@@ -1430,7 +1436,8 @@ const comPrevia = (arquivo, dados) => async (req, res) => {
   ].map(([p, c]) => `<meta property="${p}" content="${escHtml(c)}">`);
   metas.push(`<meta name="description" content="${escHtml(d.descricao)}">`, '<meta name="twitter:card" content="summary_large_image">');
   const html = (await readFile(path.join(PUBLICO, arquivo), 'utf8'))
-    .replace(/<title>[^<]*<\/title>/, () => `<title>${escHtml(d.titulo)}</title>\n${metas.join('\n')}`);
+    .replace(/<title>[^<]*<\/title>/, () => `<title>${escHtml(d.titulo)}</title>\n${metas.join('\n')}`)
+    .replace('<!--voltar-ao-site-->', () => voltarAoSite());
   res.type('html').send(html);
 };
 const resumoEvento = (ev) => [quandoTexto(ev.quando), ev.local].filter(Boolean).join(' · ');
@@ -1450,8 +1457,8 @@ app.get('/i/:token', comPrevia('convite.html', async ({ token }) => {
   const [ev] = await q('select e.nome, e.quando, e.local from participacoes p join eventos e on e.id = p.evento_id where p.token = $1', [token]);
   return ev && { titulo: `Seu convite · ${ev.nome}`, descricao: resumoEvento(ev) || 'Convite do Sincor-GO.' };
 }));
-// Cadastro do corretor para se associar: o endereço com o código (/cadastro/<código>) volta ao pedido em andamento.
-app.get(['/cadastro', '/cadastro/:token'], comPrevia('cadastro.html', async () => ({ titulo: 'Associe-se | Sincor-GO', descricao: 'Cadastro de corretor de seguros (pessoa física ou jurídica) para se associar ao SINCOR-GO.' })));
+// Cadastro do corretor para se filiar: o endereço com o código (/cadastro/<código>) volta ao pedido em andamento.
+app.get(['/cadastro', '/cadastro/:token'], comPrevia('cadastro.html', async () => ({ titulo: 'Filie-se | Sincor-GO', descricao: 'Cadastro de corretor de seguros (pessoa física ou jurídica) para se filiar ao SINCOR-GO.' })));
 app.get('/v/:slug', comPrevia('votar.html', async ({ slug }) => {
   const [v] = await q('select nome from votacoes where slug = $1', [slug]);
   return v && { titulo: `${v.nome} | Votação Sincor-GO`, descricao: 'Vote pelo celular. Voto secreto, um por CPF ou CNPJ.' };
