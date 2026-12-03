@@ -558,6 +558,13 @@ async function abaPosEvento(ev) {
   const aEnviar = d.a_enviar + d.erros;
   aba.innerHTML = `
     <div class="cartao">
+      <h2>Prestação de contas</h2>
+      <p class="suave">Um PDF com a lista de presença (nome e CPF), a avaliação e os certificados.</p>
+      <label class="marcar"><input type="checkbox" id="com-certificados"><span>Anexar os certificados</span></label>
+      <button class="botao" type="button" data-pdf="prestacao-contas.pdf" ${presentes ? '' : 'disabled'}>Gerar PDF</button>
+      ${presentes ? '' : '<p class="pequeno suave" style="margin-bottom:0">Disponível depois da primeira presença confirmada.</p>'}
+    </div>
+    <div class="cartao">
       <h2>Documentos da apresentação</h2>
       <p class="suave">O que for anexado aqui segue no e-mail de agradecimento.</p>
       <label class="soltar" id="soltar">${SUBIR}<b>Arraste os arquivos ou toque para escolher</b>
@@ -624,7 +631,8 @@ async function abaPosEvento(ev) {
   // PDF: salva o que está na tela e abre em outra guia (a guia é aberta no próprio toque).
   aba.querySelectorAll('[data-pdf]').forEach((b) => b.addEventListener('click', async () => {
     const guia = window.open('', '_blank');
-    const endereco = `/api/eventos/${ev.id}/${b.dataset.pdf}`;
+    const anexos = b.dataset.pdf === 'prestacao-contas.pdf' && $('#com-certificados').checked ? '?certificados=1' : '';
+    const endereco = `/api/eventos/${ev.id}/${b.dataset.pdf}${anexos}`;
     try { await salvar(); if (guia) guia.location = endereco; else location.href = endereco; } catch (x) { guia?.close(); erro(x); }
   }));
   $('#ver-agradecimento').addEventListener('click', async () => {
@@ -694,7 +702,7 @@ async function abaLista(ev) {
         <tr class="clicavel ${p.status === 'cancelado' ? 'cancelado' : ''}" data-id="${p.id}">
           <td><b>${esc(p.nome)}</b></td>
           <td>${esc(fmtCpf(p.cpf))}</td>
-          <td>${esc(p.empresa || '')}</td>
+          <td>${esc(p.empresa || '')}${p.perfil === 'parceiro' ? ' <span class="selo azul">Seguradora/parceiro</span>' : ''}</td>
           <td>${seloAssociado(p)}</td>
           ${ev.tipo === 'ingresso' ? `<td>${esc(p.associacao_nome || '')}</td><td>${p.tem_foto ? '<span class="selo verde">Enviada</span>' : '<span class="selo vermelho">Pendente</span>'}</td>` : ''}
           <td>${p.status === 'cancelado' ? 'Cancelado' : p.status === 'espera' ? '<span class="selo ouro">Lista de espera</span>' : p.checkin_em ? `<span class="selo verde">${esc(fmtHora(p.checkin_em))}</span>${VIA[p.checkin_via] ? ` <span class="suave pequeno">${VIA[p.checkin_via]}</span>` : ''}` : '<span class="suave">—</span>'}</td>
@@ -713,18 +721,24 @@ async function abaLista(ev) {
   await carregar();
 }
 
-const camposPessoa = (prefixo = '') => `
+const camposPessoa = (prefixo = '', perfil = 'corretor') => `
   <div class="grade">
+    <label>Perfil
+      <select name="${prefixo}perfil">
+        <option value="corretor" ${perfil === 'parceiro' ? '' : 'selected'}>Corretor ou equipe de corretora</option>
+        <option value="parceiro" ${perfil === 'parceiro' ? 'selected' : ''}>Seguradora ou parceiro</option>
+      </select>
+    </label>
     <label>Nome completo <input type="text" name="${prefixo}nome" required></label>
     <label>CPF <input type="text" name="${prefixo}cpf" inputmode="numeric" data-mascara="cpf" required></label>
     <label>Celular com DDD <input type="tel" name="${prefixo}telefone" inputmode="numeric" data-mascara="tel" required></label>
     <label>E-mail <input type="email" name="${prefixo}email" required></label>
-    <label>CNPJ da empresa <span class="opcional">(opcional, preenche a corretora)</span><input type="text" name="${prefixo}cnpj" inputmode="numeric" data-mascara="cnpj" data-preenche="${prefixo}empresa"></label>
-    <label>Corretora <input type="text" name="${prefixo}empresa" minlength="2" required></label>
+    <label>CNPJ da empresa <span class="opcional">(opcional, preenche o nome)</span><input type="text" name="${prefixo}cnpj" inputmode="numeric" data-mascara="cnpj" data-preenche="${prefixo}empresa"></label>
+    <label>Corretora ou empresa <input type="text" name="${prefixo}empresa" minlength="2" required></label>
   </div>`;
 const pessoaDe = (d, prefixo = '') => ({
   nome: d[`${prefixo}nome`], cpf: d[`${prefixo}cpf`], telefone: d[`${prefixo}telefone`],
-  email: d[`${prefixo}email`], empresa: d[`${prefixo}empresa`], cnpj: d[`${prefixo}cnpj`],
+  email: d[`${prefixo}email`], empresa: d[`${prefixo}empresa`], cnpj: d[`${prefixo}cnpj`], perfil: d[`${prefixo}perfil`],
 });
 // Categoria do ingresso e, no preço de associado, de qual associação (CPF ou CNPJ) sai a cota.
 const seletorCategoria = (atual, p = {}) => `
@@ -840,7 +854,8 @@ async function fichaParticipante(id, ev, aoMudar) {
           <dt>CPF</dt><dd>${esc(fmtCpf(p.cpf))}</dd>
           <dt>Celular</dt><dd>${esc(fmtTel(p.telefone))}</dd>
           ${p.email ? `<dt>E-mail</dt><dd>${esc(p.email)}</dd>` : ''}
-          ${p.empresa ? `<dt>Corretora</dt><dd>${esc(p.empresa)}</dd>` : ''}
+          <dt>Perfil</dt><dd>${p.perfil === 'parceiro' ? 'Seguradora ou parceiro' : 'Corretor'}</dd>
+          ${p.empresa ? `<dt>${p.perfil === 'parceiro' ? 'Empresa' : 'Corretora'}</dt><dd>${esc(p.empresa)}</dd>` : ''}
           ${p.cnpj ? `<dt>CNPJ</dt><dd>${esc(fmtDoc(p.cnpj))}</dd>` : ''}
           ${p.associacao_doc ? `<dt>Cota de</dt><dd>${esc(p.associacao_nome || 'fora da lista')} · ${esc(fmtDoc(p.associacao_doc))} · ${p.acompanhante ? 'acompanhante' : 'o próprio'}</dd>` : ''}
           ${ingresso ? `<dt>Comprador</dt><dd>${esc(p.comprador_nome || '')}${p.comprador_cpf ? ` · ${esc(fmtCpf(p.comprador_cpf))}` : ''}</dd>` : ''}
@@ -865,6 +880,7 @@ async function fichaParticipante(id, ev, aoMudar) {
     <div class="linha" style="margin-top:18px;border-top:1px solid var(--borda);padding-top:14px">
       ${p.status === 'ativo' && !p.checkin_em ? acao('Confirmar presença', 'checkin', '') : ''}
       ${ehAdmin() && p.checkin_em ? acao('Desfazer presença', 'desfazer-checkin') : ''}
+      ${ehAdmin() ? acao(p.perfil === 'parceiro' ? 'Mudar para corretor' : 'Mudar para seguradora/parceiro', 'perfil') : ''}
       ${ehAdmin() && ingresso && p.status === 'ativo' && !p.checkin_em ? acao('Repassar para outra pessoa', 'transferir') : ''}
       ${ehAdmin() && ingresso && p.foto ? acao('Pedir nova selfie', 'resetar-foto') : ''}
       ${p.status === 'espera' ? acao('Dar a vaga', 'dar-vaga', '') : ''}
@@ -880,6 +896,14 @@ async function fichaParticipante(id, ev, aoMudar) {
     if (a === 'mensagem') return copiarMensagem(b, p.id);
     if (a === 'copiar') { await navigator.clipboard.writeText(convite); b.textContent = 'Copiado!'; return; }
     if (a === 'transferir') return formRepasse(p, ev, aoMudar);
+    if (a === 'perfil') {
+      try {
+        await api(`/api/participantes/${p.id}/perfil`, { body: { perfil: p.perfil === 'parceiro' ? 'corretor' : 'parceiro' } });
+        await aoMudar();
+        await fichaParticipante(id, ev, aoMudar);
+      } catch (e) { $('#ficha-erro').innerHTML = erroHtml(e); }
+      return;
+    }
     if (a === 'email') {
       try {
         await api(`/api/participantes/${p.id}/email`, { method: 'POST' });
@@ -905,7 +929,7 @@ function formRepasse(p, ev, aoMudar) {
     <form id="f-repasse">
       <h2>Repassar ingresso</h2>
       <p class="suave">De <b>${esc(p.nome)}</b> para um novo titular. O QR Code atual deixa de valer e o novo titular precisa enviar a própria selfie.</p>
-      ${camposPessoa()}
+      ${camposPessoa('', p.perfil)}
       ${seletorCategoria(p.categoria, { associacao_doc: p.associacao_doc, acompanhante: true })}
       <label>Motivo <span class="opcional">(opcional)</span><input type="text" name="motivo"></label>
       <div class="aviso erro aviso-form" hidden></div>

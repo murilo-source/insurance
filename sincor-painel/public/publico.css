@@ -84,6 +84,14 @@ body.pub::after {
 .miolo .apoio { color: var(--tinta-suave); font-size: .95rem; }
 
 /* ---------- Campos ---------- */
+.quem { border: 0; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-width: 0; }
+.quem legend { margin: 0 0 7px; padding: 0; font-size: .78rem; font-weight: 700; letter-spacing: .04em; color: var(--tinta-suave); text-transform: uppercase; }
+.quem label { display: flex; cursor: pointer; min-width: 0; position: relative; }
+.quem input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.quem span { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 12px 10px; border-radius: 16px; border: 1.5px solid transparent; background: #f2f4f7; text-align: center; font-weight: 700; font-size: .92rem; line-height: 1.25; color: var(--tinta); }
+.quem small { font-weight: 500; font-size: .72rem; color: var(--tinta-suave); }
+.quem input:checked + span { background: #fff; border-color: var(--marca); box-shadow: 0 0 0 4px color-mix(in srgb, var(--marca) 16%, transparent); }
+.quem input:focus-visible + span { outline: 3px solid color-mix(in srgb, var(--marca) 35%, transparent); outline-offset: 2px; }
 .campo { display: block; margin: 0 0 14px; font-size: .78rem; font-weight: 700; letter-spacing: .04em; color: var(--tinta-suave); text-transform: uppercase; }
 .campo .opcional { text-transform: none; letter-spacing: 0; font-weight: 500; }
 .pub .campo input, .pub .campo textarea {

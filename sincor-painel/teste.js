@@ -412,3 +412,31 @@ test('usuário de portaria confere e dá entrada, mas não sorteia nem vende', a
   cookieSessao = adminCookie;
   assert.equal((await api('/api/eu')).status, 200);
 });
+
+test('perfil: seguradora e parceiro contam à parte das corretoras', async () => {
+  assert.equal((await api('/api/login', { body: { email: 'admin@teste.local', senha: 'senha-de-teste' } })).status, 200);
+  const ev = (await api('/api/eventos', { body: { nome: 'Encontro com parceiros', tipo: 'aberto', quando: '2001-05-10T08:30', local: 'Sede' } })).json;
+  const gente = [
+    pessoa({ nome: 'Paula Corretora Nunes', cpf: '390.533.447-05', telefone: '62911110001', consentimento: true }),
+    pessoa({ nome: 'Pedro Seguradora Reis', cpf: '935.411.347-80', telefone: '62911110002', empresa: 'Seguradora Teste', perfil: 'parceiro', consentimento: true }),
+  ];
+  for (const g of gente) assert.equal((await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: g, anonimo: true })).status, 200);
+  const errado = await api(`/api/publico/evento/${ev.slug}/inscricao`, { body: { ...gente[0], perfil: 'outro' }, anonimo: true });
+  assert.equal(errado.status, 422);
+  const lista = (await api(`/api/eventos/${ev.id}/participantes`)).json;
+  for (const p of lista) await api(`/api/participantes/${p.id}/checkin`, { method: 'POST' });
+
+  const r = (await api('/api/resultados?ano=2001')).json;
+  assert.equal(r.totais.presencas, 2);
+  assert.equal(r.totais.presencas_corretores, 1);
+  assert.equal(r.totais.presencas_parceiros, 1);
+  assert.equal(r.totais.corretoras, 1);
+  assert.equal(r.totais.pessoas_parceiros, 1);
+  assert.deepEqual(r.seguradoras.map((x) => x.nome), ['Seguradora Teste']);
+  assert.match((await api(`/api/eventos/${ev.id}/exportar.csv`)).json, /Seguradora ou parceiro/);
+
+  // A equipe corrige quem marcou errado.
+  const parceiro = lista.find((p) => p.perfil === 'parceiro');
+  assert.equal((await api(`/api/participantes/${parceiro.id}/perfil`, { body: { perfil: 'corretor' } })).status, 200);
+  assert.equal((await api('/api/resultados?ano=2001')).json.totais.presencas_parceiros, 0);
+});

@@ -182,6 +182,15 @@ function mostrarVersao(versao) {
     letter-spacing:.02em;color:rgba(255,255,255,.92);background:rgba(0,26,56,.58);`;
   document.body.append(el);
 }
+function mostrarExemplo() {
+  const el = document.createElement('div');
+  el.id = 'faixa-exemplo';
+  el.textContent = 'Há dados de exemplo (fictícios)';
+  el.style.cssText = `position:fixed;right:10px;bottom:calc(34px + env(safe-area-inset-bottom, 0px) + var(--folga-rodape, 0px));
+    z-index:40;pointer-events:none;padding:4px 11px;border-radius:999px;font:700 11px/1.4 Poppins,system-ui,sans-serif;
+    letter-spacing:.02em;color:#1c2a3f;background:#e0b653;box-shadow:0 6px 18px -8px rgba(0,0,0,.5);`;
+  document.body.append(el);
+}
 function avisarAtualizacao(versao) {
   if (document.getElementById('atualizar')) return;
   const el = document.createElement('div');
@@ -206,8 +215,8 @@ async function conferirVersao() {
   try {
     const r = await fetch('/api/versao', { cache: 'no-store' });
     if (!r.ok) return;
-    const { versao } = await r.json();
-    if (!versaoEmUso) { versaoEmUso = versao; mostrarVersao(versao); }
+    const { versao, exemplo } = await r.json();
+    if (!versaoEmUso) { versaoEmUso = versao; mostrarVersao(versao); if (exemplo && location.pathname.startsWith('/admin')) mostrarExemplo(); }
     else if (versao !== versaoEmUso) avisarAtualizacao(versao);
   } catch { /* sem sinal: tenta de novo depois */ }
 }

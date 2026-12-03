@@ -1,7 +1,7 @@
 // Monta o relatório anual em folhas A4 a partir dos resultados. Só entra o que tem dado.
 import { api, esc, $ } from '/comum.js';
 
-const POR_FOLHA = 17; // linhas de evento por folha
+const POR_FOLHA = 15; // linhas de evento por folha: cabe mesmo com nome em duas linhas e apoio
 const MESES_LONGOS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const numero = (v) => Number(v || 0).toLocaleString('pt-BR');
 const reais = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -41,6 +41,7 @@ function capa(r) {
           <h1>${realizado ? 'O engajamento dos corretores de Goiás' : 'A agenda dos corretores de Goiás'}</h1>
           <div class="ano">${esc(r.ano)}</div>
           <div class="periodo">${Number(r.ano) < new Date().getFullYear() ? 'Ano completo' : `Posição em ${hoje}`}</div>
+          ${exemplo ? '<div class="marca-exemplo">Exemplo com dados fictícios</div>' : ''}
           <div class="tres">${tres.map(([v, rotulo]) => `<div><b>${v}</b><span>${rotulo}</span></div>`).join('')}</div>
           <div class="assina"><span>Sindicato dos Corretores de Seguros de Goiás<br>www.sincorgo.com</span>
             <span style="text-align:right">${esc(r.presidente.nome)}<br>${esc(r.presidente.cargo)}</span></div>
@@ -58,7 +59,7 @@ function folhaResumo(r) {
   const parceiro = r.parceiros[0];
   return `
     ${secao('Visão geral', 'O ano em números')}
-    <p class="frase">Em ${esc(r.ano)}, o Sincor-GO realizou <b>${plural(t.eventos_realizados, 'evento', 'eventos')}</b> e registrou <b>${plural(t.presencas, 'presença', 'presenças')}</b>, de <b>${plural(t.pessoas, 'pessoa', 'pessoas diferentes')}</b> ligadas a <b>${plural(t.corretoras, 'corretora', 'corretoras')}</b>.${t.horas ? ` Foram <b>${plural(t.horas, 'hora', 'horas')} de palestra</b>, que somam <b>${plural(t.horas_pessoa, 'hora', 'horas')} de engajamento</b>.` : ''}</p>
+    <p class="frase">Em ${esc(r.ano)}, o Sincor-GO realizou <b>${plural(t.eventos_realizados, 'evento', 'eventos')}</b> e registrou <b>${plural(t.presencas, 'presença', 'presenças')}</b>, de <b>${plural(t.pessoas, 'pessoa', 'pessoas diferentes')}</b>${t.pessoas_parceiros ? `: <b>${plural(t.pessoas_corretores, 'corretor', 'corretores')}</b> de <b>${plural(t.corretoras, 'corretora', 'corretoras')}</b> e <b>${numero(t.pessoas_parceiros)}</b> de seguradoras e parceiros` : ` ligadas a <b>${plural(t.corretoras, 'corretora', 'corretoras')}</b>`}.${t.horas ? ` Foram <b>${plural(t.horas, 'hora', 'horas')} de palestra</b>, que somam <b>${plural(t.horas_pessoa, 'hora', 'horas')} de engajamento</b>.` : ''}</p>
     <div class="grandes">
       <div class="grande"><b>${numero(t.eventos_realizados)}</b><span>eventos realizados</span></div>
       <div class="grande"><b>${numero(t.presencas)}</b><span>presenças confirmadas</span></div>
@@ -115,12 +116,29 @@ function folhaProgramados(r) {
     ${tabelaDeFuturos(grupo)}`);
 }
 
+// Só aparece quando houve gente de seguradora ou parceiro entre os presentes.
+function folhaPublico(r) {
+  const t = r.totais;
+  if (!t.presencas_parceiros) return [];
+  const parte = Math.round((t.presencas_corretores / t.presencas) * 100);
+  return [`
+    ${secao('Quem participou', 'Corretores, seguradoras e parceiros')}
+    <div class="grandes">
+      <div class="grande"><b>${numero(t.presencas_corretores)}</b><span>presenças de corretores</span></div>
+      <div class="grande"><b>${numero(t.presencas_parceiros)}</b><span>presenças de seguradoras e parceiros</span></div>
+      <div class="grande"><b>${numero(t.pessoas_corretores)}</b><span>corretores diferentes</span></div>
+      <div class="grande"><b>${numero(t.pessoas_parceiros)}</b><span>pessoas de seguradoras e parceiros</span></div>
+    </div>
+    <p class="frase" style="margin-top:6mm"><b>${parte}%</b> das presenças do ano foram de corretores e <b>${100 - parte}%</b> de seguradoras e parceiros.</p>
+    ${r.seguradoras.length ? `<h3>Seguradoras e parceiros presentes</h3>${barras(r.seguradoras.map((c) => ({ nome: c.nome || 'sem nome', valor: c.presencas })))}` : ''}`];
+}
+
 function folhaPessoas(r, logos) {
   if (!r.corretoras.length && !r.parceiros.length) return [];
   const t = r.totais;
   const topo = r.parceiros.slice(0, 6);
   return [`
-    ${secao('Quem participou', 'Corretoras e parceiros')}
+    ${secao('Quem participou', 'Corretoras e apoio')}
     <div class="cartoes tres-colunas" style="margin-top:0">
       ${cartao(numero(t.corretoras), 'corretoras representadas')}
       ${cartao(numero(t.estreantes), 'pessoas na primeira presença')}
@@ -144,7 +162,7 @@ function folhaQualidade(r) {
     [`${um(s.detratores, 'não recomenda', 'não recomendam')} (0 a 6)`, s.detratores, '#b3261e'],
   ];
   return [`
-    ${secao('Qualidade e presença na sede', s.respostas ? 'Satisfação, conteúdo e visitas' : 'Conteúdo e visitas')}
+    ${secao(v.total ? 'Qualidade e presença na sede' : 'Qualidade', [s.respostas && 'Satisfação', t.palestras && 'conteúdo', v.total && 'visitas'].filter(Boolean).join(', ').replace(/, ([^,]+)$/, ' e $1').replace(/^./, (c) => c.toUpperCase()))}
     ${s.respostas ? `
       <div class="nps">
         <div class="nota"><b>${numero(s.nps)}</b><span>NPS do ano</span></div>
@@ -180,10 +198,12 @@ function folhaValores(r) {
 
 let dados;
 let logos = new Map();
+let exemplo = false; // cópia de demonstração: cada folha sai marcada
 function montar() {
   const r = dados;
   const miolos = [
     ...(r.totais.eventos_realizados ? [folhaResumo(r), ...folhasDeEventos(r)] : []),
+    ...folhaPublico(r),
     ...folhaPessoas(r, logos),
     ...folhaQualidade(r),
     ...folhaProgramados(r),
@@ -195,7 +215,7 @@ function montar() {
     <section class="folha">
       <header class="topo-folha"><span>Relatório de eventos ${esc(r.ano)}</span><i class="logo" role="img" aria-label="Sincor-GO"></i></header>
       ${miolo}
-      <footer class="rodape-folha"><span>Sincor-GO · gerado em ${hoje}</span><span>${i + 2} de ${total}</span></footer>
+      <footer class="rodape-folha"><span>Sincor-GO · gerado em ${hoje}${exemplo ? ' · <b>EXEMPLO COM DADOS FICTÍCIOS</b>' : ''}</span><span>${i + 2} de ${total}</span></footer>
     </section>`).join('');
   document.title = `Sincor-GO · Relatório de eventos ${r.ano}`; // vira o nome do arquivo PDF
 }
@@ -225,6 +245,7 @@ $('#salvar').addEventListener('click', () => window.print());
   if (eu?.papel !== 'admin') { location.href = '/admin'; return; }
   const parceiros = await api('/api/parceiros').catch(() => []);
   logos = new Map(parceiros.map((p) => [p.nome, p.logo]));
+  exemplo = Boolean((await api('/api/versao').catch(() => null))?.exemplo);
   try {
     await carregar(new URLSearchParams(location.search).get('ano'));
   } catch (e) {

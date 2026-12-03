@@ -51,8 +51,11 @@ export function validarPessoa(b = {}) {
   const email = texto(b.email, 160).toLowerCase();
   if (!email) throw new Erro(422, 'Informe o e-mail.');
   if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/.test(email)) throw new Erro(422, 'E-mail inválido.');
+  // Sem o campo, vale corretor: é o público dos eventos.
+  const perfil = b.perfil || 'corretor';
+  if (!['corretor', 'parceiro'].includes(perfil)) throw new Erro(422, 'Escolha se você é de corretora ou de seguradora e parceiros.');
   const empresa = texto(b.empresa, 160);
-  if (empresa.length < 2) throw new Erro(422, 'Informe a corretora.');
+  if (empresa.length < 2) throw new Erro(422, perfil === 'parceiro' ? 'Informe a seguradora ou empresa.' : 'Informe a corretora.');
   const cnpj = soDigitos(b.cnpj);
   if (cnpj && !cnpjValido(cnpj)) throw new Erro(422, 'CNPJ inválido.');
   return {
@@ -62,6 +65,7 @@ export function validarPessoa(b = {}) {
     email,
     cnpj: cnpj || null,
     empresa,
+    perfil,
     susep: texto(b.susep, 40) || null,
   };
 }

@@ -28,6 +28,8 @@ body { background: #6b7688; font: 10pt/1.45 "Poppins", system-ui, -apple-system,
 .capa h1 { margin: 4mm 0 0; font-size: 34pt; line-height: 1.08; font-weight: 700; max-width: 150mm; }
 .capa .ano { font-size: 96pt; line-height: 1; font-weight: 800; color: var(--ouro); letter-spacing: -.03em; margin-top: 2mm; }
 .capa .periodo { color: #b9cbe3; margin-top: 2mm; font-size: 11pt; }
+.capa .marca-exemplo { display: inline-block; align-self: flex-start; margin-top: 4mm; padding: 1.6mm 4mm; border-radius: 99px; background: var(--ouro); color: #14213d; font-weight: 700; font-size: 10pt; }
+#faixa-exemplo { display: none !important; }
 .capa .tres { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 18mm; border-top: .4mm solid rgba(211, 169, 79, .55); padding-top: 6mm; }
 .capa .tres b { display: block; font-size: 28pt; line-height: 1.1; font-weight: 700; }
 .capa .tres span { color: #b9cbe3; font-size: 9pt; }

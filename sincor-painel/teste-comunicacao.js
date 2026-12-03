@@ -2,6 +2,7 @@
 // Nada sai para a internet: os envios são trocados por registradores.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PDFDocument } from 'pdf-lib';
 
 Object.assign(process.env, {
   DADOS: 'memoria', ADMIN_EMAIL: 'admin@teste.local', ADMIN_SENHA: 'senha-de-teste',
@@ -504,6 +505,18 @@ test('pós-evento: material, certificado e agradecimento só para quem esteve pr
   assert.equal((await api(`/api/participantes/${pAna.id}/certificado`)).status, 200);
   assert.equal((await api(`/api/participantes/${pBruno.id}/certificado`)).status, 409);
   assert.equal((await api(`/api/eventos/${ev.id}/certificados.pdf`, { anonimo: true })).status, 401);
+
+  // Prestação de contas: só o administrador; com os certificados, um anexo por presente.
+  const contas = `/api/eventos/${ev.id}/prestacao-contas.pdf`;
+  assert.equal((await api(contas, { anonimo: true })).status, 401);
+  const folhas = async (caminho) => {
+    const r = await api(caminho);
+    assert.equal(r.status, 200);
+    return (await PDFDocument.load(r.json)).getPageCount();
+  };
+  assert.equal(await folhas(`${contas}?certificados=1`), (await folhas(contas)) + 1);
+  const vazio = await criarEvento('Sem presença', `${somarDia(hoje, -1)}T19:00`);
+  assert.equal((await api(`/api/eventos/${vazio.id}/prestacao-contas.pdf`)).status, 409);
   // Modelos dos três e-mails, com o apoio do parceiro.
   const [parceiro] = (await api('/api/parceiros')).json.filter((x) => x.logo);
   await api(`/api/eventos/${ev.id}`, { method: 'PATCH', body: { parceiro_id: parceiro.id } });

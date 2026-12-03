@@ -37,7 +37,7 @@ const CAMPOS = `${ASSOC} as associado_hoje,
 
 // Colunas da lista de participantes. A selfie fica de fora (só vai "tem_foto"):
 // carregar a foto de cada linha deixava a lista e a planilha pesadas.
-const COLUNAS_LISTA = `p.id, p.evento_id, p.nome, p.cpf, p.cnpj, p.email, p.telefone, p.empresa, p.susep, p.categoria,
+const COLUNAS_LISTA = `p.id, p.evento_id, p.nome, p.cpf, p.cnpj, p.email, p.telefone, p.empresa, p.perfil, p.susep, p.categoria,
   p.comprador_nome, p.checkin_em, p.checkin_via, p.status, p.criado_em, p.associacao_doc, p.acompanhante,
   (p.foto is not null) as tem_foto`;
 
@@ -154,7 +154,11 @@ app.post('/api/minha-senha', qualquer, limite(10), async (req, res) => {
   await q('delete from sessoes where usuario_id = $1 and token_hash <> $2', [req.usuario.id, sha(cookie(req, 'sessao'))]);
   res.json({ ok: true });
 });
-app.get('/api/versao', (req, res) => res.json({ versao: VERSAO }));
+// Enquanto houver evento de exemplo (endereço começando em "exemplo-"), telas e relatório avisam que há dados fictícios.
+app.get('/api/versao', async (req, res) => {
+  const [tem] = await q(`select 1 as ok from eventos where slug like 'exemplo-%' limit 1`);
+  res.json({ versao: VERSAO, ...(tem ? { exemplo: true } : {}) });
+});
 
 // ---------- Área pública ----------
 const urlBase = (req) => (process.env.URL_PUBLICA || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
@@ -215,9 +219,9 @@ app.post('/api/publico/evento/:slug/inscricao', limite(300), async (req, res) =>
     const espera = await lotado(t.q, ev.id);
     const naEntrada = noLocal && !espera && !aparelhoDe(req, ev);
     const [novo] = await t.q(
-      `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, consentimento_em, checkin_em, checkin_via, status)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9, now(), case when $10 then now() end, case when $10 then 'inscricao' end, $11) returning id`,
-      [ev.id, token, d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, naEntrada, espera ? 'espera' : 'ativo'],
+      `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, consentimento_em, checkin_em, checkin_via, status, perfil)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9, now(), case when $10 then now() end, case when $10 then 'inscricao' end, $11, $12) returning id`,
+      [ev.id, token, d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, naEntrada, espera ? 'espera' : 'ativo', d.perfil],
     );
     return { novo, espera, naEntrada };
   });
@@ -478,7 +482,7 @@ app.patch('/api/eventos/:id', admin, async (req, res) => {
 
 // ---------- Participantes ----------
 const paraLista = (p) => ({
-  id: p.id, nome: p.nome, cpf: p.cpf, empresa: p.empresa, telefone: p.telefone, email: p.email,
+  id: p.id, nome: p.nome, cpf: p.cpf, empresa: p.empresa, perfil: p.perfil, telefone: p.telefone, email: p.email,
   categoria: p.categoria, associado_hoje: p.associado_hoje, tem_foto: p.tem_foto ?? Boolean(p.foto),
   comprador_nome: p.comprador_nome, checkin_em: p.checkin_em, status: p.status, criado_em: p.criado_em,
   associacao_doc: p.associacao_doc, associacao_nome: p.associacao_nome, associacao_ativa: p.associacao_ativa,
@@ -542,6 +546,15 @@ app.get('/api/eventos/:id/participantes', equipe, async (req, res) => {
     [ev.id, busca, digitos],
   );
   res.json(linhas.map(paraLista));
+});
+
+// Corrige o perfil de quem marcou errado na inscrição.
+app.post('/api/participantes/:id/perfil', admin, async (req, res) => {
+  const perfil = req.body?.perfil;
+  if (!['corretor', 'parceiro'].includes(perfil)) throw new Erro(422, 'Perfil inválido.');
+  const p = await participante(req.params.id);
+  await q('update participacoes set perfil = $2 where id = $1', [p.id, perfil]);
+  res.json({ ok: true });
 });
 
 app.get('/api/participantes/:id', equipe, async (req, res) => {
@@ -612,11 +625,11 @@ app.post('/api/eventos/:id/ingressos', admin, async (req, res) => {
   const vinculo = categoria === 'associado' ? await vinculoAssociado(ev, req.body, d) : { doc: null, acompanhante: false };
   const [novo] = await q(
     `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, categoria,
-       comprador_nome, comprador_cpf, comprador_telefone, associacao_doc, acompanhante)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning id`,
+       comprador_nome, comprador_cpf, comprador_telefone, associacao_doc, acompanhante, perfil)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) returning id`,
     [ev.id, novoToken(), d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, categoria,
       compradorNome, compradorCpf || null, soDigitos(req.body?.comprador?.telefone) || null,
-      vinculo.doc, vinculo.acompanhante],
+      vinculo.doc, vinculo.acompanhante, d.perfil],
   );
   await confirmarInscricao(novo.id);
   res.json(fichaPortaria(await participante(novo.id)));
@@ -705,9 +718,9 @@ app.post('/api/participantes/:id/transferir', admin, async (req, res) => {
     );
     await t.q(
       `update participacoes set token=$1, nome=$2, cpf=$3, cnpj=$4, email=$5, telefone=$6, empresa=$7, susep=$8,
-         categoria=$9, foto=null, consentimento_em=null, associacao_doc=$11, acompanhante=$12 where id=$10`,
+         categoria=$9, foto=null, consentimento_em=null, associacao_doc=$11, acompanhante=$12, perfil=$13 where id=$10`,
       [novoToken(), d.nome, d.cpf, d.cnpj, d.email, d.telefone, d.empresa, d.susep, categoria, p.id,
-        vinculo.doc, vinculo.acompanhante],
+        vinculo.doc, vinculo.acompanhante, d.perfil],
     );
   });
   // Novo titular, novo convite: a confirmação vai para o e-mail dele.
@@ -722,9 +735,9 @@ app.get('/api/eventos/:id/exportar.csv', admin, async (req, res) => {
     [ev.id],
   );
   const hora = (d) => (d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '');
-  const cab = ['Nome', 'CPF', 'Empresa', 'CNPJ', 'Celular', 'E-mail', 'SUSEP', 'Associado', 'Categoria', 'Associação usada', 'Documento da associação', 'Acompanhante', 'Comprador', 'Status', 'Presença', 'Presença por'];
+  const cab = ['Nome', 'CPF', 'Perfil', 'Empresa', 'CNPJ', 'Celular', 'E-mail', 'SUSEP', 'Associado', 'Categoria', 'Associação usada', 'Documento da associação', 'Acompanhante', 'Comprador', 'Status', 'Presença', 'Presença por'];
   const corpo = linhas.map((p) =>
-    [p.nome, p.cpf, p.empresa, p.cnpj, p.telefone, p.email, p.susep, p.associado_hoje ? 'Sim' : 'Não',
+    [p.nome, p.cpf, p.perfil === 'parceiro' ? 'Seguradora ou parceiro' : 'Corretor', p.empresa, p.cnpj, p.telefone, p.email, p.susep, p.associado_hoje ? 'Sim' : 'Não',
       p.categoria === 'associado' ? 'Associado' : p.categoria === 'nao_associado' ? 'Não associado' : '',
       p.associacao_nome, p.associacao_doc, p.categoria === 'associado' ? (p.acompanhante ? 'Sim' : 'Não') : '',
       p.comprador_nome, p.status, hora(p.checkin_em),

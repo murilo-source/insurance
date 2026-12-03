@@ -241,6 +241,8 @@ alter table participacoes drop constraint if exists participacoes_status_check;
 alter table participacoes add constraint participacoes_status_check check (status in ('ativo','cancelado','espera'));
 drop index if exists participacoes_cpf_unico;
 create unique index if not exists participacoes_cpf_vivo on participacoes (evento_id, cpf) where status <> 'cancelado';
+-- Quem é a pessoa no evento: de corretora ou de seguradora/parceiro. Separa as contagens.
+alter table participacoes add column if not exists perfil text not null default 'corretor' check (perfil in ('corretor','parceiro'));
 -- Programação, avaliação, custos e patrocínio de cada evento.
 create table if not exists palestras (
   id integer generated always as identity primary key,

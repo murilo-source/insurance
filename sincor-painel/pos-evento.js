@@ -3,6 +3,7 @@ import express from 'express';
 import { q } from './db.js';
 import { Erro, texto } from './validar.js';
 import { certificadoDe } from './certificado.js';
+import { prestacaoDeContas } from './prestacao-contas.js';
 import { DIRETORIA } from './diretoria.js';
 import { lembreteDe } from './datas.js';
 import {
@@ -140,6 +141,13 @@ export function rotasPosEvento(app, { admin, comunicacao = admin, eventoPorId, l
     );
     if (!presentes.length) throw new Erro(409, 'Ainda não há presença confirmada neste evento.');
     enviarPdf(res, await certificadoDe(ev.id, presentes.map((p) => p.nome)), `certificados-${ev.slug}`);
+  });
+  // Tudo o que a prestação de contas do evento pede, num arquivo só.
+  app.get('/api/eventos/:id/prestacao-contas.pdf', admin, async (req, res) => {
+    const ev = await eventoPorId(req.params.id);
+    const pdf = await prestacaoDeContas(ev.id, { geradoPor: req.usuario.nome, comCertificados: req.query.certificados === '1' });
+    res.set('Cache-Control', 'no-store'); // tem nome e CPF
+    enviarPdf(res, pdf, `prestacao-de-contas-${ev.slug}`);
   });
   app.get('/api/participantes/:id/certificado', admin, async (req, res) => {
     const [p] = await q(`select nome, evento_id, checkin_em, status from participacoes where id = $1`, [Number(req.params.id) || 0]);

@@ -106,6 +106,7 @@ function mostrar(f, confirmado = false) {
             <h2 style="font-size:1.4rem;margin-bottom:6px">${esc(p.nome)}</h2>
             <dl class="dados">
               <dt>CPF</dt><dd>${esc(fmtCpf(p.cpf))}</dd>
+              ${p.perfil === 'parceiro' ? '<dt>Perfil</dt><dd>Seguradora ou parceiro</dd>' : ''}
               ${p.empresa ? `<dt>Empresa</dt><dd>${esc(p.empresa)}</dd>` : ''}
               <dt>Associado</dt><dd>${p.associado_hoje ? 'Sim' : 'Não'}</dd>
               ${ingresso ? `<dt>Ingresso</dt><dd>${p.categoria === 'associado' ? (p.acompanhante ? 'Associado · acompanhante' : 'Associado · o próprio') : 'Não associado (preço cheio)'}</dd>

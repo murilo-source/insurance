@@ -99,7 +99,7 @@ export async function telaResultados(tela, ano) {
       <h2>${t.eventos_realizados
         ? `${plural(t.presencas, 'presença', 'presenças')} em ${plural(t.eventos_realizados, 'evento', 'eventos')}`
         : 'Nenhum evento realizado ainda'}</h2>
-      ${t.eventos_realizados ? `<div>${plural(t.pessoas, 'pessoa diferente', 'pessoas diferentes')} de ${plural(t.corretoras, 'corretora', 'corretoras')}, com ${plural(t.horas, 'hora', 'horas')} de palestra e ${plural(t.horas_pessoa, 'hora', 'horas')} de engajamento somadas.</div>` : ''}
+      ${t.eventos_realizados ? `<div>${plural(t.pessoas, 'pessoa diferente', 'pessoas diferentes')}${t.pessoas_parceiros ? `: ${numero(t.pessoas_corretores)} de ${plural(t.corretoras, 'corretora', 'corretoras')} e ${numero(t.pessoas_parceiros)} de seguradoras e parceiros` : ` de ${plural(t.corretoras, 'corretora', 'corretoras')}`}, com ${plural(t.horas, 'hora', 'horas')} de palestra e ${plural(t.horas_pessoa, 'hora', 'horas')} de engajamento somadas.</div>` : ''}
     </section>
     ${principais(t)}
     <div class="numeros" style="margin-top:12px">
@@ -109,6 +109,13 @@ export async function telaResultados(tela, ano) {
       ${indicador(numero(t.associados), 'associados presentes')}
       ${indicador(numero(t.mensagens), 'mensagens enviadas')}
     </div>
+    ${t.presencas_parceiros ? `<h2 style="margin-top:24px">Quem esteve</h2>
+    <div class="numeros">
+      ${indicador(numero(t.presencas_corretores), 'presenças de corretores')}
+      ${indicador(numero(t.presencas_parceiros), 'presenças de seguradoras e parceiros')}
+      ${indicador(numero(t.pessoas_corretores), 'corretores diferentes', plural(t.corretoras, 'corretora', 'corretoras'))}
+      ${indicador(numero(t.pessoas_parceiros), 'pessoas de seguradoras e parceiros', plural(t.empresas_parceiras, 'empresa', 'empresas'))}
+    </div>` : ''}
     <div class="cartao" style="margin-top:16px"><h3>Presenças por mês</h3>${grafico(r.por_mes)}</div>
     <h2 style="margin-top:24px">Satisfação</h2>
     ${r.satisfacao.respostas ? `<div class="numeros">
@@ -137,7 +144,9 @@ export async function telaResultados(tela, ano) {
     <div class="grade-mensagens">
       <div class="cartao" style="margin:0"><h3>Corretoras mais presentes</h3>
         ${tabela(['Corretora', 'Presenças', 'Pessoas'], r.corretoras.map((c) => [esc(c.nome || 'sem nome'), numero(c.presencas), numero(c.pessoas)]), 'Sem presenças ainda.')}</div>
-      <div class="cartao" style="margin:0"><h3>Parceiros</h3>
+      ${r.seguradoras.length ? `<div class="cartao" style="margin:0"><h3>Seguradoras e parceiros presentes</h3>
+        ${tabela(['Empresa', 'Presenças', 'Pessoas'], r.seguradoras.map((c) => [esc(c.nome || 'sem nome'), numero(c.presencas), numero(c.pessoas)]), '')}</div>` : ''}
+      <div class="cartao" style="margin:0"><h3>Apoio aos eventos</h3>
         ${tabela(['Parceiro', 'Eventos', 'Presenças'], r.parceiros.map((p) => [esc(p.nome), numero(p.eventos), numero(p.presencas)]), 'Nenhum evento com parceiro neste ano.')}</div>
     </div>
     <p class="pequeno suave">Presença é a inscrição com entrada confirmada. Entram nas somas os eventos que já começaram. Horas de engajamento: horas de palestra de cada evento multiplicadas pelos presentes.</p>`;
@@ -149,7 +158,7 @@ function cartaoPessoa(p) {
   const contato = [p.telefone && fmtTel(p.telefone), p.email].filter(Boolean).join(' · ');
   return `
     <li class="registro">
-      <div class="linha entre" style="gap:6px"><b>${esc(p.nome)}</b><span class="selo ${p.presencas ? 'verde' : ''}">${plural(p.presencas, 'presença', 'presenças')}</span></div>
+      <div class="linha entre" style="gap:6px"><b>${esc(p.nome)}</b>${p.perfil === 'parceiro' ? '<span class="selo azul">Seguradora/parceiro</span>' : ''}<span class="selo ${p.presencas ? 'verde' : ''}">${plural(p.presencas, 'presença', 'presenças')}</span></div>
       <div class="pequeno">${esc([p.cpf, p.empresa].filter(Boolean).join(' · '))}${p.associado ? ' · <b>associado</b>' : ''}</div>
       <div class="pequeno suave">${esc(contato)}</div>
       <details class="pequeno"><summary>Histórico: ${plural(p.inscricoes, 'inscrição', 'inscrições')}, ${plural(p.horas, 'hora', 'horas')} de palestra</summary>

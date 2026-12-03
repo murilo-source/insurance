@@ -64,7 +64,8 @@ function compor(paragrafo, fonte, corpo, primeira, demais) {
 
 export const quebrar = (texto, fonte, corpo, largura) => limpar(texto).split('\n').flatMap((p) => compor(p, fonte, corpo, largura, largura));
 
-export async function folhasDoComite(numero, { marca, marcaCorpo = 46 } = {}) {
+// A mesma folha serve a outros documentos do portal, trocando o que vai escrito na faixa.
+export async function folhasDoComite(numero, { marca, marcaCorpo = 46, cabecalho = `Comitê de Ética  ·  ${numero}`, sigilo = 'DOCUMENTO CONFIDENCIAL' } = {}) {
   const pdf = await PDFDocument.create();
   const fontes = {
     normal: await pdf.embedFont(StandardFonts.TimesRoman),
@@ -83,9 +84,8 @@ export async function folhasDoComite(numero, { marca, marcaCorpo = 46 } = {}) {
     f.pagina.drawRectangle({ x: 0, y: ALTURA - 66, width: LARGURA, height: 66, color: AZUL });
     f.pagina.drawRectangle({ x: 0, y: ALTURA - 68.5, width: LARGURA, height: 2.5, color: OURO });
     f.pagina.drawImage(logo, { x: ESQUERDA, y: ALTURA - 54, width: (40 * logo.width) / logo.height, height: 40 });
-    const titulo = limpar(`Comitê de Ética  ·  ${numero}`);
+    const titulo = limpar(cabecalho);
     f.pagina.drawText(titulo, { x: LARGURA - DIREITA - semForte.widthOfTextAtSize(titulo, 11), y: ALTURA - 32, size: 11, font: semForte, color: rgb(1, 1, 1) });
-    const sigilo = 'DOCUMENTO CONFIDENCIAL';
     f.pagina.drawText(sigilo, { x: LARGURA - DIREITA - sem.widthOfTextAtSize(sigilo, 8), y: ALTURA - 48, size: 8, font: sem, color: OURO });
     if (marca) f.pagina.drawText(marca, { x: 120, y: 230, size: marcaCorpo, font: semForte, color: SUAVE, opacity: 0.1, rotate: degrees(45) });
     f.y = ALTURA - 3 * CM - 14;

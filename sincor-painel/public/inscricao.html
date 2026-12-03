@@ -43,10 +43,15 @@
       <label class="campo">E-mail
         <input type="email" name="email" autocomplete="email" inputmode="email" autocapitalize="none" placeholder="voce@corretora.com.br" required>
       </label>
-      <label class="campo">CNPJ da corretora <span class="opcional">(opcional, preenche o nome e identifica associados)</span>
+      <fieldset class="quem">
+        <legend>Você é de</legend>
+        <label><input type="radio" name="perfil" value="corretor" required><span>Corretora<small>Corretor(a) ou equipe</small></span></label>
+        <label><input type="radio" name="perfil" value="parceiro" required><span>Seguradora ou parceiro<small>Seguradora, assessoria, outros</small></span></label>
+      </fieldset>
+      <label class="campo"><span id="rotulo-cnpj">CNPJ da corretora</span> <span class="opcional">(opcional, preenche o nome e identifica associados)</span>
         <input type="text" name="cnpj" inputmode="numeric" data-mascara="cnpj" data-preenche="empresa" placeholder="00.000.000/0000-00">
       </label>
-      <label class="campo">Corretora
+      <label class="campo"><span id="rotulo-empresa">Corretora</span>
         <input type="text" name="empresa" autocomplete="organization" placeholder="Nome da corretora" minlength="2" required>
       </label>
       <label class="aceite">
@@ -90,6 +95,13 @@ try {
   mostrar(e.message);
 }
 mascaras();
+
+form.querySelectorAll('[name="perfil"]').forEach((r) => r.addEventListener('change', () => {
+  const parceiro = r.value === 'parceiro';
+  $('#rotulo-cnpj').textContent = parceiro ? 'CNPJ da empresa' : 'CNPJ da corretora';
+  $('#rotulo-empresa').textContent = parceiro ? 'Seguradora ou empresa' : 'Corretora';
+  form.empresa.placeholder = parceiro ? 'Nome da empresa' : 'Nome da corretora';
+}));
 
 form.addEventListener('submit', async (ev) => {
   ev.preventDefault();

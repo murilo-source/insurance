@@ -16,8 +16,9 @@ const PROGRAMACAO = `(select json_agg(json_build_object('inicio', w.inicio, 'fim
 const dinheiro = (centavos) => Math.round(centavos) / 100;
 const redondo = (n) => Math.round(n * 10) / 10;
 const anoPedido = (v) => (/^\d{4}$/.test(String(v)) ? String(v) : diaEm(new Date()).slice(0, 4));
-// A corretora é identificada pelo CNPJ ou, sem ele, pelo nome escrito na inscrição.
-const CORRETORA = `coalesce(nullif(p.cnpj, ''), nullif(lower(trim(p.empresa)), ''))`;
+// A empresa é identificada pelo CNPJ ou, sem ele, pelo nome escrito na inscrição.
+// Seguradoras e parceiros ficam de fora da conta de corretoras.
+const EMPRESA = `coalesce(nullif(p.cnpj, ''), nullif(lower(trim(p.empresa)), ''))`;
 
 async function eventosDe(ano, assoc) {
   const linhas = await q(
@@ -27,7 +28,8 @@ async function eventosDe(ano, assoc) {
        (select coalesce(sum(l.valor), 0) from lancamentos l where l.evento_id = e.id and l.tipo = 'patrocinio') as patrocinios,
        count(p.id)::int as inscritos,
        count(p.id) filter (where p.checkin_em is not null)::int as presentes,
-       count(p.id) filter (where p.checkin_em is not null and ${assoc})::int as associados
+       count(p.id) filter (where p.checkin_em is not null and ${assoc})::int as associados,
+       count(p.id) filter (where p.checkin_em is not null and p.perfil = 'parceiro')::int as de_parceiros
      from eventos e
      left join parceiros x on x.id = e.parceiro_id
      left join participacoes p on p.evento_id = e.id and p.status = 'ativo'
@@ -49,23 +51,26 @@ export async function resultadosDo(ano, assoc) {
   // Quem esteve presente nos eventos do ano (uma linha por pessoa).
   const [pessoas] = await q(
     `with presentes as (
-       select p.cpf, count(*)::int as vezes, bool_or(${assoc}) as associado
+       select p.cpf, count(*)::int as vezes, bool_or(${assoc}) as associado, bool_or(p.perfil = 'corretor') as corretor
        from participacoes p where p.evento_id = any($1::int[]) and p.status = 'ativo' and p.checkin_em is not null group by p.cpf)
      select count(*)::int as unicas,
        count(*) filter (where vezes >= 2)::int as voltaram,
        count(*) filter (where associado)::int as associados,
+       count(*) filter (where corretor)::int as corretores,
        count(*) filter (where not exists (
          select 1 from participacoes a join eventos e on e.id = a.evento_id
          where a.cpf = presentes.cpf and a.status = 'ativo' and a.checkin_em is not null and left(coalesce(e.quando, ''), 4) < $2))::int as estreantes
      from presentes`,
     [ids, ano],
   );
-  const corretoras = await q(
+  const empresas = (perfil) => q(
     `select max(p.empresa) as nome, count(*)::int as presencas, count(distinct p.cpf)::int as pessoas
-     from participacoes p where p.evento_id = any($1::int[]) and p.status = 'ativo' and p.checkin_em is not null and ${CORRETORA} is not null
-     group by ${CORRETORA} order by presencas desc, pessoas desc, nome`,
-    [ids],
+     from participacoes p where p.evento_id = any($1::int[]) and p.status = 'ativo' and p.checkin_em is not null and p.perfil = $2 and ${EMPRESA} is not null
+     group by ${EMPRESA} order by presencas desc, pessoas desc, nome`,
+    [ids, perfil],
   );
+  const corretoras = await empresas('corretor');
+  const seguradoras = await empresas('parceiro');
   const [mensagens] = await q(
     `select (select count(*) from emails where status = 'enviado' and to_char(enviado_em at time zone '${FUSO}', 'YYYY') = $1)::int as email,
        (select count(*) from whats where status = 'enviado' and to_char(enviado_em at time zone '${FUSO}', 'YYYY') = $1)::int as whatsapp`,
@@ -114,6 +119,11 @@ export async function resultadosDo(ano, assoc) {
       voltaram: pessoas.voltaram,
       associados: pessoas.associados,
       corretoras: corretoras.length,
+      pessoas_corretores: pessoas.corretores,
+      pessoas_parceiros: pessoas.unicas - pessoas.corretores,
+      presencas_corretores: presencas - soma('de_parceiros'),
+      presencas_parceiros: soma('de_parceiros'),
+      empresas_parceiras: seguradoras.length,
       horas: redondo(soma('horas')),
       horas_pessoa: redondo(feitos.reduce((s, e) => s + e.horas * e.presentes, 0)),
       sem_horas: feitos.filter((e) => !e.horas).length,
@@ -137,6 +147,7 @@ export async function resultadosDo(ano, assoc) {
       return { ...e, nps: resumoDasNotas(n).nps, respostas: n.length };
     }),
     corretoras: corretoras.slice(0, 10),
+    seguradoras: seguradoras.slice(0, 10),
     parceiros: [...parceiros.values()].sort((a, b) => b.presencas - a.presencas || a.nome.localeCompare(b.nome)),
   };
 }
@@ -147,13 +158,14 @@ async function pessoasDe({ ano, busca }, assoc, limite, pular = 0) {
   const digitos = String(busca ?? '').replace(/\D/g, '');
   const linhas = await q(
     `with base as (
-       select p.cpf, p.nome, p.empresa, p.telefone, p.email, p.checkin_em, p.criado_em, p.id, e.nome as evento, e.quando,
+       select p.cpf, p.nome, p.empresa, p.perfil, p.telefone, p.email, p.checkin_em, p.criado_em, p.id, e.nome as evento, e.quando,
          e.carga_horaria, e.agradecimento, ${PROGRAMACAO} as programacao, ${assoc} as associado
        from participacoes p join eventos e on e.id = p.evento_id
        where p.status = 'ativo' and ($1 = '' or left(coalesce(e.quando, ''), 4) = $1))
      select cpf,
        (array_agg(nome order by id desc))[1] as nome,
        (array_agg(empresa order by id desc))[1] as empresa,
+       (array_agg(perfil order by id desc))[1] as perfil,
        (array_agg(telefone order by id desc))[1] as telefone,
        (array_agg(email order by id desc))[1] as email,
        bool_or(associado) as associado,
@@ -236,9 +248,9 @@ export function rotasResultados(app, { admin, associado }) {
   });
   app.get('/api/pessoas.csv', admin, async (req, res) => {
     const linhas = await pessoasDe(consulta(req), associado, 50_000);
-    const cab = ['Nome', 'CPF', 'Corretora', 'Celular', 'E-mail', 'Associado', 'Inscrições', 'Presenças', 'Horas de palestra', 'Última presença', 'Eventos em que esteve'];
+    const cab = ['Nome', 'CPF', 'Perfil', 'Corretora ou empresa', 'Celular', 'E-mail', 'Associado', 'Inscrições', 'Presenças', 'Horas de palestra', 'Última presença', 'Eventos em que esteve'];
     const corpo = linhas.map((p) =>
-      [p.nome, p.cpf, p.empresa, p.telefone, p.email, p.associado ? 'Sim' : 'Não', p.inscricoes, p.presencas, String(p.horas).replace('.', ','),
+      [p.nome, p.cpf, p.perfil === 'parceiro' ? 'Seguradora ou parceiro' : 'Corretor', p.empresa, p.telefone, p.email, p.associado ? 'Sim' : 'Não', p.inscricoes, p.presencas, String(p.horas).replace('.', ','),
         p.ultima_presenca ? new Date(p.ultima_presenca).toLocaleString('pt-BR', { timeZone: FUSO }) : '',
         p.eventos.filter((e) => e.entrada).map((e) => e.evento).join(' | ')].map(celulaCsv).join(';'));
     res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="pessoas-${diaEm(new Date())}.csv"` });
