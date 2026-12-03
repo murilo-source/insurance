@@ -11,6 +11,7 @@ process.env.WHATS_AUTOMATICO = '0';
 process.env.ADMIN_EMAIL = 'admin@teste.local';
 process.env.ADMIN_SENHA = 'senha-de-teste';
 const { subir } = await import('./server.js');
+const db = await import('./db.js');
 const servidor = await subir(0);
 const base = `http://localhost:${servidor.address().port}`;
 test.after(() => servidor.close());
@@ -367,6 +368,29 @@ test('votação: voto por CPF e CNPJ, conferência do registro, apuração secre
   r = await resultado();
   assert.deepEqual(r.categorias[0].candidatos.map((c) => [c.nome, c.votos]), [['Seguradora A', 2], ['Seguradora B', 0]]);
   assert.equal(r.categorias[1].total, 1);
+
+  // Data da apuração: travada, nenhum número de voto sai; com voto na urna, a data só pode ser adiada.
+  const marcar = (apurar_em) => api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { apurar_em } });
+  assert.equal((await marcar('31/12/2099 18:00')).status, 422);
+  assert.equal((await marcar('2099-02-31T18:00')).status, 422);
+  assert.equal((await marcar('2099-12-10T18:00')).json.apurar_em, '2099-12-10T18:00');
+  const travada = await resultado();
+  assert.equal(travada.bloqueada, true);
+  assert.deepEqual(travada.categorias, []);
+  assert.equal(travada.eleitores.validados, r.eleitores.validados);
+  assert.equal((await marcar('')).status, 409);
+  assert.equal((await marcar('2099-12-09T18:00')).status, 409);
+  assert.equal((await marcar('2099-12-20T18:00')).status, 200);
+  assert.equal((await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { descricao: 'Só o texto' } })).json.apurar_em, '2099-12-20T18:00');
+  // Passada a data (acertada direto no banco), a contagem aparece e a data volta a ser livre.
+  await db.q('update votacoes set apurar_em = $2 where id = $1', [v.id, '2020-01-01T08:00']);
+  assert.equal((await resultado()).bloqueada, false);
+  assert.equal((await marcar('')).json.apurar_em, null);
+  // Sem nenhum voto, a data é livre para marcar, antecipar e retirar.
+  const vazia = (await api('/api/votacoes', { body: { nome: 'Votação ainda sem voto' } })).json;
+  for (const data of ['2099-12-10T18:00', '2099-12-01T18:00', '']) {
+    assert.equal((await api(`/api/votacoes/${vazia.id}`, { method: 'PATCH', body: { apurar_em: data } })).status, 200);
+  }
 
   // Lacre: resultado igual, vínculo apagado, nada mais muda.
   const lacrada = await api(`/api/votacoes/${v.id}/lacrar`, { method: 'POST' });

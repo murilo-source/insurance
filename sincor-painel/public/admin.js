@@ -689,7 +689,8 @@ async function abaLista(ev) {
   aba.innerHTML = `
     <div class="linha" style="margin-bottom:12px">
       <input type="search" id="busca" placeholder="Buscar por nome, empresa ou CPF" style="flex:1;min-width:220px;margin:0">
-      ${ehAdmin() ? `<a class="botao claro" href="/api/eventos/${ev.id}/exportar.csv">Baixar planilha</a>` : ''}
+      ${ehAdmin() ? `<a class="botao claro" href="/api/eventos/${ev.id}/lista-presenca.pdf" target="_blank" rel="noopener">Lista para assinar</a>
+      <a class="botao claro" href="/api/eventos/${ev.id}/exportar.csv">Baixar planilha</a>` : ''}
     </div>
     <div class="cartao rolagem" style="padding:6px 10px"><table>
       <thead><tr><th>Nome</th><th>CPF</th><th>Empresa</th><th>${ev.tipo === 'ingresso' ? 'Ingresso' : 'Associado'}</th>${ev.tipo === 'ingresso' ? '<th>Cota de</th><th>Selfie</th>' : ''}<th>Presença</th><th>WhatsApp</th></tr></thead>
@@ -1113,6 +1114,16 @@ async function telaVotacao(id, abaInicial = 'indicados') {
         <img src="/api/qr?texto=${encodeURIComponent(link)}" alt="QR Code da votação" width="120" height="120">
       </div>
     </div>
+    <div class="cartao">
+      <h3>Quando a apuração abre</h3>
+      <p class="suave pequeno" style="margin:0 0 10px">Antes da data e hora marcadas, o portal não mostra a contagem a ninguém, nem ao administrador. Depois do primeiro voto, a data só pode ser adiada. Sem data, a parcial fica visível para o administrador a qualquer momento.</p>
+      <div class="linha" style="align-items:flex-end">
+        <label style="margin:0;min-width:220px">Liberar a apuração em (horário de Goiânia)
+          <input type="datetime-local" id="apurar-em" value="${esc(v.apurar_em || '')}"></label>
+        <button class="botao claro" type="button" id="salvar-apuracao">Salvar data</button>
+        <span class="pequeno suave" id="res-apuracao" role="status"></span>
+      </div>
+    </div>
     <div class="abas">
       <button data-aba="indicados">Categorias e indicados</button>
       <button data-aba="eleitores">Conferir eleitores${v.pendentes ? ` (${v.pendentes})` : ''}</button>
@@ -1125,6 +1136,17 @@ async function telaVotacao(id, abaInicial = 'indicados') {
   $('#copiar').addEventListener('click', async (e) => { await navigator.clipboard.writeText(link); e.target.textContent = 'Copiado!'; });
   $('#parceiro').addEventListener('change', async (e) => {
     await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { parceiro_id: e.target.value || null } });
+  });
+  $('#salvar-apuracao').addEventListener('click', async () => {
+    const data = $('#apurar-em').value;
+    const dizer = (t) => { $('#res-apuracao').textContent = t; };
+    if (data && v.eleitores && !confirm(`Travar a apuração até ${fmtQuando(data)}?\n\nComo já há votos, depois de salvar não dá para antecipar nem retirar essa data.`)) return;
+    try {
+      const r = await api(`/api/votacoes/${v.id}`, { method: 'PATCH', body: { apurar_em: data } });
+      v.apurar_em = r.apurar_em;
+      dizer(r.apurar_em ? 'Data salva.' : 'Sem data: a apuração fica liberada.');
+      if (tela.querySelector('.abas button.ativo')?.dataset.aba === 'resultado') abas.resultado();
+    } catch (e) { $('#apurar-em').value = v.apurar_em || ''; dizer(e.message); }
   });
   tela.querySelectorAll('[data-status]').forEach((b) => b.addEventListener('click', async () => {
     try {
@@ -1226,6 +1248,11 @@ async function telaVotacao(id, abaInicial = 'indicados') {
     },
     async resultado() {
       const r = await api(`/api/votacoes/${v.id}/resultado`);
+      if (r.bloqueada) {
+        $('#aba').innerHTML = `<div class="cartao"><h2 style="margin-top:0">Apuração travada</h2>
+          <p style="margin:0">A contagem abre em <b>${esc(fmtQuando(r.votacao.apurar_em))}</b>. Até lá a conferência dos eleitores segue normalmente${r.eleitores.pendentes ? `: ${r.eleitores.pendentes} aguardando` : ''}.</p></div>`;
+        return;
+      }
       $('#aba').innerHTML = `
         ${r.eleitores.pendentes ? `<div class="aviso atencao">Apuração parcial: ${r.eleitores.pendentes} voto(s) ainda aguardam conferência e não estão contados.</div>` : ''}
         ${r.votacao.lacrada ? '<div class="aviso ok">Resultado lacrado e definitivo.</div>' : ''}

@@ -1091,8 +1091,8 @@ test('cadastro público do corretor: documentos, pacote assinado pelo Autentique
     // Comunicação › Filiação: liga/desliga, texto editável, prévia e teste (só o administrador).
     assert.equal((await chamar(c.sec, '/api/comunicacao/filiacao')).status, 403);
     let cfg = await ok(chamar(c.admin, '/api/comunicacao/filiacao'));
-    assert.deepEqual(cfg.emails.map((e) => e.tipo), ['recebido', 'assinatura', 'analise', 'pendencia', 'aprovado', 'acesso']);
-    assert.equal(cfg.emails.every((e) => e.ativo && !e.editado), true);
+    assert.deepEqual(cfg.emails.map((e) => e.tipo), ['recebido', 'assinatura', 'analise', 'pendencia', 'aprovado', 'acesso', 'lembrete']);
+    assert.equal(cfg.emails.every((e) => e.ativo === (e.tipo !== 'lembrete') && !e.editado), true, 'só o lembrete vem desligado');
     assert.ok(cfg.recentes.length >= 5);
     await ok(chamar(c.admin, '/api/comunicacao/filiacao/recebido', { assunto: 'Chegou! Protocolo {protocolo}', intro: 'Olá, {primeiro_nome}. Anotamos tudo.' }, 'PUT'));
     cfg = await ok(chamar(c.admin, '/api/comunicacao/filiacao'));
@@ -1108,6 +1108,38 @@ test('cadastro público do corretor: documentos, pacote assinado pelo Autentique
     assert.equal(teste.para, 'admin@teste.local');
     assert.match(enviadosPorEmail.at(-1).subject, /^\[TESTE\] /);
     assert.equal((await chamar(c.admin, '/api/comunicacao/filiacao/inexistente', { ativo: false }, 'PUT')).status, 404);
+
+    // Cadastro incompleto: vem desligado; ligado, sai um lembrete por pedido, 3 dias depois e em horário comercial.
+    const doLembrete = async () => (await ok(chamar(c.admin, '/api/comunicacao/filiacao'))).emails.find((e) => e.tipo === 'lembrete');
+    await ok(chamar(c.admin, '/api/comunicacao/filiacao/lembrete', { titulo: 'Falta pouco para enviar' }, 'PUT'));
+    assert.equal((await doLembrete()).ativo, false, 'editar o texto não liga');
+    const meioDia = new Date();
+    meioDia.setUTCHours(15, 0, 0, 0); // 12h em Goiânia
+    const rascunho = async (seq, dias) => (await q(
+      `insert into comite_cadastros (numero, ano, seq, token, tipo, nome, documento, email, telefone, dados, aceite_em, criado_em)
+       values ($1, 2026, $2, $3, 'pf', 'Pessoa Que Parou', $4, $5, '62999990000', '{}', now(), $6) returning id`,
+      [`CAD-${seq}/2026`, seq, `token-de-rascunho-numero-${seq}`, `000000${seq}00`, `parou${seq}@teste.local`, new Date(meioDia - dias * 864e5).toISOString()],
+    ))[0].id;
+    const [parado, recente] = [await rascunho(901, 4), await rascunho(902, 2)];
+    assert.equal(await cadEmail.lembrarIncompletos(meioDia), 0, 'desligado');
+    assert.equal((await chamar(c.sec, `/api/comite/cadastros/${parado}/lembrete`, {})).status, 409, 'desligado também para a secretaria');
+    await ok(chamar(c.admin, '/api/comunicacao/filiacao/lembrete', { ativo: true }, 'PUT'));
+    assert.equal(await cadEmail.lembrarIncompletos(new Date(meioDia - 4 * 3600e3)), 0, '8h: fora do horário');
+    assert.equal(await cadEmail.lembrarIncompletos(meioDia), 1, 'só o que está parado há 3 dias');
+    assert.equal(await cadEmail.lembrarIncompletos(meioDia), 0, 'um por pedido');
+    await despachar();
+    const lembrete = enviadosPorEmail.at(-1);
+    assert.deepEqual([lembrete.to, lembrete.subject], [['parou901@teste.local'], 'Falta enviar o seu pedido de filiação · CAD-901/2026']);
+    assert.ok(lembrete.text.includes('token-de-rascunho-numero-901') && !lembrete.text.includes('Protocolo:') && lembrete.html.includes('começou um pedido'));
+    // Pela ficha: no máximo um por dia, só pela secretaria e só para quem não enviou.
+    assert.equal((await chamar(c.sec, `/api/comite/cadastros/${parado}/lembrete`, {})).status, 409, 'acabou de sair');
+    assert.equal((await chamar(c.cons1, `/api/comite/cadastros/${recente}/lembrete`, {})).status, 403);
+    assert.equal((await chamar(c.sec, `/api/comite/cadastros/${id1}/lembrete`, {})).status, 409, 'pedido já enviado');
+    await ok(chamar(c.sec, `/api/comite/cadastros/${recente}/lembrete`, {}));
+    assert.equal((await chamar(c.sec, `/api/comite/cadastros/${recente}/lembrete`, {})).status, 409);
+    await despachar();
+    assert.deepEqual(enviadosPorEmail.at(-1).to, ['parou902@teste.local']);
+    await q('delete from comite_cadastros where id in ($1, $2)', [parado, recente]);
     delete process.env.AUTENTIQUE_WEBHOOK_SECRET;
     for (const k of ['AUTENTIQUE_URL', 'AUTENTIQUE_TOKEN', 'AUTENTIQUE_SANDBOX']) delete process.env[k];
     for (const k of ['RESEND_API_KEY', 'EMAIL_REMETENTE', 'URL_PUBLICA', 'EMAIL_AUTOMATICO']) delete process.env[k];

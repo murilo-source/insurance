@@ -1138,6 +1138,7 @@ export async function telaCadastro(id) {
       ${c.documentos.map((s) => `<div style="margin:8px 0"><b>${esc(s.grupo)} · ${esc(s.nome)}</b>
         ${s.enviados.length ? `<ul class="documentos">${s.enviados.map((f) => `<li><span>${esc(f.nome)} <span class="pequeno suave">${tamanhoArq(f.tamanho)}</span></span><a class="botao claro mini" target="_blank" rel="noopener" href="/api/comite/cadastros/${c.id}/arquivos/${f.id}">Abrir</a></li>`).join('')}</ul>` : '<div class="pequeno" style="color:#a3231b">Não enviado</div>'}</div>`).join('')}</section>
     <div class="linha" style="margin-top:14px;flex-wrap:wrap">
+      ${c.pode.lembrar ? '<button type="button" class="botao" id="lembrar">Enviar lembrete por e-mail</button>' : ''}
       ${c.pode.pedir_documentos ? '<button type="button" class="botao claro" id="pedir-documentos">Pedir documentos</button>' : ''}
       ${c.aprovacao.favoravel && !c.aprovacao.avisada_em ? '<button type="button" class="botao" id="avisar-aprovacao">Avisar a aprovação ao corretor</button>' : ''}
       ${c.pode.levar ? '<button type="button" class="botao claro" id="levar">Levar ao Comitê sem assinatura eletrônica</button>' : ''}
@@ -1165,6 +1166,14 @@ export async function telaCadastro(id) {
     const r = await api(`/api/comite/cadastros/${c.id}/enviar-ao-comite`, { body: v });
     location.hash = `#/demanda/${r.demanda_id}`;
   }));
+  $('#lembrar')?.addEventListener('click', () => {
+    if (!c.emails.ligado) { erroNaTela(new Error('O envio de e-mails não está ligado neste portal.')); return; }
+    if (!c.emails.lembrete_ativo) { erroNaTela(new Error('O e-mail de cadastro incompleto está desativado em Comunicação › Filiação.')); return; }
+    formulario('Enviar lembrete', `<p>O corretor recebe um e-mail avisando que o pedido ${esc(c.numero)} ainda não foi enviado, com o link para continuar de onde parou.</p>`, 'Enviar e-mail', async () => {
+      await api(`/api/comite/cadastros/${c.id}/lembrete`, { method: 'POST', body: {} });
+      await recarregar();
+    });
+  });
   $('#pedir-documentos')?.addEventListener('click', () => {
     if (!c.emails.ligado) { erroNaTela(new Error('O envio de e-mails não está ligado neste portal.')); return; }
     if (!c.emails.pendencia_ativo) { erroNaTela(new Error('O e-mail de pendência está desativado em Comunicação › Filiação.')); return; }

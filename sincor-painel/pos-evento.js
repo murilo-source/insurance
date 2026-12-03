@@ -3,7 +3,7 @@ import express from 'express';
 import { q } from './db.js';
 import { Erro, texto } from './validar.js';
 import { certificadoDe } from './certificado.js';
-import { prestacaoDeContas } from './prestacao-contas.js';
+import { prestacaoDeContas, listaDeAssinatura } from './prestacao-contas.js';
 import { DIRETORIA } from './diretoria.js';
 import { lembreteDe } from './datas.js';
 import {
@@ -148,6 +148,13 @@ export function rotasPosEvento(app, { admin, comunicacao = admin, eventoPorId, l
     const pdf = await prestacaoDeContas(ev.id, { geradoPor: req.usuario.nome, comCertificados: req.query.certificados === '1' });
     res.set('Cache-Control', 'no-store'); // tem nome e CPF
     enviarPdf(res, pdf, `prestacao-de-contas-${ev.slug}`);
+  });
+  // Folha para assinar na porta: sai antes do evento, com os inscritos até a hora da impressão.
+  app.get('/api/eventos/:id/lista-presenca.pdf', admin, async (req, res) => {
+    const ev = await eventoPorId(req.params.id);
+    const pdf = await listaDeAssinatura(ev.id, { geradoPor: req.usuario.nome });
+    res.set('Cache-Control', 'no-store'); // tem nome de pessoas
+    enviarPdf(res, pdf, `lista-de-presenca-${ev.slug}`);
   });
   app.get('/api/participantes/:id/certificado', admin, async (req, res) => {
     const [p] = await q(`select nome, evento_id, checkin_em, status from participacoes where id = $1`, [Number(req.params.id) || 0]);

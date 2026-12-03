@@ -1,5 +1,5 @@
-// Prestação de contas de um evento num PDF só: identificação, números, lista de presença com nome e CPF,
-// avaliação (sem nome) e certificados. Folha ABNT, a mesma dos documentos do Comitê.
+// Documentos de presença de um evento, na folha ABNT dos documentos do Comitê:
+// a prestação de contas (identificação, números, quem esteve, avaliação e certificados) e a lista para assinar na porta.
 import { PDFDocument, rgb } from 'pdf-lib';
 import { folhasDoComite, quebrar, limpar, AZUL, TINTA, SUAVE, ESQUERDA, UTIL } from './comite-folha.js';
 import { q } from './db.js';
@@ -19,12 +19,13 @@ const plural = (n, um, varios) => `${numero(n)} ${n === 1 ? um : varios}`;
 const cpfEscrito = (d) => String(d || '').replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
 
 // Tabela no corpo 10, com o cabeçalho repetido em cada folha. colunas: [[título, largura]].
-function tabela(f, colunas, linhas) {
+// minima: altura mínima de cada linha (para caber uma assinatura).
+function tabela(f, colunas, linhas, { minima = 0 } = {}) {
   const corpo = 10;
   const passo = 12.5;
-  const desenhar = (celulas, fonte) => {
+  const desenhar = (celulas, fonte, piso = 0) => {
     const quebradas = celulas.map((t, i) => quebrar(t, fonte, corpo, colunas[i][1] - 8));
-    const altura = Math.max(...quebradas.map((c) => c.length)) * passo + 6;
+    const altura = Math.max(piso, Math.max(...quebradas.map((c) => c.length)) * passo + 6);
     let x = ESQUERDA;
     quebradas.forEach((c, i) => {
       c.forEach((t, n) => f.linha(t, { fonte, corpo, x: x + 4, largura: colunas[i][1] - 8, y: f.y - n * passo }));
@@ -40,11 +41,11 @@ function tabela(f, colunas, linhas) {
   f.caber(60);
   cabecalho();
   for (const celulas of linhas) {
-    const altura = Math.max(...celulas.map((t, i) => quebrar(t, f.normal, corpo, colunas[i][1] - 8).length)) * passo + 6;
+    const altura = Math.max(minima, Math.max(...celulas.map((t, i) => quebrar(t, f.normal, corpo, colunas[i][1] - 8).length)) * passo + 6);
     const antes = f.pagina;
     f.caber(altura);
     if (f.pagina !== antes) cabecalho();
-    desenhar(celulas, f.normal);
+    desenhar(celulas, f.normal, minima);
   }
   f.y -= 8;
 }
@@ -168,4 +169,58 @@ export async function prestacaoDeContas(eventoId, { geradoPor, comCertificados =
   const anexos = await PDFDocument.load(await certificadoDe(evento.id, presentes.map((p) => p.nome)));
   for (const pagina of await tudo.copyPages(anexos, anexos.getPageIndices())) tudo.addPage(pagina);
   return Buffer.from(await tudo.save());
+}
+
+// Na lista que passa de mão em mão o CPF vai incompleto: dá para a pessoa se reconhecer sem expor o número dos outros.
+const cpfCoberto = (d) => String(d || '').replace(/^\d{3}(\d{3})(\d{3})\d{2}$/, '***.$1.$2-**');
+const LINHAS_EM_BRANCO = 12;
+
+// Lista para assinar na porta: todos os inscritos em ordem alfabética e linhas vazias para quem chegar sem inscrição.
+export async function listaDeAssinatura(eventoId, { geradoPor }) {
+  const [evento] = await q(
+    `select e.id, e.slug, e.nome, e.quando, e.local, e.carga_horaria, x.nome as parceiro
+     from eventos e left join parceiros x on x.id = e.parceiro_id where e.id = $1`,
+    [eventoId],
+  );
+  if (!evento) throw new Erro(404, 'Evento não encontrado.');
+  const inscritos = await q(
+    `select nome, cpf, perfil, empresa from participacoes where evento_id = $1 and status = 'ativo' order by lower(nome), id`,
+    [eventoId],
+  );
+
+  const exemplo = evento.slug.startsWith('exemplo-');
+  const f = await folhasDoComite(null, { cabecalho: 'Lista de presença', sigilo: exemplo ? 'EXEMPLO COM DADOS FICTÍCIOS' : 'CONTÉM DADOS PESSOAIS' });
+  const item = (texto, opcoes = {}) => f.paragrafo(texto, { alinhar: 'esquerda', entrelinha: 18, depois: 0, ...opcoes });
+
+  f.titulo('Lista de presença', { depois: 10 });
+  item(evento.nome, { fonte: f.forte, alinhar: 'centro', cor: AZUL, depois: 14 });
+  const horas = Number(evento.carga_horaria);
+  for (const [rotulo, valor] of [
+    ['Data', quandoPorExtenso(evento.quando) || 'não informada'],
+    ['Local', evento.local || 'não informado'],
+    ['Carga horária', horas ? `${numero(horas)} ${horas === 1 ? 'hora' : 'horas'}` : null],
+    ['Apoio', evento.parceiro],
+  ]) if (valor) item(valor, { rotulo: `${rotulo}:` });
+  f.y -= 14;
+
+  // A coluna da assinatura fica com o que sobra.
+  const colunas = [['Nº', 28], ['Nome', 140], ['CPF', 80], ['Empresa', 90], ['Assinatura', UTIL - 338]];
+  const parceiros = inscritos.filter((p) => p.perfil === 'parceiro');
+  const grupos = parceiros.length
+    ? [['Corretores', inscritos.filter((p) => p.perfil !== 'parceiro')], ['Seguradoras e parceiros', parceiros]]
+    : [['', inscritos]];
+  let ordem = 0;
+  for (const [titulo, grupo] of grupos.filter(([, g]) => g.length)) {
+    if (titulo) {
+      f.caber(100);
+      item(`${titulo} (${numero(grupo.length)})`, { fonte: f.forte, depois: 6 });
+    }
+    tabela(f, colunas, grupo.map((p) => [String(++ordem), p.nome, cpfCoberto(p.cpf), p.empresa || '', '']), { minima: 28 });
+  }
+
+  f.caber(110);
+  item('Sem inscrição prévia', { fonte: f.forte, depois: 6 });
+  tabela(f, colunas, Array.from({ length: LINHAS_EM_BRANCO }, () => [String(++ordem), '', '', '', '']), { minima: 28 });
+
+  return f.fechar(`Lista de presença - ${evento.nome}`, `Sincor-GO  ·  lista de presença  ·  gerado em ${naHora(new Date())} por ${limpar(geradoPor)}`);
 }

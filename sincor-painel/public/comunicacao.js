@@ -153,7 +153,7 @@ async function modelos(lugar, ev, tipo) {
 
 // ---------- Filiação: e-mails do cadastro do corretor ----------
 const SIT_EMAIL = { enviado: ['verde', 'Enviado'], pendente: ['ouro', 'Na fila'], erro: ['vermelho', 'Com erro'], descartado: ['', 'Não enviado'] };
-const NOME_EMAIL = { recebido: 'Pedido recebido', assinatura: 'Formulários para assinar', analise: 'Pedido em análise', pendencia: 'Pendência de documentos', aprovado: 'Pedido aprovado', acesso: 'Link de volta ao pedido' };
+const NOME_EMAIL = { recebido: 'Pedido recebido', assinatura: 'Formulários para assinar', analise: 'Pedido em análise', pendencia: 'Pendência de documentos', aprovado: 'Pedido aprovado', acesso: 'Link de volta ao pedido', lembrete: 'Cadastro incompleto' };
 
 async function filiacao(tela) {
   tela.innerHTML = `${cabecalhoComunicacao('filiacao')}<div id="conteudo-filiacao"><p class="pequeno suave">Carregando…</p></div>`;

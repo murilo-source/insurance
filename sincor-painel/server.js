@@ -8,7 +8,7 @@ import { iniciar, q, tx } from './db.js';
 import { lerAssociados } from './planilha.js';
 import { emailLigado, enfileirarConfirmacao, montarEmail, dadosDoEmail, iniciarEmails } from './email.js';
 import * as whats from './whatsapp.js';
-import { diaEm, lembreteDe } from './datas.js';
+import { diaEm, lembreteDe, agoraLocal } from './datas.js';
 import { rotasComunicacao } from './comunicacao.js';
 import { rotasEmailsCadastro } from './cadastro-email.js';
 import { rotasResultados } from './resultados.js';
@@ -1049,6 +1049,14 @@ const RESUMO_VOTACAO = `
     (select count(*)::int from vot_eleitores e where e.votacao_id = v.id and e.situacao = 'recusado') as recusados,
     (select count(distinct c.documento)::int from vot_contestacoes c where c.votacao_id = v.id and not c.resolvida) as contestados
   from votacoes v`;
+const apuracaoTravada = (v) => Boolean(v.apurar_em && agoraLocal() < v.apurar_em);
+function dataDaApuracao(valor) {
+  const t = String(valor ?? '').trim();
+  if (!t) return null;
+  const real = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(t) && !Number.isNaN(Date.parse(`${t}Z`)) && new Date(`${t}Z`).toISOString().slice(0, 16) === t;
+  if (!real) throw new Erro(422, 'Informe a data e a hora da apuração.');
+  return t;
+}
 async function votacaoCompleta(id) {
   const [v] = await q(`${RESUMO_VOTACAO} where v.id = $1`, [Number(id) || 0]);
   if (!v) throw new Erro(404, 'Votação não encontrada.');
@@ -1077,10 +1085,16 @@ app.patch('/api/votacoes/:id', admin, async (req, res) => {
   }
   const d = { parceiro: 'parceiro_id' in b ? Math.trunc(Number(b.parceiro_id)) || null : v.parceiro_id };
   await conferirParceiro(d);
-  await q('update votacoes set nome=$1, descricao=$2, status=$3, parceiro_id=$4 where id=$5', [
+  const apurarEm = 'apurar_em' in b ? dataDaApuracao(b.apurar_em) : v.apurar_em;
+  // Com voto na urna, a trava só pode ficar mais longa: senão bastaria apagar a data para ver a parcial.
+  if (apuracaoTravada(v) && (apurarEm === null || apurarEm < v.apurar_em)) {
+    const [tem] = await q('select 1 as ok from vot_eleitores where votacao_id = $1 limit 1', [v.id]);
+    if (tem) throw new Erro(409, 'Já há votos: a data da apuração só pode ser adiada.');
+  }
+  await q('update votacoes set nome=$1, descricao=$2, status=$3, parceiro_id=$4, apurar_em=$6 where id=$5', [
     texto(b.nome ?? v.nome, 120) || v.nome,
     'descricao' in b ? String(b.descricao ?? '').trim().slice(0, 600) || null : v.descricao,
-    status, d.parceiro, v.id,
+    status, d.parceiro, v.id, apurarEm,
   ]);
   res.json(await votacaoCompleta(v.id));
 });
@@ -1197,8 +1211,14 @@ app.post('/api/votacoes/:id/validar-planilha', admin, express.raw({ type: 'appli
 });
 
 // Apuração: conta só as cédulas de eleitores validados (ou todas as que restaram, se lacrada).
+// Antes da data marcada, não sai nenhum número de voto, nem para o administrador.
 app.get('/api/votacoes/:id/resultado', admin, async (req, res) => {
   const v = await votacaoCompleta(req.params.id);
+  const cabecalho = {
+    votacao: { id: v.id, nome: v.nome, status: v.status, lacrada: v.lacrada, apurar_em: v.apurar_em },
+    eleitores: { total: v.eleitores, pendentes: v.pendentes, validados: v.validados, recusados: v.recusados },
+  };
+  if (apuracaoTravada(v)) return res.json({ ...cabecalho, bloqueada: true, categorias: [] });
   const contagem = await q(
     `select vt.candidato_id, count(*)::int as votos
      from vot_votos vt join vot_cedulas c on c.id = vt.cedula_id
@@ -1209,8 +1229,8 @@ app.get('/api/votacoes/:id/resultado', admin, async (req, res) => {
   );
   const votosDe = new Map(contagem.map((c) => [c.candidato_id, c.votos]));
   res.json({
-    votacao: { id: v.id, nome: v.nome, status: v.status, lacrada: v.lacrada },
-    eleitores: { total: v.eleitores, pendentes: v.pendentes, validados: v.validados, recusados: v.recusados },
+    ...cabecalho,
+    bloqueada: false,
     categorias: v.categorias.map((k) => {
       const candidatos = k.candidatos
         .map((c) => ({ ...c, votos: votosDe.get(c.id) || 0 }))

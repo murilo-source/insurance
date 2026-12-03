@@ -137,6 +137,8 @@ O certificado já vem assinado pelo presidente; a segunda assinatura é opcional
 
 **Ver os e-mails**, no mesmo evento, mostra como chegam a confirmação, o lembrete e o agradecimento. Com o envio configurado, dá para mandar um teste para o próprio e-mail de quem está logado.
 
+**Lista para assinar**, na aba **Inscritos** (administrador): PDF para a porta, com os inscritos em ordem alfabética, o CPF incompleto, espaço para assinatura e 12 linhas em branco para quem chegar sem inscrição.
+
 ## Cópia de segurança
 
 ```bash
@@ -153,6 +155,7 @@ Para prêmios como o Bandeirante. No menu Votações a equipe cria a votação, 
 - **Quem vota:** quem tem registro de corretor na SUSEP, pessoa física ou jurídica. É um voto por CPF ou CNPJ; quem tem os dois registros vota uma vez com cada.
 - **Conferência:** o voto entra na hora, mas só conta depois que a equipe marca o eleitor como válido, consultando o registro na SUSEP. Dá para validar em lote subindo uma planilha de CPFs/CNPJs com registro ativo.
 - **Sigilo:** nenhuma tela ou planilha mostra em quem cada eleitor votou. Ao **lacrar** o resultado, os votos de eleitores recusados são descartados e o vínculo entre eleitor e cédula é apagado do banco. Até o lacre, esse vínculo existe no banco de dados (é o que permite descartar o voto de quem for recusado).
+- **Data da apuração:** opcional. Marcada, o portal não mostra contagem nenhuma antes da data e hora, nem ao administrador; depois do primeiro voto ela só pode ser adiada. A trava vale nas telas: quem tem acesso ao banco de dados ou a uma cópia de segurança consegue contar.
 - **Voto não reconhecido:** quem encontra um voto já registrado no próprio CPF/CNPJ toca em "Não fui eu que votei" e deixa nome e celular. A equipe vê o aviso na conferência, liga para a pessoa e escolhe **Anular** (apaga a cédula sem mostrá-la e libera um voto novo) ou **Manter voto**. Enquanto houver aviso sem decisão, a votação não pode ser lacrada.
 - **Sinais na conferência:** a lista destaca quando o mesmo celular aparece em três votos ou mais e quando o celular do voto é diferente do que aquele CPF/CNPJ usou nos eventos.
 - **Limite conhecido:** o painel não envia código por SMS ou e-mail, então não prova quem digitou o voto. A conferência valida o registro; a identidade depende dos sinais acima e do aviso da própria pessoa.
@@ -207,6 +210,7 @@ Página pública em `/cadastro` (o link para divulgar). O corretor escolhe pesso
 - Em modo teste do Autentique, a assinatura não vale e o pedido nunca segue ao Comitê sozinho.
 - Textos provisórios: a proposta de admissão e o termo do seguro de vida usam texto provisório (os modelos oficiais do sindicato ainda não chegaram) e o PDF avisa isso. Para trocar, edite `cadastro-pacote.js` e vire `MODELOS_OFICIAIS` para `true`.
 - Segurança: envio só de PDF, JPG e PNG (conferidos pelo conteúdo) de até 8 MB; no máximo 40 arquivos; um CPF/CNPJ não abre dois pedidos; cadastro que ninguém termina em 30 dias é apagado; o acompanhamento é por um endereço com código secreto.
+- Cadastro incompleto: o e-mail de lembrete vem **desligado** (Comunicação › Filiação). Ligado, sai uma vez, entre 9h e 18h, para quem começou há 3 dias ou mais e não enviou; a secretaria também pode mandar pela ficha em **Admissões**, no máximo um por dia. O servidor precisa estar ligado.
 
 ### Ligar o convite pelo Google Agenda (uma vez)
 1. Entre em [script.google.com](https://script.google.com) com a conta que vai aparecer como organizadora e crie um projeto novo.

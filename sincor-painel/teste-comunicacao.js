@@ -517,6 +517,11 @@ test('pós-evento: material, certificado e agradecimento só para quem esteve pr
   assert.equal(await folhas(`${contas}?certificados=1`), (await folhas(contas)) + 1);
   const vazio = await criarEvento('Sem presença', `${somarDia(hoje, -1)}T19:00`);
   assert.equal((await api(`/api/eventos/${vazio.id}/prestacao-contas.pdf`)).status, 409);
+  // Lista para assinar: sai mesmo sem presença (e sem inscrito, só com as linhas em branco), e só para o administrador.
+  const lista = (id) => `/api/eventos/${id}/lista-presenca.pdf`;
+  assert.equal((await api(lista(ev.id), { anonimo: true })).status, 401);
+  assert.ok(await folhas(lista(ev.id)) >= 1);
+  assert.ok(await folhas(lista(vazio.id)) >= 1);
   // Modelos dos três e-mails, com o apoio do parceiro.
   const [parceiro] = (await api('/api/parceiros')).json.filter((x) => x.logo);
   await api(`/api/eventos/${ev.id}`, { method: 'PATCH', body: { parceiro_id: parceiro.id } });

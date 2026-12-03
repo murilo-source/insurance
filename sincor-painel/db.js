@@ -593,6 +593,8 @@ create table if not exists cadastro_comunicacao (
 );
 -- Dados da notificação ao denunciado (ofício, data, resumo, quem assina, anexos).
 alter table comite_processos add column if not exists notificacao text;
+-- Votação: antes desta data e hora ("AAAA-MM-DDTHH:MM", horário de Goiânia) a contagem não aparece para ninguém.
+alter table votacoes add column if not exists apurar_em text;
 -- Termos de comparecimento e parecer do relator feitos pelos modelos; depois de registrados, não mudam.
 create table if not exists comite_pecas (
   id integer generated always as identity primary key,

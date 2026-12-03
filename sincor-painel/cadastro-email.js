@@ -1,8 +1,9 @@
-// E-mails do cadastro do corretor (Resend): protocolo, assinatura, análise, pendência de documentos, aprovação
-// e recuperação do link. Só estes saem. Pedido não aprovado ou aprovado com ressalva não gera e-mail nenhum:
-// a secretaria trata por fora. Fila no banco, com nova tentativa se o envio falhar.
+// E-mails do cadastro do corretor (Resend): protocolo, assinatura, análise, pendência de documentos, aprovação,
+// recuperação do link e lembrete de cadastro não enviado. Só estes saem. Pedido não aprovado ou aprovado com ressalva
+// não gera e-mail nenhum: a secretaria trata por fora. Fila no banco, com nova tentativa se o envio falhar.
 import { q } from './db.js';
 import { Erro } from './validar.js';
+import { horaEm } from './datas.js';
 import { emailLigado, enviarPeloResend } from './email.js';
 import { moldura, paragrafo, botao, passos, rotulo, esc } from './email-modelos.js';
 import { documentosExigidos } from './cadastro-pacote.js';
@@ -51,7 +52,15 @@ export const EMAILS_CADASTRO = {
     assunto: 'Seu link do cadastro no Sincor-GO · {protocolo}', titulo: 'Acompanhe o seu pedido',
     intro: 'Aqui está o link para voltar ao seu pedido de filiação ao Sincor-GO.',
   },
+  lembrete: {
+    nome: 'Cadastro incompleto', quando: 'Uma vez, entre 9h e 18h, para quem começou o cadastro há 3 dias ou mais e não enviou. A secretaria também pode mandar pela ficha. Vem desligado.',
+    assunto: 'Falta enviar o seu pedido de filiação · {protocolo}', titulo: 'Falta enviar o seu pedido',
+    intro: 'Você começou o seu pedido de filiação ao Sincor-GO e ainda não enviou. O que foi salvo continua guardado: volte pelo botão abaixo, complete o que falta e envie.\n\nPedido não enviado é apagado 30 dias depois de começado.',
+    ligadoPorPadrao: false,
+  },
 };
+const ligadoPorPadrao = (tipo) => EMAILS_CADASTRO[tipo].ligadoPorPadrao !== false;
+const DIAS_PARA_LEMBRAR = 3;
 export const VARIAVEIS_EMAIL = ['{primeiro_nome}', '{nome}', '{protocolo}'];
 const LIMITES = { assunto: 150, titulo: 120, intro: 1500 };
 
@@ -63,7 +72,7 @@ export async function configuracao() {
   return Object.fromEntries(Object.entries(EMAILS_CADASTRO).map(([tipo, d]) => {
     const l = linhas.find((x) => x.tipo === tipo);
     return [tipo, {
-      ativo: l ? l.ativo : true,
+      ativo: l ? l.ativo : ligadoPorPadrao(tipo),
       assunto: l?.assunto || d.assunto, titulo: l?.titulo || d.titulo, intro: l?.intro || d.intro,
       editado: Boolean(l && (l.assunto || l.titulo || l.intro)), atualizado_em: l?.atualizado_em || null,
     }];
@@ -74,7 +83,7 @@ export async function emailAtivo(tipo) { return (await configuracao())[tipo]?.at
 export async function guardarConfiguracao(tipo, b) {
   if (!EMAILS_CADASTRO[tipo]) return null;
   const [l] = await q('select ativo, assunto, titulo, intro from cadastro_comunicacao where tipo = $1', [tipo]);
-  const novo = { ativo: b.ativo === undefined ? (l ? l.ativo : true) : Boolean(b.ativo) };
+  const novo = { ativo: b.ativo === undefined ? (l ? l.ativo : ligadoPorPadrao(tipo)) : Boolean(b.ativo) };
   for (const k of Object.keys(LIMITES)) {
     const v = b[k] === undefined ? undefined : String(b[k]).trim().slice(0, LIMITES[k]);
     // Vazio ou igual ao padrão: volta ao texto padrão.
@@ -89,7 +98,7 @@ export async function guardarConfiguracao(tipo, b) {
 }
 
 // ---------- Montagem ----------
-const ROTULO_BOTAO = { recebido: 'Acompanhar o pedido', assinatura: 'Acompanhar o pedido', analise: 'Acompanhar o pedido', pendencia: 'Enviar os documentos', aprovado: '', acesso: 'Ver o pedido' };
+const ROTULO_BOTAO = { recebido: 'Acompanhar o pedido', assinatura: 'Acompanhar o pedido', analise: 'Acompanhar o pedido', pendencia: 'Enviar os documentos', aprovado: '', acesso: 'Ver o pedido', lembrete: 'Continuar o cadastro' };
 const PASSOS = (c) => (c.situacao === 'assinatura'
   ? ['Abra o e-mail do Autentique (olhe também o spam) e assine o formulário.', 'Assim que você assinar, o pedido segue para o Comitê de Ética.', 'A secretaria entra em contato quando houver novidade.']
   : ['A secretaria do Sincor-GO vai enviar o formulário preenchido para você assinar.', 'Depois da assinatura, o pedido segue para o Comitê de Ética.', 'Você acompanha tudo pelo botão abaixo.']);
@@ -106,18 +115,18 @@ export function montarEmailCadastro(tipo, c, cfg = EMAILS_CADASTRO[tipo], base =
   if (tipo === 'pendencia') {
     miolo += `${slots.length ? lista(slots) : ''}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:separate;margin:0 0 20px"><tr><td style="background:#fbf1da;border-radius:14px;padding:14px 18px;font-size:14.5px;line-height:1.6;color:#4a3a10;white-space:pre-line">${esc(c.pendencia || '')}</td></tr></table>${paragrafo('Pelo botão abaixo você anexa os arquivos pedidos e envia. Não precisa preencher nada de novo.')}`;
-  } else {
+  } else if (tipo !== 'lembrete') { // no lembrete, um cartão de protocolo pareceria pedido já recebido
     miolo += cartaoProtocolo(c.numero);
     if (tipo === 'recebido') miolo += `${paragrafo('<b>O que acontece agora</b>', 'margin-bottom:10px')}${passos(PASSOS(c))}`;
   }
   if (botaoTexto) miolo += botao(link, botaoTexto);
-  const texto = [titulo, '', intro, '', tipo === 'pendencia' ? `${slots.map((t) => `- ${t}`).join('\n')}${slots.length ? '\n\n' : ''}${c.pendencia || ''}` : `Protocolo: ${c.numero}`,
+  const texto = [titulo, '', intro, '', tipo === 'pendencia' ? `${slots.map((t) => `- ${t}`).join('\n')}${slots.length ? '\n\n' : ''}${c.pendencia || ''}` : tipo === 'lembrete' ? '' : `Protocolo: ${c.numero}`,
     tipo === 'recebido' ? `\n${PASSOS(c).map((t, i) => `${i + 1}. ${t}`).join('\n')}` : '', botaoTexto ? `\n${botaoTexto}: ${link}` : ''].join('\n').replace(/\n{3,}/g, '\n\n').trim();
   const html = moldura({
     site: base, d: {}, previa: `${c.numero}: ${titulo}`, chapeu: tipo === 'pendencia' ? 'Pendência' : 'Filiação', titulo, miolo,
     motivo: tipo === 'aprovado'
       ? 'Você recebeu este e-mail porque pediu filiação ao Sincor-GO pelo site.'
-      : 'Você recebeu este e-mail porque pediu filiação ao Sincor-GO pelo site. Se não foi você, pode ignorar esta mensagem.',
+      : `Você recebeu este e-mail porque ${tipo === 'lembrete' ? 'começou um pedido de' : 'pediu'} filiação ao Sincor-GO pelo site. Se não foi você, pode ignorar esta mensagem.`,
   });
   return { assunto, html, texto };
 }
@@ -134,6 +143,22 @@ export async function enfileirar(cadastroId, tipo, extra = '') {
   );
   if (r.length && process.env.EMAIL_AUTOMATICO !== '0') setImmediate(() => processarFila().catch((e) => console.error('e-mails do cadastro:', e.message)));
   return r.length > 0;
+}
+
+// Quem começou e parou: um lembrete por cadastro, em horário comercial. Quem já recebeu um (também pela secretaria) fica de fora.
+export async function lembrarIncompletos(agora = new Date()) {
+  const hora = horaEm(agora);
+  if (hora < 9 || hora >= 18 || !emailLigado() || !(await emailAtivo('lembrete'))) return 0;
+  const parados = await q(
+    `select c.id from comite_cadastros c where c.situacao = 'rascunho' and coalesce(c.email, '') <> ''
+       and c.criado_em <= $1::timestamptz - make_interval(days => $2) and c.criado_em > $1::timestamptz - interval '30 days'
+       and not exists (select 1 from comite_cadastro_emails m where m.cadastro_id = c.id and m.tipo = 'lembrete')
+     order by c.id`,
+    [agora.toISOString(), DIAS_PARA_LEMBRAR],
+  );
+  let novos = 0;
+  for (const c of parados) if (await enfileirar(c.id, 'lembrete')) novos++;
+  return novos;
 }
 
 const mudar = (id, status, erro = null, esperaSeg = 0, contar = 0) =>
@@ -162,6 +187,7 @@ export async function processarFila({ pausaMs = 400 } = {}) {
       if (item.tipo === 'pendencia' && (c.pendencia_resolvida_em || !c.pendencia_em || !item.chave.endsWith(`:${new Date(c.pendencia_em).getTime()}`))) {
         await mudar(item.id, 'descartado', 'A pendência já foi respondida ou trocada'); continue;
       }
+      if (item.tipo === 'lembrete' && c.situacao !== 'rascunho') { await mudar(item.id, 'descartado', 'O pedido já foi enviado'); continue; }
       if (item.tipo === 'acesso' && Date.now() - new Date(item.criado_em).getTime() > 3600_000) { await mudar(item.id, 'descartado', 'Passou de uma hora na fila'); continue; }
       const nomes = new Map(documentosExigidos(c.tipo, dados).map((s) => [s.chave, `${s.grupo} · ${s.nome}`]));
       const m = montarEmailCadastro(item.tipo, { ...c, slotsNomes: json(c.pendencia_slots, []).map((k) => nomes.get(k)).filter(Boolean) }, cfg[item.tipo]);

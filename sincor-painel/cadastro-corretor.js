@@ -11,7 +11,7 @@ import { consultarCnpj } from './cnpj.js';
 import { consultarSusep } from './susep.js';
 import { consultarCep } from './cep.js';
 import { emailLigado } from './email.js';
-import { enfileirar, emailAtivo, emailsDe, processarFila as enviarEmails } from './cadastro-email.js';
+import { enfileirar, emailAtivo, emailsDe, lembrarIncompletos, processarFila as enviarEmails } from './cadastro-email.js';
 import {
   autentiqueLigado, modoTeste, criarDocumento, consultarDocumento, excluirDocumento, reenviarAssinaturas, baixarArquivo,
 } from './autentique.js';
@@ -433,7 +433,7 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
       pacote: Boolean(c.pacote_hash), pacote_hash: c.pacote_hash, levado_por: c.levado_por, demanda: d ? { id: d.id, numero: d.numero } : null,
       pendencia: c.pendencia ? { texto: c.pendencia, slots: json(c.pendencia_slots, []), em: c.pendencia_em, resolvida_em: c.pendencia_resolvida_em, aberta: pendenciaAberta(c) } : null,
       aprovacao: { favoravel: d?.parecer === 'favoravel' && d?.situacao === 'concluida', avisada_em: c.aprovacao_avisada_em },
-      emails: { editar: req.usuario?.papel === 'admin' || Boolean(req.usuario?.comunicacao), ligado: emailLigado(), pendencia_ativo: await emailAtivo('pendencia'), aprovado_ativo: await emailAtivo('aprovado'), enviados: await emailsDe(c.id) },
+      emails: { editar: req.usuario?.papel === 'admin' || Boolean(req.usuario?.comunicacao), ligado: emailLigado(), pendencia_ativo: await emailAtivo('pendencia'), aprovado_ativo: await emailAtivo('aprovado'), lembrete_ativo: await emailAtivo('lembrete'), enviados: await emailsDe(c.id) },
       documentos: await documentosDe(c),
       modelos_provisorios: { proposta: !MODELOS_OFICIAIS.proposta, vida: !MODELOS_OFICIAIS.vida },
       autentique: {
@@ -441,7 +441,7 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
         checado_em: c.autentique_checado_em, erro: c.autentique_erro, visto_em: c.visto_em, assinado_em: c.assinado_em, recusou_em: c.recusou_em, recusa_motivo: c.recusa_motivo,
         teste_concluido: Boolean(c.assinado_em && c.autentique_teste),
       },
-      pode: { enviar_assinatura: aberto && autentiqueLigado() && !c.autentique_id, refazer_envio: aberto && autentiqueLigado() && Boolean(c.autentique_id), atualizar: c.situacao === 'assinatura' && autentiqueLigado(),
+      pode: { lembrar: c.situacao === 'rascunho', enviar_assinatura: aberto && autentiqueLigado() && !c.autentique_id, refazer_envio: aberto && autentiqueLigado() && Boolean(c.autentique_id), atualizar: c.situacao === 'assinatura' && autentiqueLigado(),
         levar: aberto, excluir: c.situacao !== 'no_comite', pedir_documentos: ['enviado', 'assinatura', 'no_comite'].includes(c.situacao) },
     });
   });
@@ -535,6 +535,20 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
     res.json({ ok: true });
   });
 
+  // Cadastro parado: a secretaria cutuca na hora, sem esperar o lembrete automático. No máximo um por dia.
+  app.post('/api/comite/cadastros/:id/lembrete', membro('secretaria'), limite(20), async (req, res) => {
+    const c = await porId(req.params.id);
+    if (c.situacao !== 'rascunho') throw new Erro(409, 'Este pedido já foi enviado.');
+    if (!c.email) throw new Erro(422, 'Este cadastro não tem e-mail.');
+    if (!emailLigado()) throw new Erro(409, 'O envio de e-mails não está ligado neste portal.');
+    if (!(await emailAtivo('lembrete'))) throw new Erro(409, 'O e-mail de cadastro incompleto está desativado em Comunicação › Filiação.');
+    const [recente] = await q(`select 1 as ok from comite_cadastro_emails where cadastro_id = $1 and tipo = 'lembrete' and status <> 'descartado' and criado_em > now() - interval '24 hours' limit 1`, [c.id]);
+    if (recente) throw new Erro(409, 'Já saiu um lembrete para este cadastro nas últimas 24 horas.');
+    await enfileirar(c.id, 'lembrete', String(Date.now()));
+    await anotar(req, 'enviou o lembrete de cadastro incompleto', c.numero);
+    res.json({ ok: true });
+  });
+
   app.delete('/api/comite/cadastros/:id', membro('secretaria'), async (req, res) => {
     const c = await porId(req.params.id);
     if (c.situacao === 'no_comite') throw new Erro(409, 'O pedido já está no Comitê e fica no registro.');
@@ -553,7 +567,10 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
     }
   };
   setInterval(() => varrer().catch(() => {}), VARREDURA_MS).unref();
-  if (process.env.EMAIL_AUTOMATICO !== '0') setInterval(() => enviarEmails().catch(() => {}), 60_000).unref();
+  if (process.env.EMAIL_AUTOMATICO !== '0') {
+    setInterval(() => enviarEmails().catch(() => {}), 60_000).unref();
+    setInterval(() => lembrarIncompletos().catch((e) => console.error('lembrete do cadastro:', e.message)), VARREDURA_MS).unref();
+  }
   // Cadastro que ninguém terminou em 30 dias é apagado (tem documentos pessoais).
   const limpar = () => q(`delete from comite_cadastros where situacao = 'rascunho' and criado_em < now() - interval '30 days'`).catch(() => {});
   setInterval(limpar, 24 * 3600_000).unref();
