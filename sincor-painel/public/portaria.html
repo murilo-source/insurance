@@ -37,6 +37,12 @@
   .resultado.atencao .titulo { color: var(--amarelo); }
   .resultado.usado .titulo, .resultado.invalido .titulo, .resultado.bloqueado .titulo { color: var(--vermelho); }
   .resultado .foto { width: 150px; height: 190px; }
+  /* No celular a foto vai em cima: ao lado, os dados ficavam espremidos, uma letra por linha. */
+  @media (max-width: 560px) {
+    .resultado .titular { flex-direction: column; }
+    .resultado .titular > .foto { align-self: center; width: 200px; height: 250px; object-fit: cover; }
+    .resultado .titular > div:last-child { align-self: stretch; }
+  }
   .contador { margin-left: auto; font-variant-numeric: tabular-nums; }
 </style>
 </head>
@@ -100,7 +106,7 @@ function mostrar(f, confirmado = false) {
       <div class="titulo">${esc(titulo)}</div>
       ${!confirmado ? f.alertas.map((a) => `<div class="aviso ${f.situacao === 'atencao' ? 'atencao' : 'erro'}">${esc(a)}</div>`).join('') : ''}
       ${p ? `
-        <div class="linha" style="align-items:flex-start;flex-wrap:nowrap">
+        <div class="linha titular" style="align-items:flex-start;flex-wrap:nowrap">
           ${ingresso ? (p.foto ? `<img class="foto" src="${esc(p.foto)}" alt="Selfie do titular">` : '<div class="foto vazia">Sem selfie: peça documento com foto</div>') : ''}
           <div style="min-width:0">
             <h2 style="font-size:1.4rem;margin-bottom:6px">${esc(p.nome)}</h2>
@@ -210,7 +216,7 @@ $('#f-busca').addEventListener('submit', async (ev) => {
       <div class="cartao">
         <h2>${lista.length ? 'Quem é?' : 'Ninguém encontrado'}</h2>
         ${lista.slice(0, 20).map((p) => `<button class="botao claro grande" data-id="${p.id}" style="justify-content:space-between;margin-bottom:8px">
-          <span>${esc(p.nome)}</span><span class="suave pequeno">${esc(fmtCpf(p.cpf))}${p.checkin_em ? ' · já entrou' : ''}</span></button>`).join('')}
+          <span>${esc(p.nome)}</span><span class="suave pequeno">${esc(p.cpf_mascarado ?? fmtCpf(p.cpf))}${p.checkin_em ? ' · já entrou' : ''}</span></button>`).join('')}
         <button class="botao claro" id="proximo">Voltar</button>
       </div>`;
     $('#proximo').addEventListener('click', proximo);

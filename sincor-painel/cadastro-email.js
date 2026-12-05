@@ -2,6 +2,8 @@
 // recuperação do link e lembrete de cadastro não enviado. Só estes saem. Pedido não aprovado ou aprovado com ressalva
 // não gera e-mail nenhum: a secretaria trata por fora. Fila no banco, com nova tentativa se o envio falhar.
 import { q } from './db.js';
+import { MODO_FUNCAO, lote } from './execucao.js';
+import { comTrava } from './tarefas.js';
 import { Erro } from './validar.js';
 import { horaEm } from './datas.js';
 import { emailLigado, enviarPeloResend } from './email.js';
@@ -141,7 +143,7 @@ export async function enfileirar(cadastroId, tipo, extra = '') {
     `insert into comite_cadastro_emails (cadastro_id, tipo, para, chave) values ($1,$2,$3,$4) on conflict (chave) do nothing returning id`,
     [c.id, tipo, c.email, `${c.id}:${tipo}:${extra}`],
   );
-  if (r.length && process.env.EMAIL_AUTOMATICO !== '0') setImmediate(() => processarFila().catch((e) => console.error('e-mails do cadastro:', e.message)));
+  if (r.length && !MODO_FUNCAO && process.env.EMAIL_AUTOMATICO !== '0') setImmediate(() => processarFila().catch((e) => console.error('e-mails do cadastro:', e.message)));
   return r.length > 0;
 }
 
@@ -168,48 +170,46 @@ const mudar = (id, status, erro = null, esperaSeg = 0, contar = 0) =>
     [id, status, erro && String(erro).slice(0, 300), String(esperaSeg), contar],
   );
 
-let rodando = false;
-export async function processarFila({ pausaMs = 400 } = {}) {
-  if (rodando || !emailLigado()) return { enviados: 0 };
-  rodando = true;
+export async function processarFila(opcoes = {}) {
+  if (!emailLigado()) return { enviados: 0 };
+  return comTrava('emails-cadastro', lote('EMAIL_TRAVA_SEG', 900, 300), { enviados: 0 }, () => passada(opcoes));
+}
+
+async function passada({ pausaMs = 400 }) {
   let enviados = 0;
-  try {
-    const fila = await q(`select * from comite_cadastro_emails where status = 'pendente' and proxima_em <= now() order by id limit 100`);
-    const cfg = await configuracao();
-    for (const item of fila) {
-      if (cfg[item.tipo]?.ativo === false) { await mudar(item.id, 'descartado', 'Desativado em Comunicação'); continue; }
-      const [c] = await q(
-        `select id, numero, tipo, nome, email, token, situacao, dados, pendencia, pendencia_slots, pendencia_em, pendencia_resolvida_em from comite_cadastros where id = $1`,
-        [item.cadastro_id],
-      );
-      const dados = json(c?.dados, {});
-      if (!c?.email) { await mudar(item.id, 'descartado', 'Sem e-mail cadastrado'); continue; }
-      if (item.tipo === 'pendencia' && (c.pendencia_resolvida_em || !c.pendencia_em || !item.chave.endsWith(`:${new Date(c.pendencia_em).getTime()}`))) {
-        await mudar(item.id, 'descartado', 'A pendência já foi respondida ou trocada'); continue;
-      }
-      if (item.tipo === 'lembrete' && c.situacao !== 'rascunho') { await mudar(item.id, 'descartado', 'O pedido já foi enviado'); continue; }
-      if (item.tipo === 'acesso' && Date.now() - new Date(item.criado_em).getTime() > 3600_000) { await mudar(item.id, 'descartado', 'Passou de uma hora na fila'); continue; }
-      const nomes = new Map(documentosExigidos(c.tipo, dados).map((s) => [s.chave, `${s.grupo} · ${s.nome}`]));
-      const m = montarEmailCadastro(item.tipo, { ...c, slotsNomes: json(c.pendencia_slots, []).map((k) => nomes.get(k)).filter(Boolean) }, cfg[item.tipo]);
-      const corpo = { from: process.env.EMAIL_REMETENTE, to: [c.email], subject: m.assunto, html: m.html, text: m.texto };
-      if (process.env.EMAIL_RESPOSTA) corpo.reply_to = process.env.EMAIL_RESPOSTA;
-      try {
-        await q('update comite_cadastro_emails set assunto = $2 where id = $1', [item.id, m.assunto]);
-        await enviarPeloResend(corpo, `cadastro-${item.chave}`);
-        await mudar(item.id, 'enviado');
-        enviados++;
-      } catch (e) {
-        console.error('e-mail do cadastro não enviado:', e.message);
-        if (e.status === 429) { await mudar(item.id, 'pendente', e.message, /quota/.test(e.nome || '') ? 3600 : 30); break; }
-        if (e.status === 401 || e.status === 403) { await mudar(item.id, 'pendente', e.message, 900); break; }
-        const temporario = !e.status || e.status >= 500;
-        if (temporario && item.tentativas + 1 < MAX_TENTATIVAS) await mudar(item.id, 'pendente', e.message, 60 * 2 ** item.tentativas, 1);
-        else await mudar(item.id, 'erro', e.message, 0, 1);
-      }
-      if (pausaMs) await new Promise((r) => setTimeout(r, pausaMs));
+  const fila = await q(`select * from comite_cadastro_emails where status = 'pendente' and proxima_em <= now() order by id limit $1`, [lote('EMAIL_LOTE', 100, 10)]);
+  const cfg = await configuracao();
+  for (const item of fila) {
+    if (cfg[item.tipo]?.ativo === false) { await mudar(item.id, 'descartado', 'Desativado em Comunicação'); continue; }
+    const [c] = await q(
+      `select id, numero, tipo, nome, email, token, situacao, dados, pendencia, pendencia_slots, pendencia_em, pendencia_resolvida_em from comite_cadastros where id = $1`,
+      [item.cadastro_id],
+    );
+    const dados = json(c?.dados, {});
+    if (!c?.email) { await mudar(item.id, 'descartado', 'Sem e-mail cadastrado'); continue; }
+    if (item.tipo === 'pendencia' && (c.pendencia_resolvida_em || !c.pendencia_em || !item.chave.endsWith(`:${new Date(c.pendencia_em).getTime()}`))) {
+      await mudar(item.id, 'descartado', 'A pendência já foi respondida ou trocada'); continue;
     }
-  } finally {
-    rodando = false;
+    if (item.tipo === 'lembrete' && c.situacao !== 'rascunho') { await mudar(item.id, 'descartado', 'O pedido já foi enviado'); continue; }
+    if (item.tipo === 'acesso' && Date.now() - new Date(item.criado_em).getTime() > 3600_000) { await mudar(item.id, 'descartado', 'Passou de uma hora na fila'); continue; }
+    const nomes = new Map(documentosExigidos(c.tipo, dados).map((s) => [s.chave, `${s.grupo} · ${s.nome}`]));
+    const m = montarEmailCadastro(item.tipo, { ...c, slotsNomes: json(c.pendencia_slots, []).map((k) => nomes.get(k)).filter(Boolean) }, cfg[item.tipo]);
+    const corpo = { from: process.env.EMAIL_REMETENTE, to: [c.email], subject: m.assunto, html: m.html, text: m.texto };
+    if (process.env.EMAIL_RESPOSTA) corpo.reply_to = process.env.EMAIL_RESPOSTA;
+    try {
+      await q('update comite_cadastro_emails set assunto = $2 where id = $1', [item.id, m.assunto]);
+      await enviarPeloResend(corpo, `cadastro-${item.chave}`);
+      await mudar(item.id, 'enviado');
+      enviados++;
+    } catch (e) {
+      console.error('e-mail do cadastro não enviado:', e.message);
+      if (e.status === 429) { await mudar(item.id, 'pendente', e.message, /quota/.test(e.nome || '') ? 3600 : 30); break; }
+      if (e.status === 401 || e.status === 403) { await mudar(item.id, 'pendente', e.message, 900); break; }
+      const temporario = !e.status || e.status >= 500;
+      if (temporario && item.tentativas + 1 < MAX_TENTATIVAS) await mudar(item.id, 'pendente', e.message, 60 * 2 ** item.tentativas, 1);
+      else await mudar(item.id, 'erro', e.message, 0, 1);
+    }
+    if (pausaMs) await new Promise((r) => setTimeout(r, pausaMs));
   }
   return { enviados };
 }

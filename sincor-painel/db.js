@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
 // Camada de banco. Com DATABASE_URL usa um Postgres de verdade (produção).
 // Sem DATABASE_URL usa o PGlite, um Postgres embutido que grava na pasta ./dados
 // (bom para testar no computador sem instalar nada).
 import pg from 'pg';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { MODO_FUNCAO } from './execucao.js';
 
 const vivo = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 // O banco local aceita um programa por vez: dois ao mesmo tempo podem estragar os dados.
@@ -26,7 +28,7 @@ function reservar(pasta) {
   }
 }
 
-const ESQUEMA = `
+export const ESQUEMA = `
 create table if not exists usuarios (
   id integer generated always as identity primary key,
   nome text not null,
@@ -606,21 +608,83 @@ create table if not exists comite_pecas (
   criado_em timestamptz not null default now(),
   atualizado_em timestamptz not null default now()
 );
+-- Site do sindicato: o que a Comunicação publica e a cópia das últimas publicações do Instagram.
+create table if not exists site_publicacoes (
+  id integer generated always as identity primary key,
+  titulo text not null,
+  texto text not null,
+  foto text,
+  publicada_em timestamptz,
+  autor_nome text not null,
+  criado_em timestamptz not null default now(),
+  atualizado_em timestamptz not null default now()
+);
+create table if not exists site_instagram (
+  midia text primary key,
+  tipo text not null,
+  legenda text not null default '',
+  link text not null,
+  publicada_em timestamptz not null,
+  curtidas integer,
+  comentarios integer,
+  foto text not null,
+  atualizado_em timestamptz not null default now()
+);
+-- Índices das consultas frequentes: filas, apagar evento (cascata) e busca por documento.
+create index if not exists emails_participacao on emails (participacao_id);
+create index if not exists emails_pendentes on emails (proxima_em) where status = 'pendente';
+create index if not exists whats_participacao on whats (participacao_id);
+create index if not exists whats_pendentes on whats (proxima_em) where status = 'pendente';
+create index if not exists participacoes_cpf on participacoes (cpf);
+create index if not exists participacoes_cnpj on participacoes (cnpj) where cnpj is not null;
+create index if not exists push_participacao on push_assinaturas (participacao_id) where participacao_id is not null;
+create index if not exists comite_documentos_processo on comite_documentos (processo_id) where processo_id is not null;
+create index if not exists comite_documentos_demanda on comite_documentos (demanda_id) where demanda_id is not null;
+create index if not exists comite_documentos_ata on comite_documentos (ata_id) where ata_id is not null;
+-- Uma passada por vez em cada fila de envio, mesmo com várias cópias do portal no ar.
+create table if not exists travas (
+  nome text primary key,
+  dono text not null,
+  ate timestamptz not null
+);
+-- Tentativas por endereço (login e formulários públicos).
+create table if not exists limites (
+  chave text primary key,
+  n integer not null,
+  ate timestamptz not null
+);
 `;
 
 let consultar; // (sql, params) => linhas
 let transacionar; // (fn) => resultado
 let encerrar = async () => {};
 
+// Marca da versão das tabelas: o banco.sql grava, a função confere. Publicar a função antes de
+// atualizar o banco daria erro em telas soltas; assim o portal avisa de uma vez.
+export const MARCA_ESQUEMA = crypto.createHash('sha256').update(ESQUEMA).digest('hex').slice(0, 16);
+async function conferirEsquema(pool) {
+  const { rows: [r] } = await pool.query(`select valor from config where chave = 'esquema'`).catch(() => ({ rows: [] }));
+  if (r?.valor !== MARCA_ESQUEMA) {
+    const e = new Error('O banco está numa versão diferente do portal. Rode o banco.sql desta versão antes de publicar a função.');
+    e.status = 503;
+    throw e;
+  }
+}
+
 export async function iniciar() {
-  const url = process.env.DATABASE_URL;
+  // No Supabase o endereço do banco já vem pronto em SUPABASE_DB_URL.
+  const url = process.env.DATABASE_URL || (MODO_FUNCAO ? process.env.SUPABASE_DB_URL : '');
+  if (MODO_FUNCAO && !url && !process.env.DADOS) throw new Error('Falta o endereço do banco (SUPABASE_DB_URL ou DATABASE_URL).');
   if (url) {
     const local = /localhost|127\.0\.0\.1|sslmode=disable/.test(url);
     const pool = new pg.Pool({
       connectionString: url,
-      ssl: local ? false : { rejectUnauthorized: false },
-      max: 10,
+      // Com o certificado do Supabase em PG_CA, a conexão também confere quem está do outro lado.
+      ssl: local ? false : process.env.PG_CA ? { ca: process.env.PG_CA } : { rejectUnauthorized: false },
+      max: MODO_FUNCAO ? 3 : 10,
     });
+    // Conexão ociosa que cai (manutenção do Supabase) não pode derrubar o portal.
+    pool.on('error', (e) => console.error('banco:', e.message));
     consultar = async (sql, params = []) => (await pool.query(sql, params)).rows;
     transacionar = async (fn) => {
       const c = await pool.connect();
@@ -636,7 +700,9 @@ export async function iniciar() {
         c.release();
       }
     };
-    await pool.query(ESQUEMA);
+    // Na função, as tabelas são criadas uma vez pela migração, não a cada vez que ela acorda.
+    if (!MODO_FUNCAO) await pool.query(ESQUEMA);
+    else await conferirEsquema(pool);
     encerrar = () => pool.end();
     return 'postgres';
   }
@@ -654,5 +720,8 @@ export async function iniciar() {
 
 export const q = (sql, params) => consultar(sql, params);
 export const tx = (fn) => transacionar(fn);
+// Numeração em série (CAD-001, peça 3...): dentro da transação, quem vai numerar entra um de cada vez.
+// Chamar antes de qualquer outra coisa da transação, para duas nunca ficarem esperando uma pela outra.
+export const travarNumeracao = (db) => db.q('select pg_advisory_xact_lock(1, 1)');
 // Para os programas de linha de comando fecharem o banco com tudo gravado.
 export const fechar = () => encerrar();

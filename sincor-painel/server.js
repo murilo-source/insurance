@@ -2,7 +2,7 @@ import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFile } from 'node:fs/promises';
+import { lerArquivo } from './arquivos.js';
 import QRCode from 'qrcode';
 import { iniciar, q, tx } from './db.js';
 import { lerAssociados } from './planilha.js';
@@ -11,6 +11,7 @@ import * as whats from './whatsapp.js';
 import { diaEm, lembreteDe, agoraLocal } from './datas.js';
 import { rotasComunicacao } from './comunicacao.js';
 import { rotasEmailsCadastro } from './cadastro-email.js';
+import { rotasSite } from './site.js';
 import { rotasResultados } from './resultados.js';
 import { lotado, darVaga, preencherVagas } from './vagas.js';
 import { rotasDoEvento, programacaoDe, avaliacaoDoConvite } from './evento-extras.js';
@@ -22,10 +23,14 @@ import { hashSenha, senhaConfere } from './senhas.js';
 import { chavesAvisos, guardarAssinatura, avisarUsuario, avisarAdministradores, avisarParticipantes, avisarParticipacao } from './avisos.js';
 import { Erro, soDigitos, cpfValido, cnpjValido, mascararCpf, validarPessoa, texto, celulaCsv } from './validar.js';
 import { consultarCnpj, paraPublico } from './cnpj.js';
+import { MODO_FUNCAO, emSegundoPlano } from './execucao.js';
+import { agendar, rodarTarefa } from './tarefas.js';
+import { contarTentativa, passouDoLimite, limparLimites } from './limites.js';
+import { portaDaFuncao, mesmaChave } from './porta-funcao.js';
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url));
 const PUBLICO = path.join(RAIZ, 'public');
-const PRODUCAO = process.env.NODE_ENV === 'production';
+const PRODUCAO = MODO_FUNCAO || process.env.NODE_ENV === 'production';
 
 // Verdadeiro quando o CPF do participante ou o CNPJ da empresa dele está na lista ativa de associados.
 const ASSOC = `exists(select 1 from associados a where a.ativo and (a.documento = p.cpf or a.documento = p.cnpj))`;
@@ -41,51 +46,64 @@ const COLUNAS_LISTA = `p.id, p.evento_id, p.nome, p.cpf, p.cnpj, p.email, p.tele
   p.comprador_nome, p.checkin_em, p.checkin_via, p.status, p.criado_em, p.associacao_doc, p.acompanhante,
   (p.foto is not null) as tem_foto`;
 
-const VERSAO = JSON.parse(await readFile(path.join(RAIZ, 'package.json'), 'utf8')).version;
+const VERSAO = JSON.parse(await lerArquivo('package.json', 'utf8')).version;
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const novoToken = () => crypto.randomBytes(16).toString('base64url');
+const SENHA_FALSA = hashSenha(crypto.randomBytes(12).toString('hex'));
 
 const app = express();
-app.set('trust proxy', 1);
+// Fora da função, X-Forwarded-For só vale com TRUST_PROXY (portal atrás de um proxy conhecido);
+// sem isso, qualquer um trocaria o cabeçalho a cada tentativa e escaparia do limite de senha.
+app.set('trust proxy', MODO_FUNCAO ? 1 : (process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY : false));
 app.disable('x-powered-by');
+if (MODO_FUNCAO) app.use(portaDaFuncao);
 app.use((req, res, next) => {
   res.set({
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer', // os links de convite carregam o token
+    'Content-Security-Policy': "frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+    ...(PRODUCAO ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
   });
   next();
 });
 // O corpo bruto do webhook do Autentique fica guardado: a assinatura HMAC é calculada sobre ele.
 app.use(express.json({ limit: '1mb', verify: (req, _res, corpo) => { if (req.url === '/api/autentique/webhook') req.rawBody = corpo; } }));
 
+// Rotinas agendadas: no Supabase, o próprio banco chama cada uma pelo nome, com a chave dele.
+app.post('/api/tarefas/:nome', async (req, res) => {
+  if (!mesmaChave(req.headers['x-tarefas-chave'], process.env.TAREFAS_CHAVE)) throw new Erro(401, 'Chave inválida.');
+  if (req.params.nome === 'preparar') {
+    await prepararBanco();
+    return res.json({ ok: true });
+  }
+  const r = await rodarTarefa(req.params.nome);
+  if (!r.achou) throw new Erro(404, 'Rotina não encontrada.');
+  res.json({ ok: true, resultado: r.resultado ?? null });
+});
+
 // Bloqueia chamadas de escrita vindas de outros sites.
 app.use('/api', (req, res, next) => {
   if (req.method !== 'GET') {
     const origem = req.get('origin');
-    if (origem && new URL(origem).host !== req.get('host')) throw new Erro(403, 'Origem não permitida.');
+    let host = null;
+    try { host = origem && new URL(origem).host; } catch { /* "null" ou endereço inválido */ }
+    if (origem && host !== req.get('host')) throw new Erro(403, 'Origem não permitida.');
   }
   res.set('Cache-Control', 'no-store');
   next();
 });
 
 // Limite simples de tentativas por IP para os formulários públicos e o login.
-const tentativas = new Map();
 function limite(maximo, janelaMin = 5) {
-  return (req, res, next) => {
-    const chave = `${req.ip}|${req.route?.path}`;
-    const agora = Date.now();
-    const t = tentativas.get(chave);
-    if (!t || t.ate < agora) tentativas.set(chave, { n: 1, ate: agora + janelaMin * 60_000 });
-    else if (++t.n > maximo) throw new Erro(429, 'Muitas tentativas. Aguarde alguns minutos.');
+  return async (req, res, next) => {
+    const n = await contarTentativa(`${req.ip}|${req.route?.path}`, janelaMin);
+    if (n > maximo) throw new Erro(429, 'Muitas tentativas. Aguarde alguns minutos.');
     next();
   };
 }
-setInterval(() => {
-  const agora = Date.now();
-  for (const [k, t] of tentativas) if (t.ate < agora) tentativas.delete(k);
-}, 60_000).unref();
+agendar('limpar-limites', 60 * 60_000, limparLimites);
 
 // Confirmação por e-mail e WhatsApp. Nunca atrapalha a inscrição: se a fila falhar, o convite já está feito.
 async function confirmarInscricao(participacaoId, { comWhats = true } = {}) {
@@ -127,8 +145,14 @@ const comunicacao = logado(['admin'], 'comunicacao');
 
 app.post('/api/login', limite(10), async (req, res) => {
   const email = texto(req.body?.email).toLowerCase();
+  if (await passouDoLimite(`login|${email}`, 10)) throw new Erro(429, 'Muitas tentativas para este e-mail. Espere 15 minutos.');
   const [u] = await q('select * from usuarios where email = $1 and ativo', [email]);
-  if (!u || !senhaConfere(String(req.body?.senha ?? ''), u.senha)) throw new Erro(401, 'E-mail ou senha incorretos.');
+  // Sem conta, confere contra uma senha falsa: o tempo de resposta não revela quem existe.
+  const confere = senhaConfere(String(req.body?.senha ?? ''), u?.senha || SENHA_FALSA);
+  if (!u || !confere) {
+    await contarTentativa(`login|${email}`, 15);
+    throw new Erro(401, 'E-mail ou senha incorretos.');
+  }
   const token = novoToken() + novoToken();
   await q(`insert into sessoes (token_hash, usuario_id, expira) values ($1, $2, now() + interval '14 days')`, [sha(token), u.id]);
   await q('delete from sessoes where expira < now()');
@@ -202,21 +226,29 @@ app.post('/api/publico/evento/:slug/inscricao', limite(300), async (req, res) =>
   if (!ev.inscricoes_abertas) throw new Erro(403, 'As inscrições deste evento estão encerradas.');
   const d = validarPessoa(req.body);
   if (req.body?.consentimento !== true) throw new Erro(422, 'É preciso aceitar o termo de uso dos dados.');
-  const [existente] = await q(
+  const jaInscrito = async (consulta) => (await consulta(
     `select token, telefone from participacoes where evento_id = $1 and cpf = $2 and status <> 'cancelado'`,
     [ev.id, d.cpf],
-  );
-  if (existente) {
-    // Quem repete CPF e celular está só recuperando o próprio convite.
+  ))[0];
+  // Quem repete CPF e celular está só recuperando o próprio convite.
+  const chaveCpf = `${ev.id}|${d.cpf}`;
+  const repetido = async (existente) => {
+    if (await celularBloqueado(chaveCpf)) throw new Erro(429, 'Muitas tentativas com este CPF. Procure a recepção.');
     if (existente.telefone === d.telefone) return res.json({ token: existente.token, repetido: true });
+    await contarErroCelular(chaveCpf);
     throw new Erro(409, 'Este CPF já está inscrito. Se for você, use o mesmo celular da inscrição ou procure a recepção.');
-  }
+  };
+  const antes = await jaInscrito(q);
+  if (antes) return repetido(antes);
   const token = novoToken();
   // Quem se inscreve a partir do QR da entrada já fica com a presença confirmada,
   // desde que aquele aparelho ainda não tenha confirmado a presença de outra pessoa.
   const noLocal = codigoEntradaValido(ev, req.body?.codigo);
-  const { novo, espera, naEntrada } = await tx(async (t) => {
+  const { novo, espera, naEntrada, ja } = await tx(async (t) => {
     const espera = await lotado(t.q, ev.id);
+    // A trava de lotado() põe em fila os cliques repetidos: o segundo já encontra o primeiro.
+    const ja = await jaInscrito(t.q);
+    if (ja) return { ja };
     const naEntrada = noLocal && !espera && !aparelhoDe(req, ev);
     const [novo] = await t.q(
       `insert into participacoes (evento_id, token, nome, cpf, cnpj, email, telefone, empresa, susep, consentimento_em, checkin_em, checkin_via, status, perfil)
@@ -225,6 +257,7 @@ app.post('/api/publico/evento/:slug/inscricao', limite(300), async (req, res) =>
     );
     return { novo, espera, naEntrada };
   });
+  if (ja) return repetido(ja);
   if (naEntrada) marcarAparelho(res, ev, novo.id);
   // Quem se inscreve já na porta do evento não precisa de mensagem no WhatsApp.
   await confirmarInscricao(novo.id, { comWhats: !noLocal });
@@ -260,21 +293,8 @@ function marcarAparelho(res, ev, pid) {
 }
 
 // Celular errado para um CPF: poucas tentativas, para ninguém adivinhar o número de outra pessoa.
-const errosCelular = new Map();
-function contarErroCelular(chave) {
-  const agora = Date.now();
-  const t = errosCelular.get(chave);
-  if (!t || t.ate < agora) errosCelular.set(chave, { n: 1, ate: agora + 10 * 60_000 });
-  else t.n++;
-}
-const celularBloqueado = (chave) => {
-  const t = errosCelular.get(chave);
-  return Boolean(t && t.ate >= Date.now() && t.n >= 5);
-};
-setInterval(() => {
-  const agora = Date.now();
-  for (const [k, t] of errosCelular) if (t.ate < agora) errosCelular.delete(k);
-}, 60_000).unref();
+const contarErroCelular = (chave) => contarTentativa(`celular|${chave}`, 10);
+const celularBloqueado = (chave) => passouDoLimite(`celular|${chave}`, 5);
 
 app.post('/api/publico/evento/:slug/presenca', limite(600), async (req, res) => {
   const ev = await eventoPorSlug(req.params.slug);
@@ -292,9 +312,9 @@ app.post('/api/publico/evento/:slug/presenca', limite(600), async (req, res) => 
   );
   if (!p) throw new Erro(404, 'Não encontrei inscrição com este CPF.');
   const chave = `${ev.id}:${cpf}`;
-  if (celularBloqueado(chave)) throw new Erro(429, 'Muitas tentativas para este CPF. Procure a recepção.');
+  if (await celularBloqueado(chave)) throw new Erro(429, 'Muitas tentativas para este CPF. Procure a recepção.');
   if (p.telefone !== telefone) {
-    contarErroCelular(chave);
+    await contarErroCelular(chave);
     throw new Erro(403, 'O celular não confere com o da inscrição. Confira o número ou procure a recepção.');
   }
   if (p.status === 'espera') throw new Erro(403, 'Você está na lista de espera. Procure a recepção.');
@@ -499,6 +519,8 @@ async function participante(id) {
   return p;
 }
 
+const cpfMascarado = (cpf) => (/^\d{11}$/.test(cpf || '') ? `***.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-**` : '');
+
 // Monta o que a portaria vê: dados para conferência e os alertas.
 function fichaPortaria(p) {
   const alertas = [];
@@ -545,7 +567,8 @@ app.get('/api/eventos/:id/participantes', equipe, async (req, res) => {
      order by p.status, p.nome limit 2000`,
     [ev.id, busca, digitos],
   );
-  res.json(linhas.map(paraLista));
+  const ehAdmin = req.usuario.papel === 'admin';
+  res.json(linhas.map((p) => (ehAdmin ? paraLista(p) : { ...paraLista(p), cpf: undefined, cpf_mascarado: cpfMascarado(p.cpf) })));
 });
 
 // Corrige o perfil de quem marcou errado na inscrição.
@@ -563,7 +586,10 @@ app.get('/api/participantes/:id', equipe, async (req, res) => {
     'select de_nome, de_cpf, para_nome, para_cpf, motivo, feito_em from transferencias where participacao_id = $1 order by feito_em',
     [p.id],
   );
-  res.json({ ...fichaPortaria(p), transferencias });
+  const ficha = fichaPortaria(p);
+  // O link pessoal do convite é só do administrador: com ele se troca a selfie do titular.
+  if (req.usuario.papel !== 'admin') delete ficha.participante.token;
+  res.json({ ...ficha, transferencias });
 });
 
 // Ingresso a preço de associado: sai da cota da associação (CPF ou CNPJ) usada na compra.
@@ -806,10 +832,13 @@ app.post('/api/eventos/:id/sorteios', admin, async (req, res) => {
   const { ganhadorId, ...resposta } = resultado;
   res.json(resposta);
   // O celular do ganhador só toca depois que a roleta do telão parar.
-  setTimeout(() => {
-    avisarParticipacao(ganhadorId, { titulo: 'Você foi sorteado!', mensagem: `${titulo} · ${ev.nome}. Procure a equipe do Sincor-GO.` })
-      .catch((e) => console.error('aviso do sorteio:', e.message));
-  }, Number(process.env.AVISO_SORTEIO_MS ?? 10_000)).unref();
+  emSegundoPlano(new Promise((pronto) => {
+    setTimeout(() => {
+      avisarParticipacao(ganhadorId, { titulo: 'Você foi sorteado!', mensagem: `${titulo} · ${ev.nome}. Procure a equipe do Sincor-GO.` })
+        .catch((e) => console.error('aviso do sorteio:', e.message))
+        .finally(pronto);
+    }, Number(process.env.AVISO_SORTEIO_MS ?? 10_000)).unref();
+  }));
 });
 
 // Ganhador não estava na sala: fica registrado e continua fora dos próximos sorteios.
@@ -906,7 +935,7 @@ app.post('/api/parceiros', admin, async (req, res) => {
 // Parceiros do Sincor-GO já conhecidos. Inclui os que ainda não existem pelo nome e
 // completa o logo de quem está só com o nome; nunca troca um logo já gravado.
 async function carregarParceirosIniciais() {
-  const lista = JSON.parse(await readFile(path.join(RAIZ, 'parceiros-iniciais.json'), 'utf8'));
+  const lista = JSON.parse(await lerArquivo('parceiros-iniciais.json', 'utf8'));
   const existentes = new Map((await q('select id, lower(nome) as nome, logo from parceiros')).map((p) => [p.nome, p]));
   let novos = 0;
   let completados = 0;
@@ -995,8 +1024,8 @@ app.post('/api/publico/votacao/:slug/contestar', limite(10), async (req, res) =>
   const [{ n }] = await q('select count(*)::int as n from vot_contestacoes where votacao_id = $1 and documento = $2', [v.id, doc]);
   if (n < 3) {
     await q('insert into vot_contestacoes (votacao_id, documento, nome, telefone) values ($1,$2,$3,$4)', [v.id, doc, nome, telefone]);
-    avisarAdministradores({ titulo: 'Voto contestado', mensagem: `${v.nome}: alguém avisou que não reconhece um voto.`, url: `/admin#/votacao/${v.id}` })
-      .catch((e) => console.error('aviso de contestação:', e.message));
+    emSegundoPlano(avisarAdministradores({ titulo: 'Voto contestado', mensagem: `${v.nome}: alguém avisou que não reconhece um voto.`, url: `/admin#/votacao/${v.id}` })
+      .catch((e) => console.error('aviso de contestação:', e.message)));
   }
   res.json({ ok: true });
 });
@@ -1026,12 +1055,12 @@ app.post('/api/publico/votacao/:slug/voto', limite(20), async (req, res) => {
   if (!escolhas.length) throw new Erro(422, 'Escolha pelo menos um indicado.');
 
   await tx(async (t) => {
-    const [dup] = await t.q('select 1 as ok from vot_eleitores where votacao_id = $1 and documento = $2', [v.id, doc]);
-    if (dup) throw new Erro(409, 'Já existe um voto registrado para este CPF/CNPJ.');
+    // Um por documento: se dois votos chegam juntos, o segundo espera o primeiro e não entra.
     const [el] = await t.q(
-      'insert into vot_eleitores (votacao_id, documento, nome, susep, telefone) values ($1,$2,$3,$4,$5) returning id',
+      'insert into vot_eleitores (votacao_id, documento, nome, susep, telefone) values ($1,$2,$3,$4,$5) on conflict (votacao_id, documento) do nothing returning id',
       [v.id, doc, nome, susep, telefone],
     );
+    if (!el) throw new Erro(409, 'Já existe um voto registrado para este CPF/CNPJ.');
     const cedula = crypto.randomUUID();
     await t.q('insert into vot_cedulas (id, votacao_id, eleitor_id) values ($1,$2,$3)', [cedula, v.id, el.id]);
     for (const [cat, cand] of escolhas) {
@@ -1204,10 +1233,19 @@ app.post('/api/votacoes/:id/validar-planilha', admin, express.raw({ type: 'appli
   const docs = lido.associados.map((a) => a.documento);
   const validados = await q(
     `update vot_eleitores set situacao = 'validado', conferido_por = $3, conferido_em = now()
-     where votacao_id = $1 and situacao = 'pendente' and documento = any($2) returning id`,
+     where votacao_id = $1 and situacao = 'pendente' and documento = any($2)
+       -- Sinal de suspeita (mesmo celular em outro voto, celular diferente do usado nos eventos
+       -- ou contestação aberta): fica pendente, para conferir um a um.
+       and not exists(select 1 from vot_eleitores o where o.votacao_id = vot_eleitores.votacao_id and o.telefone = vot_eleitores.telefone and o.id <> vot_eleitores.id)
+       and not (exists(select 1 from participacoes p where (p.cpf = vot_eleitores.documento or p.cnpj = vot_eleitores.documento) and p.telefone is not null)
+                and not exists(select 1 from participacoes p where (p.cpf = vot_eleitores.documento or p.cnpj = vot_eleitores.documento) and p.telefone = vot_eleitores.telefone))
+       and not exists(select 1 from vot_contestacoes c where c.votacao_id = vot_eleitores.votacao_id and c.documento = vot_eleitores.documento and not c.resolvida)
+     returning id`,
     [v.id, docs, req.usuario.id],
   );
-  res.json({ na_planilha: docs.length, validados: validados.length });
+  const [{ n: suspeitos }] = await q(
+    `select count(*)::int as n from vot_eleitores where votacao_id = $1 and situacao = 'pendente' and documento = any($2)`, [v.id, docs]);
+  res.json({ na_planilha: docs.length, validados: validados.length, para_conferir: suspeitos });
 });
 
 // Apuração: conta só as cédulas de eleitores validados (ou todas as que restaram, se lacrada).
@@ -1339,6 +1377,9 @@ rotasPosEvento(app, { admin, comunicacao, eventoPorId, limite });
 rotasComunicacao(app, { admin: comunicacao, eventoPorId, urlBase });
 rotasEmailsCadastro(app, { admin: comunicacao });
 
+// ---------- Site do sindicato: publicações e Instagram ----------
+rotasSite(app, { comunicacao });
+
 // ---------- Início, resultados e banco de pessoas ----------
 rotasResultados(app, { admin, associado: ASSOC });
 
@@ -1435,7 +1476,7 @@ const comPrevia = (arquivo, dados) => async (req, res) => {
     ['og:image', `${base}/marca/compartilhar.png`], ['og:image:width', '1200'], ['og:image:height', '630'],
   ].map(([p, c]) => `<meta property="${p}" content="${escHtml(c)}">`);
   metas.push(`<meta name="description" content="${escHtml(d.descricao)}">`, '<meta name="twitter:card" content="summary_large_image">');
-  const html = (await readFile(path.join(PUBLICO, arquivo), 'utf8'))
+  const html = (await lerArquivo(`public/${arquivo}`, 'utf8'))
     .replace(/<title>[^<]*<\/title>/, () => `<title>${escHtml(d.titulo)}</title>\n${metas.join('\n')}`)
     .replace('<!--voltar-ao-site-->', () => voltarAoSite());
   res.type('html').send(html);
@@ -1484,9 +1525,12 @@ app.use(express.static(PUBLICO, { extensions: [], index: false }));
 
 app.use('/api', (req, res) => res.status(404).json({ erro: 'Não encontrado.' }));
 app.use((err, req, res, next) => {
-  const status = err.status || (err.type === 'entity.too.large' ? 413 : 500);
-  if (status >= 500) console.error(err);
-  const mensagem = err instanceof Erro ? err.message : status === 413 ? 'Arquivo grande demais.' : 'Erro inesperado. Tente de novo.';
+  // 23505: o banco recusou um registro repetido (dois cliques, duas pessoas no mesmo instante).
+  const status = err.status || (err.type === 'entity.too.large' ? 413 : err.code === '23505' ? 409 : 500);
+  if (err.code === '23505') console.error('registro repetido:', err.constraint || err.table || '');
+  else if (status >= 500) console.error(err);
+  const mensagem = err instanceof Erro ? err.message : status === 413 ? 'Arquivo grande demais.'
+    : status === 409 ? 'Isto já tinha sido registrado. Atualize a tela e confira.' : 'Erro inesperado. Tente de novo.';
   res.status(status).json({ erro: mensagem });
 });
 
@@ -1494,24 +1538,34 @@ async function garantirAdmin() {
   const [tem] = await q('select 1 as ok from usuarios limit 1');
   if (tem) return;
   await carregarParceirosIniciais(); // banco novo já nasce com os parceiros do sindicato
+  if (MODO_FUNCAO && !(process.env.ADMIN_EMAIL && process.env.ADMIN_SENHA)) throw new Erro(422, 'Defina ADMIN_EMAIL e ADMIN_SENHA antes de preparar o banco.');
   const email = (process.env.ADMIN_EMAIL || 'admin@sincor.local').toLowerCase();
   const senha = process.env.ADMIN_SENHA || crypto.randomBytes(9).toString('base64url');
   await q(`insert into usuarios (nome, email, senha, papel) values ('Administrador', $1, $2, 'admin')`, [email, hashSenha(senha)]);
   console.log(`\nPrimeiro acesso criado:\n  e-mail: ${email}\n  senha:  ${process.env.ADMIN_SENHA ? '(a definida em ADMIN_SENHA)' : senha}\n`);
 }
 
-export async function subir(porta = Number(process.env.PORT) || 3000) {
-  const banco = await iniciar();
+// Primeiro administrador, parceiros e dados fixos do Comitê. Não repete o que já existe.
+async function prepararBanco() {
   await garantirAdmin();
   await semearComite();
+}
+
+export async function subir(porta = Number(process.env.PORT) || 3000) {
+  const banco = await iniciar();
+  // Na função isto roda uma vez só, pela rotina "preparar": várias cópias acordando juntas não podem criar em dobro.
+  if (!MODO_FUNCAO) {
+    await q('delete from travas'); // um programa só: trava que sobrou é de antes de reiniciar
+    await prepararBanco();
+  }
   iniciarEmails();
   await whats.iniciarWhats();
   return new Promise((resolve) => {
-    const servidor = app.listen(porta, () => {
+    const servidor = app.listen(porta, process.env.HOST || '127.0.0.1', () => {
       console.log(`Painel Sincor-GO no ar: http://localhost:${servidor.address().port}/admin  [banco: ${banco}]`);
       resolve(servidor);
     });
   });
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) subir();
+if (!MODO_FUNCAO && process.argv[1] === fileURLToPath(import.meta.url)) subir();

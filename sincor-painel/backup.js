@@ -16,13 +16,14 @@ const TABELAS = ['config', 'usuarios', 'associados', 'parceiros', 'eventos', 'pa
   'push_assinaturas', 'emails', 'materiais', 'whats', 'avisos_enviados',
   'palestras', 'avaliacoes', 'lancamentos', 'visitas', 'exclusoes',
   'comite_membros', 'comite_processos', 'comite_demandas', 'comite_reunioes', 'comite_presencas', 'comite_atas', 'comite_signatarios',
-  'comite_atos', 'comite_demanda_votos', 'comite_prazos', 'comite_impedimentos', 'comite_convocados', 'comite_pecas', 'comite_documentos', 'comite_cadastros', 'comite_cadastro_arquivos', 'comite_cadastro_emails', 'cadastro_comunicacao', 'comite_registro'];
-const SEM_NUMERO = ['config', 'vot_cedulas', 'vot_votos', 'comite_presencas', 'comite_signatarios', 'comite_impedimentos', 'comite_convocados', 'comite_demanda_votos']; // tabelas sem coluna "id" automática
+  'comite_atos', 'comite_demanda_votos', 'comite_prazos', 'comite_impedimentos', 'comite_convocados', 'comite_pecas', 'comite_documentos', 'comite_cadastros', 'comite_cadastro_arquivos', 'comite_cadastro_emails', 'cadastro_comunicacao', 'comite_registro', 'site_publicacoes'];
 
 export async function exportar() {
   const tabelas = {};
   for (const t of TABELAS) {
-    const [r] = await q(`select coalesce(json_agg(x), '[]'::json) as linhas from ${t} x`);
+    // O código de acesso do Instagram não vai para o arquivo.
+    const filtro = t === 'config' ? "where chave not in ('instagram_token', 'esquema')" : '';
+    const [r] = await q(`select coalesce(json_agg(x), '[]'::json) as linhas from ${t} x ${filtro}`);
     tabelas[t] = r.linhas;
   }
   const [v] = await q('select count(*)::int as n from vot_cedulas where eleitor_id is not null');
@@ -36,19 +37,31 @@ export async function importar(copia) {
   }
   await tx(async (db) => {
     await db.q('delete from parceiros');
-    await db.q('delete from config');
+    // A marca da versão do banco (gravada pelo banco.sql) fica: ela é do banco de destino, não da cópia.
+    await db.q(`delete from config where chave <> 'esquema'`);
     await db.q('delete from comite_membros');
+    // Quais tabelas numeram sozinhas, e as colunas de cada uma, como estão no banco de destino.
+    const numeradas = new Set((await db.q(
+      `select table_name from information_schema.columns where table_schema = current_schema() and column_name = 'id' and is_identity = 'YES'`)).map((r) => r.table_name));
     for (const t of TABELAS) {
-      const linhas = copia.tabelas[t] || [];
-      for (let i = 0; i < linhas.length; i += 200) {
+      const linhas = (copia.tabelas[t] || []).filter((l) => !(t === 'config' && l.chave === 'esquema'));
+      if (!linhas.length) continue;
+      const existentes = new Set((await db.q(
+        `select column_name from information_schema.columns where table_schema = current_schema() and table_name = $1 and is_generated = 'NEVER'`, [t])).map((r) => r.column_name));
+      // Só as colunas que vieram na cópia: uma coluna nova fica com o valor padrão em vez de nulo.
+      const colunas = Object.keys(linhas[0]).filter((c) => existentes.has(c)).map((c) => `"${c.replace(/"/g, '""')}"`).join(', ');
+      const sobrepor = numeradas.has(t) ? 'overriding system value' : '';
+      // Lotes de até ~16 MB, para os anexos não estourarem um parâmetro só.
+      for (let i = 0; i < linhas.length;) {
+        let fim = i, tamanho = 0;
+        while (fim < linhas.length && (fim === i || tamanho < 16e6)) tamanho += JSON.stringify(linhas[fim++]).length;
         await db.q(
-          `insert into ${t} ${SEM_NUMERO.includes(t) ? '' : 'overriding system value'} select * from json_populate_recordset(null::${t}, $1::json)`,
-          [JSON.stringify(linhas.slice(i, i + 200))],
+          `insert into ${t} (${colunas}) ${sobrepor} select ${colunas} from json_populate_recordset(null::${t}, $1::json)`,
+          [JSON.stringify(linhas.slice(i, fim))],
         );
+        i = fim;
       }
-      if (!SEM_NUMERO.includes(t) && linhas.length) {
-        await db.q(`select setval(pg_get_serial_sequence('${t}', 'id'), (select max(id) from ${t}))`);
-      }
+      if (numeradas.has(t)) await db.q(`select setval(pg_get_serial_sequence('${t}', 'id'), (select max(id) from ${t}))`);
     }
   });
 }

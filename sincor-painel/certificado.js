@@ -1,14 +1,13 @@
 // Certificado de participação em PDF (A4 deitado), com a marca do Sincor-GO e o logo do apoio.
 // Um arquivo pode ter vários certificados (uma página por pessoa).
-import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { lerArquivo } from './arquivos.js';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { q } from './db.js';
 import { Erro } from './validar.js';
 import { dataPorExtenso, horasDaProgramacao } from './datas.js';
 import { lerAgradecimento } from './email-modelos.js';
 
-const marca = (arquivo) => readFile(fileURLToPath(new URL(`./public/marca/${arquivo}`, import.meta.url)));
+const marca = (arquivo) => lerArquivo(`public/marca/${arquivo}`);
 const AZUL = rgb(0, 0.18, 0.365);
 const OURO = rgb(0.827, 0.663, 0.31);
 const OURO_ESCURO = rgb(0.627, 0.478, 0.165);
@@ -109,7 +108,7 @@ export async function desenharCertificados(dados) {
       pagina.drawText('APOIO', { x: L - 34 - w, y: 28 + h + 5, size: 7, font: forte, color: SUAVE });
       pagina.drawImage(apoio, { x: L - 34 - w, y: 28, width: w, height: h });
     }
-    pagina.drawText('Sincor-GO  ·  www.sincorgo.com', { x: 300, y: 30, size: 9, font: normal, color: SUAVE });
+    pagina.drawText('Sincor-GO  ·  www.sincorgo.com.br', { x: 300, y: 30, size: 9, font: normal, color: SUAVE });
   }
 
   pdf.setTitle(limpar(dados.nomes.length === 1 ? `Certificado - ${dados.nomes[0]}` : `Certificados - ${dados.evento}`));

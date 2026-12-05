@@ -332,7 +332,11 @@ test('votação: voto por CPF e CNPJ, conferência do registro, apuração secre
   assert.ok(eleitores.every((e) => !('candidato_id' in e) && !('votos' in e) && !('cedula' in e)));
   // Planilha de registros ativos valida Ana e a corretora; Carla é recusada à mão.
   const pl = (await api(`/api/votacoes/${v.id}/validar-planilha?arquivo=susep.csv`, { raw: Buffer.from('Nome;CPF/CNPJ\nAna;529.982.247-25\nCorretora;11.222.333/0001-81\n') })).json;
-  assert.deepEqual(pl, { na_planilha: 2, validados: 2 });
+  // Os dois estão na planilha, mas votaram com o mesmo celular: ficam para conferir um a um.
+  assert.deepEqual(pl, { na_planilha: 2, validados: 0, para_conferir: 2 });
+  for (const e of eleitores.filter((x) => !x.nome.startsWith('Carla'))) {
+    assert.equal((await api(`/api/vot-eleitores/${e.id}/situacao`, { body: { situacao: 'validado' } })).status, 200);
+  }
   const idCarla = eleitores.find((e) => e.nome.startsWith('Carla')).id;
   // Os três votos usaram o mesmo celular, e o da Ana não é o que ela usou nos eventos.
   const eAna = eleitores.find((e) => e.nome.startsWith('Ana'));
@@ -428,7 +432,14 @@ test('usuário de portaria confere e dá entrada, mas não sorteia nem vende', a
   await api('/api/equipe', { body: { nome: 'Recepção Um', email: 'porta@teste.local', senha: 'portaria123', papel: 'portaria' } });
   const adminCookie = cookieSessao;
   await api('/api/login', { body: { email: 'porta@teste.local', senha: 'portaria123' } });
-  assert.equal((await api(`/api/eventos/${aberto.id}/participantes?busca=ana`)).json.length, 1);
+  const lista = (await api(`/api/eventos/${aberto.id}/participantes?busca=ana`)).json;
+  assert.equal(lista.length, 1);
+  // A portaria vê o CPF mascarado na lista e a ficha não traz o link pessoal do convite.
+  assert.equal(lista[0].cpf, undefined);
+  assert.match(lista[0].cpf_mascarado, /^\*\*\*\.\d{3}\.\d{3}-\*\*$/);
+  const ficha = (await api(`/api/participantes/${lista[0].id}`)).json;
+  assert.equal(ficha.participante.token, undefined);
+  assert.equal(ficha.participante.cpf.length, 11); // na ficha, o CPF inteiro para conferir com o documento
   assert.equal((await api(`/api/eventos/${aberto.id}/sorteios`, { body: { publico: 'todos' } })).status, 403);
   assert.equal((await api('/api/associados')).status, 403);
   assert.equal((await api('/api/logout', { method: 'POST' })).status, 200);
@@ -481,4 +492,18 @@ test('perfil: seguradora e parceiro contam à parte das corretoras', async () =>
   const parceiro = lista.find((p) => p.perfil === 'parceiro');
   assert.equal((await api(`/api/participantes/${parceiro.id}/perfil`, { body: { perfil: 'corretor' } })).status, 200);
   assert.equal((await api('/api/resultados?ano=2001')).json.totais.presencas_parceiros, 0);
+});
+
+test('segurança: X-Forwarded-For não escapa do limite de senha; erro por e-mail também conta', async () => {
+  const tentar = (ip, email = 'ninguem@teste.local') => fetch(`${base}/api/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip }, body: JSON.stringify({ email, senha: 'errada' }),
+  }).then((r) => r.status);
+  const respostas = [];
+  for (let i = 0; i < 12; i++) respostas.push(await tentar(`10.9.9.${i}`, `alguem${i}@teste.local`));
+  assert.ok(respostas.includes(429), `sem bloqueio: ${respostas.join(',')}`);
+});
+
+test('segurança: Origin "null" é recusada sem erro 500', async () => {
+  const r = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'null' }, body: '{}' });
+  assert.equal(r.status, 403);
 });

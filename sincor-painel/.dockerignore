@@ -2,3 +2,6 @@ node_modules
 dados
 .env
 backups
+.git
+publicar
+docs

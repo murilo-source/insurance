@@ -3,7 +3,8 @@
 // impedido em um processo não o enxerga em tela nenhuma.
 import express from 'express';
 import crypto from 'node:crypto';
-import { q, tx } from './db.js';
+import { q, travarNumeracao, tx } from './db.js';
+import { emSegundoPlano } from './execucao.js';
 import { Erro, texto, soDigitos, cpfValido, cnpjValido } from './validar.js';
 import { diaEm, agoraLocal } from './datas.js';
 import { avisarUsuario } from './avisos.js';
@@ -104,7 +105,7 @@ const anotar = (req, acao, alvo = null, db = { q }) =>
 // Aviso no celular sem detalhe nenhum: o assunto é sigiloso e aparece na tela bloqueada.
 async function avisarMembros(ids, mensagem, url) {
   for (const m of (await ativos()).filter((x) => x.usuario_id && ids.includes(x.id))) {
-    avisarUsuario(m.usuario_id, { titulo: 'Comitê de Ética', mensagem, url }).catch((e) => console.error('aviso do comitê:', e.message));
+    emSegundoPlano(avisarUsuario(m.usuario_id, { titulo: 'Comitê de Ética', mensagem, url }).catch((e) => console.error('aviso do comitê:', e.message)));
   }
 }
 
@@ -411,6 +412,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     if (origem === 'denuncia' && (!d.reclamante_nome || !d.relato)) throw new Erro(422, 'Reclamação precisa identificar o reclamante e trazer o relato (art. 17).');
     const ano = Number(d.recebido_em.slice(0, 4));
     const novo = await tx(async (db) => {
+      await travarNumeracao(db);
       const [{ seq }] = await db.q('select coalesce(max(seq), 0) + 1 as seq from comite_processos where ano = $1', [ano]);
       const numero = numeroDe('PED', seq, ano);
       const colunas = Object.keys(d);
@@ -473,7 +475,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
       const x = todos.find((t) => t.ativo && t.funcao === funcao && !impedidos.has(t.id));
       return x ? { funcao, funcao_nome: FUNCOES[funcao], nome: x.nome } : null;
     }).filter(Boolean);
-    // O endereço e o e-mail da última notificação valem como sugestão para a próxima.
+    // Das outras notificações só se usa o número do ofício.
     const outras = (await q('select notificacao from comite_processos where notificacao is not null order by id desc')).map((x) => json(x.notificacao, {}));
     const ano = hoje().slice(0, 4);
     const ultimo = Math.max(0, ...outras.map((x) => (String(x.oficio).endsWith(`/${ano}`) ? parseInt(x.oficio, 10) || 0 : 0)));
@@ -481,7 +483,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
       salva, assinam,
       sugestao: {
         oficio: `${String(ultimo + 1).padStart(3, '0')}/${ano}`, data: hoje(), resumo: '', // o resumo vai na carta: é escrito caso a caso
-        entrega: outras[0]?.entrega || ENTREGA_PADRAO, email: outras[0]?.email || '',
+        entrega: ENTREGA_PADRAO, email: '', // endereço e e-mail são do notificado deste processo
       },
     };
   }
@@ -944,6 +946,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     const receita = documento?.length === 14 ? await consultarCnpj(documento).catch(() => null) : null;
     const ano = Number(recebida.slice(0, 4));
     const nova = await tx(async (db) => {
+      await travarNumeracao(db);
       const [{ seq }] = await db.q('select coalesce(max(seq), 0) + 1 as seq from comite_demandas where ano = $1', [ano]);
       const numero = numeroDe('DEM', seq, ano);
       const [d] = await db.q(
@@ -1186,6 +1189,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     if (!d.anexar) throw new Erro(403, 'Você não pode anexar aqui.');
     const a = lerArquivo(req);
     await tx(async (db) => {
+      await travarNumeracao(db);
       const [{ peca }] = d.coluna
         ? await db.q(`select coalesce(max(peca), 0) + 1 as peca from comite_documentos where ${d.coluna} = $1`, [d.id])
         : await db.q(`select coalesce(max(peca), 0) + 1 as peca from comite_documentos where ${GERAL}`);
@@ -1529,6 +1533,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     const arquivo = lerArquivo(req);
     const ano = Number(quando.slice(0, 4));
     const nova = await tx(async (db) => {
+      await travarNumeracao(db);
       const [r] = await db.q(`insert into comite_reunioes (tipo, quando, local, situacao, criado_por) values ($1,$2,$3,'realizada',$4) returning id`, [tipoReuniao, quando, local, req.usuario.id]);
       const [{ seq }] = await db.q('select coalesce(max(seq), 0) + 1 as seq from comite_atas where ano = $1', [ano]);
       const numero = numeroDe('ATA', seq, ano);
@@ -1559,6 +1564,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     for (const c of por('presente')) if (c.funcao !== 'juridico' && !(await impedidoNaReuniao(c.membro_id, r))) assinam.push(c);
     const ano = Number(r.quando.slice(0, 4));
     const nova = await tx(async (db) => {
+      await travarNumeracao(db);
       const [{ seq }] = await db.q('select coalesce(max(seq), 0) + 1 as seq from comite_atas where ano = $1', [ano]);
       const numero = numeroDe('ATA', seq, ano);
       const [a] = await db.q('insert into comite_atas (numero, ano, seq, reuniao_id, texto, criado_por) values ($1,$2,$3,$4,$5,$6) returning id, numero',

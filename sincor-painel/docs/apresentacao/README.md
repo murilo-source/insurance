@@ -1,6 +1,6 @@
 # Apresentação do portal de eventos
 
-PDF de 11 slides, para a diretoria e os parceiros.
+PDF de 13 slides, para a diretoria e os parceiros.
 
 ```sh
 ./gerar.sh
@@ -20,4 +20,4 @@ Precisa de macOS com Google Chrome, Node, Python 3 com Pillow, `pdftoppm` (Poppl
 
 Para mudar só texto ou desenho, com as imagens já geradas: `node gera-pdf.mjs && python3 monta.py`.
 
-Eventos, pessoas e números das telas são fictícios. A leitura facial do slide 6 é um desenho: o recurso está em teste e a entrada oficial é por QR Code.
+Eventos, pessoas e números das telas são fictícios; o retrato do slide 6 é um desenho. `captura-novas.mjs` fotografa a entrada com foto e gera a prestação de contas. A leitura facial saiu da apresentação depois da reunião de 02/12/2026.

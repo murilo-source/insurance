@@ -19,7 +19,7 @@ const MENSAGENS = `
   union all
   select 'whatsapp', m.id, p.evento_id, m.tipo, p.nome, coalesce(m.para, p.telefone),
     case when m.status = 'enviando' then 'pendente' else m.status end, m.erro, m.tentativas,
-    m.criado_em, m.enviado_em, m.texto, null
+    m.criado_em, m.enviado_em, regexp_replace(m.texto, '/i/[A-Za-z0-9_-]+', '/i/…', 'g'), null
   from whats m join participacoes p on p.id = m.participacao_id
   union all
   select 'aviso', a.id, a.evento_id, 'aviso', null, a.enviados || ' aparelho(s)', 'enviado',

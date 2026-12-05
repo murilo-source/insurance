@@ -6,6 +6,7 @@ import { certificadoDe } from './certificado.js';
 import { prestacaoDeContas, listaDeAssinatura } from './prestacao-contas.js';
 import { DIRETORIA } from './diretoria.js';
 import { lembreteDe } from './datas.js';
+import { CERTIFICADOS_POR_PARTE } from './execucao.js';
 import {
   emailLigado, enfileirarAgradecimentos, lerAgradecimento, montarEmail, exemploParaPrevia, enviarEmailTeste, ANEXO_MAXIMO,
 } from './email.js';
@@ -86,7 +87,7 @@ export function rotasPosEvento(app, { admin, comunicacao = admin, eventoPorId, l
       [ev.id],
     );
     res.json({
-      ligado: emailLigado(), anexo_maximo: ANEXO_MAXIMO, diretoria: DIRETORIA,
+      ligado: emailLigado(), anexo_maximo: ANEXO_MAXIMO, diretoria: DIRETORIA, certificados_por_parte: CERTIFICADOS_POR_PARTE,
       config: lerAgradecimento(ev.agradecimento), materiais: await listar(ev.id), ...c,
     });
   });
@@ -136,16 +137,29 @@ export function rotasPosEvento(app, { admin, comunicacao = admin, eventoPorId, l
   app.get('/api/eventos/:id/certificados.pdf', admin, async (req, res) => {
     const ev = await eventoPorId(req.params.id);
     const presentes = await q(
-      `select nome from participacoes where evento_id = $1 and status = 'ativo' and checkin_em is not null order by nome`,
+      `select nome from participacoes where evento_id = $1 and status = 'ativo' and checkin_em is not null order by nome, id`,
       [ev.id],
     );
     if (!presentes.length) throw new Erro(409, 'Ainda não há presença confirmada neste evento.');
-    enviarPdf(res, await certificadoDe(ev.id, presentes.map((p) => p.nome)), `certificados-${ev.slug}`);
+    let nomes = presentes.map((p) => p.nome);
+    let sufixo = '';
+    if (CERTIFICADOS_POR_PARTE && nomes.length > CERTIFICADOS_POR_PARTE) {
+      const partes = Math.ceil(nomes.length / CERTIFICADOS_POR_PARTE);
+      const parte = Number(req.query.parte);
+      if (!Number.isInteger(parte) || parte < 1 || parte > partes) throw new Erro(422, `São ${nomes.length} presentes: baixe os certificados em ${partes} partes.`);
+      nomes = nomes.slice((parte - 1) * CERTIFICADOS_POR_PARTE, parte * CERTIFICADOS_POR_PARTE);
+      sufixo = `-parte-${parte}-de-${partes}`;
+    }
+    enviarPdf(res, await certificadoDe(ev.id, nomes), `certificados-${ev.slug}${sufixo}`);
   });
   // Tudo o que a prestação de contas do evento pede, num arquivo só.
   app.get('/api/eventos/:id/prestacao-contas.pdf', admin, async (req, res) => {
     const ev = await eventoPorId(req.params.id);
-    const pdf = await prestacaoDeContas(ev.id, { geradoPor: req.usuario.nome, comCertificados: req.query.certificados === '1' });
+    const comCertificados = req.query.certificados === '1';
+    if (comCertificados && CERTIFICADOS_POR_PARTE && ev.presentes > CERTIFICADOS_POR_PARTE) {
+      throw new Erro(422, `Com mais de ${CERTIFICADOS_POR_PARTE} presentes, gere sem os certificados e baixe-os em partes.`);
+    }
+    const pdf = await prestacaoDeContas(ev.id, { geradoPor: req.usuario.nome, comCertificados });
     res.set('Cache-Control', 'no-store'); // tem nome e CPF
     enviarPdf(res, pdf, `prestacao-de-contas-${ev.slug}`);
   });

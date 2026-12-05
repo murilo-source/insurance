@@ -9,6 +9,7 @@ process.env.EMAIL_AUTOMATICO = '0';
 process.env.WHATS_AUTOMATICO = '0';
 process.env.ADMIN_EMAIL = 'admin@teste.local';
 process.env.ADMIN_SENHA = 'senha-de-teste';
+process.env.TRUST_PROXY = '1'; // os testes simulam aparelhos diferentes pelo X-Forwarded-For
 const { subir } = await import('./server.js');
 const { q } = await import('./db.js');
 const { diaEm, somarDia } = await import('./datas.js');

@@ -25,6 +25,7 @@ export const GLIFO = {
   emails: glifo('<rect x="3" y="5.500" width="18" height="13" rx="2.500"/><path d="M3.500 7.500l8.500 6 8.500-6"/>'),
   whatsapp: glifo('<path d="M4 20l1.200-4A8 8 0 1 1 8.300 18.900z"/><path d="M9.200 9.200c.3 2.700 2.900 5.300 5.600 5.600l1.100-1.300-2-1-.9.6c-.8-.4-1.600-1.200-2-2l.6-.9-1-2z"/>'),
   'comite-membros': glifo('<circle cx="9" cy="9" r="3.500"/><path d="M2.500 19.500c.8-3.200 3.300-4.800 6.500-4.800s5.700 1.600 6.500 4.800"/><path d="M17 8v6M14 11h6"/>'),
+  publicacoes: glifo('<rect x="3.500" y="4.500" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.700"/><path d="M5 17.500l4.500-4.200 3 2.700 3-3 4 4"/>'),
   mais: glifo('<circle cx="5.500" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="18.500" cy="12" r="1.500"/>'),
 };
 
@@ -38,7 +39,10 @@ export const GRUPOS = [
 // A portaria vê só o que usa.
 const PORTARIA = [{ titulo: 'Dia a dia', itens: [['eventos', 'Eventos', true], ['visitas', 'Visitas', true]] }];
 // Terceiro módulo: e-mails e WhatsApp dos dois lados (eventos e Comitê). Quem entra é o administrador ou quem ele marcou na Equipe.
-const COMUNICACAO = [{ titulo: 'Mensagens', itens: [['comunicacao', 'E-mails', true], ['filiacao', 'Filiação', true], ['whatsapp', 'WhatsApp', true]] }];
+const COMUNICACAO = [
+  { titulo: 'Mensagens', itens: [['comunicacao', 'E-mails', true], ['filiacao', 'Filiação', true], ['whatsapp', 'WhatsApp', true]] },
+  { titulo: 'Site', itens: [['publicacoes', 'Publicações', true]] },
+];
 const COMITE = [
   { titulo: 'Dia a dia', itens: [['comite', 'Painel', true], ['processos', 'Processos', true], ['demandas', 'Demandas'], ['agenda', 'Agenda', true], ['atas', 'Atas', true]] },
   { titulo: 'Cadastros', itens: [['comite-documentos', 'Documentos'], ['comite-membros', 'Membros']] },

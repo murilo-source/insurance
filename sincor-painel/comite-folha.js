@@ -1,11 +1,8 @@
 // A folha dos documentos do Comitê no padrão ABNT: A4, margens de 3 cm (esquerda e topo) e 2 cm (direita e pé),
 // fonte Times 12, entrelinha 1,5, recuo de 1,25 cm no parágrafo, texto justificado e página numerada no alto à direita.
+import { lerArquivo } from './arquivos.js';
 import { PDFDocument, StandardFonts, rgb, degrees, setWordSpacing } from 'pdf-lib';
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const RAIZ = path.dirname(fileURLToPath(import.meta.url));
 export const AZUL = rgb(0, 0.18, 0.365);
 export const OURO = rgb(0.827, 0.663, 0.31);
 export const TINTA = rgb(0.08, 0.125, 0.18);
@@ -76,7 +73,7 @@ export async function folhasDoComite(numero, { marca, marcaCorpo = 46, cabecalho
   };
   const { normal, forte, sem, semForte } = fontes;
   // O logo do sindicato é branco e dourado: vai sobre uma faixa azul, dentro da margem de cima.
-  const logo = await pdf.embedPng(await readFile(path.join(RAIZ, 'public/marca/sincor-go.png')));
+  const logo = await pdf.embedPng(await lerArquivo('public/marca/sincor-go.png'));
 
   const f = { pdf, ...fontes, pagina: null, y: 0 };
   f.nova = () => {

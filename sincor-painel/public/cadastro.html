@@ -152,8 +152,8 @@ const miolo = $('#miolo');
 const aviso = $('#aviso');
 const mostrar = (msg) => { aviso.textContent = msg; aviso.hidden = false; aviso.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
 const limpar = () => { aviso.hidden = true; };
-const guardar = (t) => { try { t ? localStorage.setItem('sincor-cadastro', t) : localStorage.removeItem('sincor-cadastro'); } catch { /* sem armazenamento: o link do pedido continua valendo */ } };
-const lembrado = () => { try { return localStorage.getItem('sincor-cadastro'); } catch { return null; } };
+const guardar = (t) => { try { t ? sessionStorage.setItem('sincor-cadastro', t) : sessionStorage.removeItem('sincor-cadastro'); } catch { /* sem armazenamento: o link do pedido continua valendo */ } };
+const lembrado = () => { try { return sessionStorage.getItem('sincor-cadastro'); } catch { return null; } };
 
 let token = decodeURIComponent(location.pathname.split('/')[2] || '');
 let pedido = null;
@@ -521,10 +521,10 @@ function telaEstado() {
     ${pedido.pendencia ? `<div class="nota pendencia-texto"><b>Pendência de documentos</b><br>${esc(pedido.pendencia.texto)}</div><button class="cta" type="button" id="resolver-pendencia"><span>Enviar os documentos pedidos</span>${ilha()}</button>` : ''}
     <div class="acoes-fim">
       ${pedido.pacote ? `<a class="cta suave" href="/api/publico/cadastro/${encodeURIComponent(token)}/pacote.pdf" target="_blank" rel="noopener" download="Formulario-preenchido.pdf"><span>Baixar cópia do formulário preenchido</span>${ilha()}</a>` : ''}
-      <a class="cta suave" href="https://www.sincorgo.com/outrosbenef%C3%ADcios" rel="noopener"><span>Conhecer os benefícios do sindicato</span>${ilha()}</a>
+      <a class="cta suave" href="https://www.sincorgo.com.br/#beneficios" rel="noopener"><span>Conhecer os benefícios do sindicato</span>${ilha()}</a>
     </div>
     <div class="guarde" style="margin-top:22px">Para acompanhar, guarde este endereço: <b>${esc(location.origin)}/cadastro/${esc(token)}</b></div>
-    <div class="saidas"><a class="link" href="https://www.sincorgo.com" rel="noopener">Ir para o site do Sincor-GO</a><button class="link" type="button" id="outro-cadastro">Fazer outro cadastro</button></div></div>`;
+    <div class="saidas"><a class="link" href="https://www.sincorgo.com.br" rel="noopener">Ir para o site do Sincor-GO</a><button class="link" type="button" id="outro-cadastro">Fazer outro cadastro</button></div></div>`;
   $('#outro-cadastro').addEventListener('click', () => {
     clearInterval(vigia); guardar(null); token = null; pedido = null; tipoEscolhido = null;
     history.replaceState(null, '', '/cadastro'); limpar(); telaEscolha(); window.scrollTo({ top: 0, behavior: 'smooth' });

@@ -1,6 +1,8 @@
 // Assinatura das atas do Comitê pelo Autentique: envia o PDF, acompanha quem assinou e guarda o arquivo assinado.
 // Convive com a assinatura pelo portal (senha): a secretaria escolhe o modo ao enviar a ata.
-import { q, tx } from './db.js';
+import { q, travarNumeracao, tx } from './db.js';
+import { emSegundoPlano } from './execucao.js';
+import { agendar } from './tarefas.js';
 import { Erro } from './validar.js';
 import { desenharAta } from './comite-ata.js';
 import {
@@ -105,6 +107,7 @@ export function ligarAutentique(app, { membro, limite, ataDe, signatariosDe, ati
       }
       const sha = (await import('node:crypto')).createHash('sha256').update(arquivo).digest('hex');
       const fechou = await tx(async (db) => {
+        await travarNumeracao(db);
         const [feito] = await db.q(`update comite_atas set situacao = 'assinada' where id = $1 and situacao = 'assinatura' returning id`, [a.id]);
         if (!feito) return false;
         const [{ peca }] = await db.q('select coalesce(max(peca), 0) + 1 as peca from comite_documentos where ata_id = $1', [a.id]);
@@ -164,9 +167,9 @@ export function ligarAutentique(app, { membro, limite, ataDe, signatariosDe, ati
     const dados = req.body?.event?.data || {};
     const documento = dados.object === 'signature' ? dados.document : dados.id;
     if (typeof documento !== 'string') return;
-    q('select id from comite_atas where autentique_id = $1', [documento])
+    emSegundoPlano(q('select id from comite_atas where autentique_id = $1', [documento])
       .then(([a]) => (a ? sincronizar(a.id) : Promise.all(outros.map((f) => f(documento)))))
-      .catch((e) => console.error('webhook do Autentique:', e.message));
+      .catch((e) => console.error('webhook do Autentique:', e.message)));
   });
 
   // Varredura: o plano B do webhook. Só consulta atas que estão esperando assinatura pelo Autentique.
@@ -176,7 +179,7 @@ export function ligarAutentique(app, { membro, limite, ataDe, signatariosDe, ati
       await sincronizar(a.id).catch((e) => console.error('varredura do Autentique:', e.message));
     }
   };
-  setInterval(() => varrer().catch(() => {}), VARREDURA_MS).unref();
+  agendar('atas-assinaturas', VARREDURA_MS, varrer);
 
   return { enviar, cancelar, limparDaAta, sincronizar, tambemAvisar: (f) => outros.push(f) };
 }

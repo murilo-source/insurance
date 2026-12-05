@@ -7,6 +7,8 @@
 // reduzem o risco de bloqueio do número, mas não o eliminam.
 import crypto from 'node:crypto';
 import { q } from './db.js';
+import { MODO_FUNCAO } from './execucao.js';
+import { agendar, comTrava } from './tarefas.js';
 import { Erro, soDigitos } from './validar.js';
 import { FUSO, diaEm, horaEm, quandoPorExtenso, proximidadeDe, jaComecou } from './datas.js';
 import { lembretesDevidos } from './lembretes.js';
@@ -150,12 +152,11 @@ async function ler() {
   return { ativo: false, proximo: 0, ...(l ? JSON.parse(l.valor) : {}) };
 }
 async function gravar(mudanca) {
-  const novo = { ...(await ler()), ...mudanca };
-  await q(
-    `insert into config (chave, valor) values ('whatsapp', $1) on conflict (chave) do update set valor = excluded.valor`,
-    [JSON.stringify(novo)],
+  const [l] = await q(
+    `insert into config (chave, valor) values ('whatsapp', $1) on conflict (chave) do update set valor = (config.valor::jsonb || excluded.valor::jsonb)::text returning valor`,
+    [JSON.stringify(mudanca)],
   );
-  return novo;
+  return { ativo: false, proximo: 0, ...JSON.parse(l.valor) };
 }
 export async function ligarEnvio(ativo) {
   if (ativo) {
@@ -203,16 +204,15 @@ export async function enfileirarWhats(participacaoId, tipo = 'confirmacao', ocas
 // No dia e hora marcados no evento, põe na fila o lembrete de quem se inscreveu até ali e ainda não chegou.
 export async function enfileirarLembretesWhats(agora = new Date()) {
   if (!whatsConfigurado()) return 0;
-  let novos = 0;
-  for (const p of await lembretesDevidos(agora)) {
-    if (!p.telefone || p.checkin_em) continue;
-    const r = await q(
-      `insert into whats (participacao_id, tipo, chave) values ($1, 'lembrete', $2) on conflict (chave) do nothing returning id`,
-      [p.id, `lembrete:${p.id}:${marca(p.token)}:${p.dia}`],
-    );
-    novos += r.length;
-  }
-  return novos;
+  const devidos = (await lembretesDevidos(agora)).filter((p) => p.telefone && !p.checkin_em);
+  if (!devidos.length) return 0;
+  const r = await q(
+    `insert into whats (participacao_id, tipo, chave)
+     select id, 'lembrete', chave from unnest($1::int[], $2::text[]) as x(id, chave)
+     on conflict (chave) do nothing returning id`,
+    [devidos.map((p) => p.id), devidos.map((p) => `lembrete:${p.id}:${marca(p.token)}:${p.dia}`)],
+  );
+  return r.length;
 }
 
 const mudar = (id, status, erro = null, esperaSeg = 0, contar = 0) =>
@@ -223,84 +223,85 @@ const mudar = (id, status, erro = null, esperaSeg = 0, contar = 0) =>
     [id, status, erro && String(erro).slice(0, 300), String(esperaSeg), contar],
   );
 
-let rodando = false;
 // Envia no máximo UMA mensagem por chamada, respeitando intervalo, janela e limite do dia.
-export async function passoDaFila({ agora = new Date(), sorteio = () => crypto.randomInt(16) } = {}) {
-  if (rodando) return 'ocupado';
-  rodando = true;
-  try {
-    if (!whatsConfigurado() || !site()) return 'nao_configurado';
-    const cfg = await ler();
-    if (!cfg.ativo) return 'pausado';
-    if (agora.getTime() < cfg.proximo) return 'esperando';
-    const [de, ate] = janela();
-    if (horaEm(agora) < de || horaEm(agora) >= ate) return 'fora_do_horario';
-    const [{ n }] = await q(
-      `select count(*)::int as n from whats where status = 'enviado' and (enviado_em at time zone '${FUSO}')::date = $1::date`,
-      [diaEm(agora)],
+export async function passoDaFila(opcoes = {}) {
+  return comTrava('whats', 120, 'ocupado', () => passada(opcoes));
+}
+
+async function passada({ agora = new Date(), sorteio = () => crypto.randomInt(16) }) {
+  // Com a trava na mão ninguém mais está enviando: o que ficou "enviando" é de uma passada que morreu.
+  if (MODO_FUNCAO) await marcarInterrompidas();
+  if (!whatsConfigurado() || !site()) return 'nao_configurado';
+  const cfg = await ler();
+  if (!cfg.ativo) return 'pausado';
+  if (agora.getTime() < cfg.proximo) return 'esperando';
+  const [de, ate] = janela();
+  if (horaEm(agora) < de || horaEm(agora) >= ate) return 'fora_do_horario';
+  const [{ n }] = await q(
+    `select count(*)::int as n from whats where status = 'enviado' and (enviado_em at time zone '${FUSO}')::date = $1::date`,
+    [diaEm(agora)],
+  );
+  if (n >= limiteDia()) return 'limite_do_dia';
+
+  // Descarta o que perdeu o sentido antes de escolher a próxima.
+  let item;
+  let d;
+  for (;;) {
+    [item] = await q(
+      `select *, (criado_em < now() - interval '48 hours') as velho from whats
+       where status = 'pendente' and proxima_em <= now() order by (tipo = 'lembrete') desc, id limit 1`,
     );
-    if (n >= limiteDia()) return 'limite_do_dia';
+    if (!item) return 'fila_vazia';
+    [d] = await q(
+      `select p.nome, p.telefone, p.token, p.status, p.checkin_em, p.promovido_em, (p.foto is not null) as tem_foto,
+         e.nome as ev_nome, e.quando as ev_quando, e.local as ev_local, e.tipo as ev_tipo
+       from participacoes p join eventos e on e.id = p.evento_id where p.id = $1`,
+      [item.participacao_id],
+    );
+    const dia = String(d?.ev_quando || '').slice(0, 10);
+    const comecou = item.tipo === 'lembrete' && (jaComecou(d?.ev_quando, agora) || d?.checkin_em);
+    const fora = d?.status === 'cancelado' || (d?.status === 'espera' && item.tipo !== 'confirmacao');
+    const inutil = !d?.telefone || fora || (dia && dia < diaEm(agora)) || comecou
+      || (item.tipo === 'confirmacao' && item.velho);
+    if (!inutil) break;
+    const motivo = !d?.telefone ? 'Sem celular cadastrado'
+      : fora ? 'Inscrição cancelada ou repassada'
+      : item.tipo === 'lembrete' && d.checkin_em ? 'Já tinha confirmado presença'
+      : item.tipo === 'confirmacao' && item.velho ? 'Passou de 48 horas na fila' : 'O evento já tinha começado';
+    await mudar(item.id, 'descartado', motivo);
+  }
 
-    // Descarta o que perdeu o sentido antes de escolher a próxima.
-    let item;
-    let d;
-    for (;;) {
-      [item] = await q(
-        `select *, (criado_em < now() - interval '48 hours') as velho from whats
-         where status = 'pendente' and proxima_em <= now() order by (tipo = 'lembrete') desc, id limit 1`,
-      );
-      if (!item) return 'fila_vazia';
-      [d] = await q(
-        `select p.nome, p.telefone, p.token, p.status, p.checkin_em, p.promovido_em, (p.foto is not null) as tem_foto,
-           e.nome as ev_nome, e.quando as ev_quando, e.local as ev_local, e.tipo as ev_tipo
-         from participacoes p join eventos e on e.id = p.evento_id where p.id = $1`,
-        [item.participacao_id],
-      );
-      const dia = String(d?.ev_quando || '').slice(0, 10);
-      const comecou = item.tipo === 'lembrete' && (jaComecou(d?.ev_quando, agora) || d?.checkin_em);
-      const fora = d?.status === 'cancelado' || (d?.status === 'espera' && item.tipo !== 'confirmacao');
-      const inutil = !d?.telefone || fora || (dia && dia < diaEm(agora)) || comecou
-        || (item.tipo === 'confirmacao' && item.velho);
-      if (!inutil) break;
-      const motivo = !d?.telefone ? 'Sem celular cadastrado'
-        : fora ? 'Inscrição cancelada ou repassada'
-        : item.tipo === 'lembrete' && d.checkin_em ? 'Já tinha confirmado presença'
-        : item.tipo === 'confirmacao' && item.velho ? 'Passou de 48 horas na fila' : 'O evento já tinha começado';
-      await mudar(item.id, 'descartado', motivo);
-    }
-
-    const { estado, detalhe } = await estadoConexao();
-    if (estado !== 'open') {
-      await gravar({ proximo: agora.getTime() + 60_000 });
-      return `desconectado${detalhe ? `: ${detalhe}` : ''}`;
-    }
-    // O próximo horário é gravado antes do envio: nem um reinício do servidor solta duas seguidas.
-    await gravar({ proximo: agora.getTime() + (intervaloSeg() + sorteio()) * 1000 });
-    const numero = numeroBr(d.telefone);
-    const mensagem = textoMensagem(item.tipo, d, site(), agora);
-    await q('update whats set para = $2, texto = $3 where id = $1', [item.id, numero, mensagem]);
-    await mudar(item.id, 'enviando');
-    try {
-      await enviarTexto(numero, mensagem);
-      await mudar(item.id, 'enviado');
-      return 'enviado';
-    } catch (e) {
-      if (e.status === 401 || e.status === 403) await mudar(item.id, 'pendente', e.message, 900);
-      else if ((e.status >= 500 || e.status === 429) && item.tentativas + 1 < MAX_TENTATIVAS) await mudar(item.id, 'pendente', e.message, 300, 1);
-      // Sem resposta do servidor não dá para saber se saiu: não repete, para não mandar em dobro.
-      else await mudar(item.id, 'erro', e.status ? e.message : `Sem confirmação do envio (${e.message}). Não foi repetida.`, 0, 1);
-      return 'falhou';
-    }
-  } finally {
-    rodando = false;
+  const { estado, detalhe } = await estadoConexao();
+  if (estado !== 'open') {
+    await gravar({ proximo: agora.getTime() + 60_000 });
+    return `desconectado${detalhe ? `: ${detalhe}` : ''}`;
+  }
+  // O próximo horário é gravado antes do envio: nem um reinício do servidor solta duas seguidas.
+  await gravar({ proximo: agora.getTime() + (intervaloSeg() + sorteio()) * 1000 });
+  const numero = numeroBr(d.telefone);
+  const mensagem = textoMensagem(item.tipo, d, site(), agora);
+  await q('update whats set para = $2, texto = $3 where id = $1', [item.id, numero, mensagem]);
+  await mudar(item.id, 'enviando');
+  try {
+    await enviarTexto(numero, mensagem);
+    await mudar(item.id, 'enviado');
+    return 'enviado';
+  } catch (e) {
+    if (e.status === 401 || e.status === 403) await mudar(item.id, 'pendente', e.message, 900);
+    else if ((e.status >= 500 || e.status === 429) && item.tentativas + 1 < MAX_TENTATIVAS) await mudar(item.id, 'pendente', e.message, 300, 1);
+    // Sem resposta do servidor não dá para saber se saiu: não repete, para não mandar em dobro.
+    else await mudar(item.id, 'erro', e.status ? e.message : `Sem confirmação do envio (${e.message}). Não foi repetida.`, 0, 1);
+    return 'falhou';
   }
 }
 
+const marcarInterrompidas = () =>
+  q(`update whats set status = 'erro', erro = 'O servidor reiniciou durante o envio. Não foi repetida.' where status = 'enviando'`);
+
 export async function iniciarWhats() {
   // Mensagem que ficou "enviando" quando o servidor parou: não se sabe se saiu.
-  await q(`update whats set status = 'erro', erro = 'O servidor reiniciou durante o envio. Não foi repetida.' where status = 'enviando'`);
+  if (!MODO_FUNCAO) await marcarInterrompidas();
   if (process.env.WHATS_AUTOMATICO === '0') return;
-  const registrar = (e) => console.error('whatsapp:', e.message);
-  setInterval(() => enfileirarLembretesWhats().catch(registrar), 60_000).unref();
-  setInterval(() => passoDaFila().catch(registrar), 5_000).unref();
+  agendar('whatsapp-lembretes', 60_000, () => enfileirarLembretesWhats());
+  agendar('whatsapp', 5_000, () => passoDaFila());
 }

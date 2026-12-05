@@ -1,6 +1,6 @@
 # Apresentação do Comitê de Ética
 
-PDF de 10 slides sobre o módulo do Comitê.
+PDF de 11 slides sobre o módulo do Comitê.
 
 ```sh
 ./gerar.sh

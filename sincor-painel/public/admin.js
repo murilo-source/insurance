@@ -1,5 +1,6 @@
 import { api, esc, $, fmtCpf, fmtDoc, fmtTel, fmtQuando, fmtHora, mascaras, dadosForm, contraste, registrarApp, temAvisos, iphoneSemAvisos, assinaturaAtual, ativarAvisos } from '/comum.js';
 import { telaComunicacao, cabecalhoComunicacao, previaDeEmail } from '/comunicacao.js';
+import { telaPublicacoes } from '/publicacoes.js';
 import { telaInicio, telaResultados, telaPessoas } from '/resultados.js';
 import { abaProgramacao, abaAvaliacoes, abaFinanceiro } from '/evento-extras.js';
 import { telaVisitas } from '/visitas.js';
@@ -110,7 +111,7 @@ function telaPortal() {
     (p.admin || p.portaria) && { id: 'eventos', href: p.admin ? '#/inicio' : '#/eventos', icone: GLIFO.eventos, nome: 'Eventos',
       texto: p.admin ? 'Inscrições, portaria, sorteios, votações e resultados' : 'Portaria e visitas à sede' },
     p.comunicacao && { id: 'comunicacao', href: '#/comunicacao', icone: GLIFO.comunicacao, nome: 'Comunicação',
-      texto: 'E-mails e WhatsApp dos eventos e da filiação' },
+      texto: 'E-mails, WhatsApp e publicações do site' },
     (p.comite || p.montar) && { id: 'comite', href: p.comite ? '#/comite' : '#/comite-membros', icone: GLIFO.comite, nome: 'Comitê de Ética',
       texto: p.comite ? 'Processos, demandas, agenda, atas e documentos' : 'Liberar o acesso dos membros' },
   ].filter(Boolean);
@@ -556,11 +557,13 @@ async function abaPosEvento(ev) {
   const total = d.materiais.reduce((s, m) => s + m.tamanho, 0);
   const presentes = d.presentes_com_email + d.presentes_sem_email;
   const aEnviar = d.a_enviar + d.erros;
+  // Evento grande no servidor em nuvem: os certificados saem em partes.
+  const partes = d.certificados_por_parte && presentes > d.certificados_por_parte ? Math.ceil(presentes / d.certificados_por_parte) : 0;
   aba.innerHTML = `
     <div class="cartao">
       <h2>Prestação de contas</h2>
-      <p class="suave">Um PDF com a lista de presença (nome e CPF), a avaliação e os certificados.</p>
-      <label class="marcar"><input type="checkbox" id="com-certificados"><span>Anexar os certificados</span></label>
+      <p class="suave">Um PDF com a lista de presença (nome e CPF)${partes ? ' e a avaliação' : ', a avaliação e os certificados'}.</p>
+      ${partes ? '' : '<label class="marcar"><input type="checkbox" id="com-certificados"><span>Anexar os certificados</span></label>'}
       <button class="botao" type="button" data-pdf="prestacao-contas.pdf" ${presentes ? '' : 'disabled'}>Gerar PDF</button>
       ${presentes ? '' : '<p class="pequeno suave" style="margin-bottom:0">Disponível depois da primeira presença confirmada.</p>'}
     </div>
@@ -599,7 +602,9 @@ async function abaPosEvento(ev) {
           </fieldset>`).join('')}
         <div class="linha">
           <button class="botao claro" type="button" data-pdf="certificado-previa">Ver modelo em PDF</button>
-          <button class="botao claro" type="button" data-pdf="certificados.pdf" ${presentes ? '' : 'disabled'}>Gerar PDF dos ${presentes} presente(s)</button>
+          ${partes
+            ? Array.from({ length: partes }, (_, i) => `<button class="botao claro" type="button" data-pdf="certificados.pdf?parte=${i + 1}">Certificados ${i + 1} de ${partes}</button>`).join('')
+            : `<button class="botao claro" type="button" data-pdf="certificados.pdf" ${presentes ? '' : 'disabled'}>Gerar PDF dos ${presentes} presente(s)</button>`}
         </div>
       </div>
       <div class="cartao">
@@ -631,7 +636,7 @@ async function abaPosEvento(ev) {
   // PDF: salva o que está na tela e abre em outra guia (a guia é aberta no próprio toque).
   aba.querySelectorAll('[data-pdf]').forEach((b) => b.addEventListener('click', async () => {
     const guia = window.open('', '_blank');
-    const anexos = b.dataset.pdf === 'prestacao-contas.pdf' && $('#com-certificados').checked ? '?certificados=1' : '';
+    const anexos = b.dataset.pdf === 'prestacao-contas.pdf' && $('#com-certificados')?.checked ? '?certificados=1' : '';
     const endereco = `/api/eventos/${ev.id}/${b.dataset.pdf}${anexos}`;
     try { await salvar(); if (guia) guia.location = endereco; else location.href = endereco; } catch (x) { guia?.close(); erro(x); }
   }));
@@ -1530,7 +1535,7 @@ async function telaEquipe() {
     <div class="cartao rolagem" style="padding:6px 10px"><table>
       <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Comunicação</th><th></th></tr></thead>
       <tbody>${lista.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${{ admin: 'Administrador', portaria: 'Portaria', comite: 'Comitê de Ética' }[u.papel]}</td>
-        <td>${u.papel === 'admin' ? '<span class="suave pequeno">sempre</span>' : `<label class="interruptor" title="Libera o módulo Comunicação para este usuário"><input type="checkbox" data-comunicacao="${u.id}" ${u.comunicacao ? 'checked' : ''}><span class="trilho"></span></label>`}</td>
+        <td>${u.papel === 'admin' ? '<span class="suave pequeno">sempre</span>' : `<label class="interruptor" title="Libera o módulo Comunicação (e-mails, WhatsApp e publicações no site) para este usuário"><input type="checkbox" data-comunicacao="${u.id}" ${u.comunicacao ? 'checked' : ''}><span class="trilho"></span></label>`}</td>
         <td style="text-align:right">${u.id === eu.id ? '<span class="suave pequeno">você</span>' : `<button class="botao claro mini" data-id="${u.id}" data-ativo="${u.ativo}">${u.ativo ? 'Desativar' : 'Reativar'}</button>`}</td></tr>`).join('')}</tbody>
     </table></div>
     <form class="cartao" id="f-equipe">
@@ -1567,7 +1572,7 @@ async function telaEquipe() {
 // ---------- Navegação ----------
 // Telas que acendem o item de outra no menu.
 const PAI = { evento: 'eventos', votacao: 'votacoes', pessoas: 'resultados', processo: 'processos', demanda: 'demandas', reuniao: 'agenda', ata: 'atas' };
-const DO_COMUNICACAO = ['comunicacao', 'filiacao', 'whatsapp'];
+const DO_COMUNICACAO = ['comunicacao', 'filiacao', 'whatsapp', 'publicacoes'];
 const DO_COMITE = ['comite', 'processos', 'processo', 'demandas', 'demanda', 'agenda', 'reuniao', 'atas', 'ata', 'cadastros', 'cadastro', 'comite-documentos', 'comite-membros'];
 
 async function rota() {
@@ -1577,7 +1582,7 @@ async function rota() {
     portal: telaPortal, 'comite-mais': () => { tela.innerHTML = paginaMais(); },
     inicio: () => telaInicio(tela, eu).then(() => cartaoAvisos().catch(() => {})),
     eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id),
-    associados: telaAssociados, parceiros: telaParceiros, comunicacao: () => telaComunicacao(tela, id, ...resto), filiacao: () => telaComunicacao(tela, 'filiacao'), whatsapp: telaWhatsApp,
+    associados: telaAssociados, parceiros: telaParceiros, comunicacao: () => telaComunicacao(tela, id, ...resto), filiacao: () => telaComunicacao(tela, 'filiacao'), whatsapp: telaWhatsApp, publicacoes: () => telaPublicacoes(tela),
     resultados: () => telaResultados(tela, id), pessoas: () => telaPessoas(tela), equipe: telaEquipe, mais: () => { tela.innerHTML = paginaMais(); },
     visitas: () => telaVisitas(tela, ehAdmin()),
     comite: telaComite, processos: telaProcessos, processo: () => telaProcesso(id), demandas: telaDemandas, demanda: () => telaDemanda(id),

@@ -43,7 +43,7 @@ function capa(r) {
           <div class="periodo">${Number(r.ano) < new Date().getFullYear() ? 'Ano completo' : `Posição em ${hoje}`}</div>
           ${exemplo ? '<div class="marca-exemplo">Exemplo com dados fictícios</div>' : ''}
           <div class="tres">${tres.map(([v, rotulo]) => `<div><b>${v}</b><span>${rotulo}</span></div>`).join('')}</div>
-          <div class="assina"><span>Sindicato dos Corretores de Seguros de Goiás<br>www.sincorgo.com</span>
+          <div class="assina"><span>Sindicato dos Corretores de Seguros de Goiás<br>www.sincorgo.com.br</span>
             <span style="text-align:right">${esc(r.presidente.nome)}<br>${esc(r.presidente.cargo)}</span></div>
         </div>
       </div>

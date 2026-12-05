@@ -68,7 +68,7 @@ async function disparar(linhas, { titulo, mensagem, url }) {
   const { publicKey, privateKey } = await chavesAvisos();
   const site = process.env.URL_PUBLICA;
   const opcoes = {
-    vapidDetails: { subject: site?.startsWith('https://') ? site : 'https://www.sincorgo.com', publicKey, privateKey },
+    vapidDetails: { subject: site?.startsWith('https://') ? site : 'https://www.sincorgo.com.br', publicKey, privateKey },
     TTL: 6 * 3600,
     timeout: 10_000,
   };

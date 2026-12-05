@@ -568,14 +568,22 @@ test('pós-evento: material, certificado e agradecimento só para quem esteve pr
 });
 
 test('cópia de segurança: exporta e restaura em banco vazio', async () => {
+  // Tabela sem coluna de número e a marca da versão do banco também passam pela cópia.
+  await q(`insert into cadastro_comunicacao (tipo, assunto) values ('teste-copia', 'Assunto de teste') on conflict (tipo) do nothing`);
+  await q(`insert into config (chave, valor) values ('esquema', 'marca-do-destino') on conflict (chave) do update set valor = excluded.valor`);
   const copia = JSON.parse(JSON.stringify(await exportar()));
+  assert.ok(!(copia.tabelas.config || []).some((c) => c.chave === 'esquema'), 'a marca do banco não vai na cópia');
+  // Cópia de versão anterior: sem uma coluna que hoje é obrigatória com valor padrão.
+  for (const l of copia.tabelas.cadastro_comunicacao || []) delete l.atualizado_em;
   const contar = async () => Object.fromEntries(await Promise.all(['usuarios', 'eventos', 'participacoes', 'parceiros', 'materiais', 'emails', 'visitas', 'avaliacoes', 'lancamentos', 'palestras', 'exclusoes']
     .map(async (t) => [t, (await q(`select count(*)::int as n from ${t}`))[0].n])));
   const antes = await contar();
   await assert.rejects(() => importar(copia), /não está vazio/);
-  for (const t of ['exclusoes', 'visitas', 'avaliacoes', 'lancamentos', 'palestras', 'whats', 'emails', 'materiais', 'push_assinaturas', 'vot_contestacoes', 'votacoes', 'sorteios', 'transferencias', 'participacoes', 'eventos', 'associados', 'sessoes', 'usuarios']) await q(`delete from ${t}`);
+  for (const t of ['exclusoes', 'visitas', 'avaliacoes', 'lancamentos', 'palestras', 'whats', 'emails', 'materiais', 'push_assinaturas', 'vot_contestacoes', 'votacoes', 'sorteios', 'transferencias', 'participacoes', 'eventos', 'associados', 'sessoes', 'usuarios', 'cadastro_comunicacao']) await q(`delete from ${t}`);
   await importar(copia);
   assert.deepEqual(await contar(), antes);
+  assert.equal((await q(`select assunto from cadastro_comunicacao where tipo = 'teste-copia'`))[0]?.assunto, 'Assunto de teste');
+  assert.equal((await q(`select valor from config where chave = 'esquema'`))[0]?.valor, 'marca-do-destino');
   const [m] = await q('select conteudo from materiais limit 1');
   assert.equal(Buffer.from(m.conteudo).toString(), '%PDF-1.4 material de teste');
   // A numeração continua de onde parou.

@@ -3,3 +3,5 @@ dados/
 .env
 backups/
 *.em-uso
+publicar/
+node_modules

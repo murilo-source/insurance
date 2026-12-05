@@ -4,7 +4,8 @@
 // Sem o Autentique ligado, a secretaria baixa o pacote e leva o pedido ao Comitê à mão.
 import express from 'express';
 import crypto from 'node:crypto';
-import { q, tx } from './db.js';
+import { q, travarNumeracao, tx } from './db.js';
+import { agendar } from './tarefas.js';
 import { Erro, texto, soDigitos } from './validar.js';
 import { diaEm } from './datas.js';
 import { consultarCnpj } from './cnpj.js';
@@ -23,6 +24,7 @@ const COLUNAS = `id, numero, ano, seq, tipo, nome, documento, email, telefone, d
   pendencia, pendencia_slots, pendencia_em, pendencia_resolvida_em, aprovacao_avisada_em`;
 const LIMITE_RASCUNHOS = 300;
 const LIMITE_ARQUIVOS = 40;
+const LIMITE_BYTES = 60 * 1024 * 1024; // todos os anexos de um pedido juntos
 const VARREDURA_MS = 10 * 60_000;
 const hoje = () => diaEm(new Date());
 const json = (v, vazio) => { try { return JSON.parse(v) ?? vazio; } catch { return vazio; } };
@@ -63,8 +65,8 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
   }
 
   // Um CPF/CNPJ não abre dois pedidos ao mesmo tempo (o pedido já decidido pelo Comitê não impede um novo).
-  async function conferirRepetido(documento, exceto = 0) {
-    const [r] = await q(
+  async function conferirRepetido(documento, exceto = 0, consultar = q) {
+    const [r] = await consultar(
       `select 1 as ok from comite_cadastros c left join comite_demandas d on d.id = c.demanda_id
        where c.documento = $1 and c.id <> $2 and (c.situacao <> 'no_comite' or d.situacao in ('aberta','analise')) limit 1`,
       [documento, exceto],
@@ -109,6 +111,8 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
     const ano = Number(hoje().slice(0, 4));
     const token = crypto.randomBytes(24).toString('base64url');
     const novo = await tx(async (db) => {
+      await travarNumeracao(db);
+      await conferirRepetido(v.documento, 0, db.q); // dois cliques juntos não abrem dois pedidos
       const [{ seq }] = await db.q('select coalesce(max(seq), 0) + 1 as seq from comite_cadastros where ano = $1', [ano]);
       const numero = numeroDe('CAD', seq, ano);
       const [c] = await db.q(
@@ -176,8 +180,9 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
       const ja = await db.q('select id from comite_cadastro_arquivos where cadastro_id = $1 and slot = $2 order by id', [c.id, slot.chave]);
       if (slot.max === 1) await db.q('delete from comite_cadastro_arquivos where cadastro_id = $1 and slot = $2', [c.id, slot.chave]);
       else if (ja.length >= slot.max) throw new Erro(422, `Este documento aceita até ${slot.max} arquivos.`);
-      const [{ n }] = await db.q('select count(*)::int as n from comite_cadastro_arquivos where cadastro_id = $1', [c.id]);
+      const [{ n, bytes }] = await db.q('select count(*)::int as n, coalesce(sum(tamanho), 0)::bigint as bytes from comite_cadastro_arquivos where cadastro_id = $1', [c.id]);
       if (n >= LIMITE_ARQUIVOS) throw new Erro(422, 'Arquivos demais neste pedido.');
+      if (Number(bytes) + corpo.length > LIMITE_BYTES) throw new Erro(422, 'Os arquivos deste pedido passaram de 60 MB. Reduza o tamanho dos PDFs ou das fotos.');
       await db.q('insert into comite_cadastro_arquivos (cadastro_id, slot, nome, tipo, tamanho, sha256, conteudo) values ($1,$2,$3,$4,$5,$6,$7)',
         [c.id, slot.chave, nome, FORMATOS[ext], corpo.length, sha(corpo), corpo]);
     });
@@ -235,6 +240,7 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
       const arquivos = await q('select slot, nome, tipo, tamanho, sha256, conteudo from comite_cadastro_arquivos where cadastro_id = $1 and criado_em >= $2 order by id', [c.id, c.pendencia_em]);
       const docs = documentosExigidos(c.tipo, c.dados);
       await tx(async (db) => {
+        await travarNumeracao(db);
         let [{ peca }] = await db.q('select coalesce(max(peca), 0) as peca from comite_documentos where demanda_id = $1', [c.demanda_id]);
         for (const a of arquivos) {
           const sl = docs.find((x) => x.chave === a.slot);
@@ -365,6 +371,7 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
     ].filter(Boolean).join('\n');
     const ano = Number(hoje().slice(0, 4));
     const nova = await tx(async (db) => {
+      await travarNumeracao(db);
       const [feito] = await db.q(
         `update comite_cadastros set situacao = 'no_comite', assinado_arquivo = $2, levado_por = $3 where id = $1 and situacao in ('enviado','assinatura') returning id`,
         [id, assinado, por],
@@ -566,15 +573,14 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
       }
     }
   };
-  setInterval(() => varrer().catch(() => {}), VARREDURA_MS).unref();
+  agendar('cadastro-assinaturas', VARREDURA_MS, varrer);
   if (process.env.EMAIL_AUTOMATICO !== '0') {
-    setInterval(() => enviarEmails().catch(() => {}), 60_000).unref();
-    setInterval(() => lembrarIncompletos().catch((e) => console.error('lembrete do cadastro:', e.message)), VARREDURA_MS).unref();
+    agendar('cadastro-emails', 60_000, () => enviarEmails());
+    agendar('cadastro-lembretes', VARREDURA_MS, () => lembrarIncompletos());
   }
   // Cadastro que ninguém terminou em 30 dias é apagado (tem documentos pessoais).
-  const limpar = () => q(`delete from comite_cadastros where situacao = 'rascunho' and criado_em < now() - interval '30 days'`).catch(() => {});
-  setInterval(limpar, 24 * 3600_000).unref();
-  setTimeout(limpar, 60_000).unref(); // depois de o banco subir
+  const limpar = () => q(`delete from comite_cadastros where situacao = 'rascunho' and criado_em < now() - interval '30 days'`);
+  agendar('cadastro-limpeza', 24 * 3600_000, limpar, { aoSubirMs: 60_000 }); // a primeira, depois de o banco subir
 
   return {
     // O webhook do Autentique avisa de um documento: se for de um cadastro, confere.

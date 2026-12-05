@@ -107,7 +107,7 @@ ${miolo}</td></tr>
 <tr><td style="padding:0 32px 26px;font-size:12px;line-height:1.6;color:#8a94a6">${esc(motivo)}</td></tr>
 <tr><td align="center" bgcolor="${NOITE}" style="background:${NOITE};padding:24px">
 <div style="font-size:13px;font-weight:700;color:#ffffff">Sindicato dos Corretores de Seguros de Goiás</div>
-<div style="font-size:12px;margin-top:8px"><a href="https://www.sincorgo.com" style="color:${OURO};text-decoration:none">www.sincorgo.com</a>
+<div style="font-size:12px;margin-top:8px"><a href="https://www.sincorgo.com.br" style="color:${OURO};text-decoration:none">www.sincorgo.com.br</a>
 <span style="color:#4b6286">&nbsp;&nbsp;|&nbsp;&nbsp;</span><a href="https://www.instagram.com/sincorgoias/" style="color:${OURO};text-decoration:none">@sincorgoias</a></div>
 </td></tr></table></td></tr></table></body></html>`;
 }

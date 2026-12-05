@@ -1,7 +1,7 @@
 // Service worker do painel. Regra única: a rede vem sempre primeiro.
 // O cache só serve de reserva quando o aparelho fica sem sinal, então uma versão
 // nova nunca fica presa atrás de arquivo antigo. Nada de /api entra no cache.
-const CACHE = 'sincor-painel-1';
+const CACHE = 'sincor-painel-2';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (ev) => {
@@ -16,8 +16,8 @@ self.addEventListener('fetch', (ev) => {
   const req = ev.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
-  // Convites, cédulas e presença carregam dados de uma pessoa: ficam fora do cache.
-  if (/^\/(i|v|c|e)\//.test(url.pathname)) return;
+  // Convites, cédulas, presença e pedidos de filiação carregam dados de uma pessoa: ficam fora do cache.
+  if (/^\/(i|v|c|e|cadastro)\//.test(url.pathname)) return;
   ev.respondWith(
     fetch(req)
       .then((resposta) => {

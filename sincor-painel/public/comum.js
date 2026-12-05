@@ -25,7 +25,7 @@ export const $ = (seletor, raiz = document) => raiz.querySelector(seletor);
 // "2026-12-10T19:00" -> "10/12/2026 às 19:00"
 export function fmtQuando(q) {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/.exec(q || '');
-  if (!m) return q || '';
+  if (!m) return String(q || '').replace(/[<>&"']/g, '');
   return `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` às ${m[4]}` : ''}`;
 }
 export const fmtHora = (iso) =>
