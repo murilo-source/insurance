@@ -153,8 +153,8 @@ function telaPortal() {
       <h1>Olá, ${esc(eu.nome.split(' ')[0])}</h1>
       ${modulos.length ? `<div class="modulos">${modulos.map((m) => `<a class="modulo" href="${m.href}" data-modulo="${m.id}">${m.icone}<b>${m.nome}</b><span>${m.texto}</span><em hidden></em></a>`).join('')}</div>`
         : '<p class="portal-aviso">O seu usuário ainda não tem acesso a nenhum módulo. Procure o Sincor-GO.</p>'}
-      <div class="portal-ajuda"><a href="#/ajuda">${GLIFO.ajuda}Ajuda</a><a href="#/suporte" id="portal-suporte">${GLIFO_SUPORTE}Suporte<em hidden></em></a></div>
-      <button type="button" class="portal-sair" id="sair-portal">Sair</button>
+      <div class="portal-ajuda"><a href="#/ajuda">${GLIFO.ajuda}Ajuda</a><a href="#/suporte" id="portal-suporte">${GLIFO_SUPORTE}Suporte<em hidden></em></a>
+        <button type="button" class="portal-sair" id="sair-portal">Sair</button></div>
     </div>`;
   $('#sair-portal').addEventListener('click', sair);
   // Quem atende o suporte vê no portal quantos chamados esperam; os demais, quantos esperam a sua resposta.
