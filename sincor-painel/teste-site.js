@@ -69,6 +69,22 @@ test('só quem tem a Comunicação publica', async () => {
   cookie = r.h.get('set-cookie').split(';')[0];
 });
 
+test('agenda do site: só evento com data, de hoje em diante; sem evento, lista vazia', async () => {
+  assert.deepEqual((await pedir('/api/site', { anonimo: true })).corpo.eventos, []);
+  const dia = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  for (const [slug, quando, tipo] of [['passado', `${dia(-3)}T19:00`, 'aberto'], ['sem-data', null, 'aberto'], ['a-definir', 'a definir', 'aberto'],
+    ['jantar', `${dia(20)}T20:00`, 'ingresso'], ['cafe', `${dia(5)}T08:30`, 'aberto']]) {
+    await q('insert into eventos (slug, nome, quando, tipo, segredo) values ($1, $2, $3, $4, $5)', [slug, `Evento ${slug}`, quando, tipo, `segredo-${slug}`]);
+  }
+  let ev = (await pedir('/api/site', { anonimo: true })).corpo.eventos;
+  assert.deepEqual(ev.map((e) => e.nome), ['Evento cafe', 'Evento jantar']);
+  assert.deepEqual([ev[0].link, ev[1].tipo], ['/e/cafe', 'ingresso']);
+  assert.ok(!JSON.stringify(ev).includes('segredo-'), 'o segredo do evento não sai no site');
+  await q(`delete from eventos where slug in ('passado', 'sem-data', 'a-definir', 'jantar', 'cafe')`);
+  ev = (await pedir('/api/site', { anonimo: true })).corpo.eventos;
+  assert.deepEqual(ev, [], 'evento apagado some do site');
+});
+
 test('rascunho não aparece; publicada aparece com a foto; tirada some', async () => {
   const novo = await pedir('/api/publicacoes', { body: { titulo: '  Natal   solidário ', texto: 'Linha um\r\nLinha dois', foto: FOTO } });
   assert.equal(novo.status, 200);

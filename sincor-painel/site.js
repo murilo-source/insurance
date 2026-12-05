@@ -3,6 +3,7 @@
 import { q } from './db.js';
 import { Erro } from './validar.js';
 import { agendar } from './tarefas.js';
+import { diaEm } from './datas.js';
 import { QUANTAS, sincronizarInstagram, situacaoDoInstagram, instagramLigado } from './instagram.js';
 
 const NO_SITE = 12;
@@ -51,6 +52,11 @@ export function rotasSite(app, { escreve, publica }) {
       `select midia, tipo, legenda, link, publicada_em, curtidas, comentarios
        from site_instagram order by publicada_em desc limit ${QUANTAS}`);
     const s = await situacaoDoInstagram();
+    // Agenda: só evento com data, de hoje em diante. Evento apagado no portal some daqui na hora.
+    const eventos = await q(
+      `select slug, nome, quando, local, descricao, tipo, inscricoes_abertas
+       from eventos where quando ~ '^\\d{4}-\\d{2}-\\d{2}' and left(quando, 10) >= $1
+       order by quando, id limit ${NO_SITE}`, [diaEm(new Date())]);
     // O site fica em outro endereço; aqui só há o que já é público.
     // Sempre conferir de novo: o que for publicado ou tirado vale na próxima abertura do site.
     res.set({ 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-cache' });
@@ -58,6 +64,10 @@ export function rotasSite(app, { escreve, publica }) {
       publicacoes: publicacoes.map((p) => ({
         id: p.id, titulo: p.titulo, texto: p.texto, data: p.publicada_em,
         foto: p.tem_foto ? `/site/foto/publicacao/${p.id}?v=${versao(p.atualizado_em)}` : null,
+      })),
+      eventos: eventos.map((e) => ({
+        nome: e.nome, quando: e.quando, local: e.local || '', descricao: String(e.descricao || '').slice(0, 280),
+        tipo: e.tipo, inscricoes_abertas: e.inscricoes_abertas, link: `/e/${encodeURIComponent(e.slug)}`,
       })),
       instagram: {
         perfil: s.perfil || '', seguidores: s.seguidores ?? null, total: s.total ?? null, conferido_em: s.conferido_em || null,

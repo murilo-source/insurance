@@ -790,7 +790,7 @@ const camposPessoa = (prefixo = '', perfil = 'corretor') => `
       </select>
     </label>
     <label>Nome completo <input type="text" name="${prefixo}nome" required></label>
-    <label>CPF <input type="text" name="${prefixo}cpf" inputmode="numeric" data-mascara="cpf" required></label>
+    <label>CPF <input type="text" name="${prefixo}cpf" inputmode="numeric" data-mascara="cpf" data-preenche="${prefixo}nome" required></label>
     <label>Celular com DDD <input type="tel" name="${prefixo}telefone" inputmode="numeric" data-mascara="tel" required></label>
     <label>E-mail <input type="email" name="${prefixo}email" required></label>
     <label>CNPJ da empresa <span class="opcional">(opcional, preenche o nome)</span><input type="text" name="${prefixo}cnpj" inputmode="numeric" data-mascara="cnpj" data-preenche="${prefixo}empresa"></label>
@@ -849,7 +849,7 @@ function abaVenda(ev) {
       <label class="marcar"><input type="checkbox" id="mesmo" checked><span>O comprador é o próprio titular</span></label>
       <div class="grade" id="comprador" hidden>
         <label>Nome do comprador <input type="text" name="c_nome"></label>
-        <label>CPF do comprador <span class="opcional">(opcional)</span><input type="text" name="c_cpf" inputmode="numeric" data-mascara="cpf"></label>
+        <label>CPF do comprador <span class="opcional">(opcional)</span><input type="text" name="c_cpf" inputmode="numeric" data-mascara="cpf" data-preenche="c_nome"></label>
         <label>Celular do comprador <span class="opcional">(opcional)</span><input type="tel" name="c_telefone" inputmode="numeric" data-mascara="tel"></label>
       </div>
       <div class="aviso erro aviso-form" hidden></div>

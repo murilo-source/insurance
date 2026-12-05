@@ -67,6 +67,19 @@ a { color: var(--azul-claro); }
 .linha { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 .linha.entre { justify-content: space-between; }
 .grade { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.grade.endereco { grid-template-columns: repeat(6, minmax(0, 1fr)); column-gap: 12px; row-gap: 0; }
+.grade.endereco .e-cep { grid-column: span 2; } .grade.endereco .e-rua { grid-column: span 4; }
+.grade.endereco .e-num { grid-column: span 1; } .grade.endereco .e-comp { grid-column: span 2; } .grade.endereco .e-bairro { grid-column: span 3; }
+.grade.endereco .e-cidade { grid-column: span 5; } .grade.endereco .e-uf { grid-column: span 1; }
+.grade.endereco input { min-width: 0; }
+@media (max-width: 560px) {
+  .grade.endereco { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .grade.endereco .e-cep, .grade.endereco .e-num { grid-column: span 2; }
+  .grade.endereco .e-rua, .grade.endereco .e-comp, .grade.endereco .e-bairro { grid-column: span 4; }
+  .grade.endereco .e-cidade { grid-column: span 3; } .grade.endereco .e-uf { grid-column: span 1; }
+}
+fieldset.bloco-endereco { border: 0; padding: 0; margin: 4px 0 0; min-width: 0; }
+fieldset.bloco-endereco legend { padding: 0; margin-bottom: 8px; font-size: .95rem; font-weight: 700; }
 
 label { display: block; font-size: .875rem; font-weight: 600; margin-bottom: 12px; }
 label .opcional { font-weight: 400; color: var(--suave); }
@@ -585,6 +598,7 @@ ol.passos { margin: 12px 0 0; padding-left: 20px; display: grid; gap: 4px; }
 /* Empresa encontrada pelo CNPJ (ou aviso de número errado), logo abaixo do campo */
 .documento-dados { display: block; margin-top: 6px; font-size: .8rem; font-weight: 600; line-height: 1.4; color: var(--verde); text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; }
 .documento-dados.erro { color: var(--vermelho); }
+.documento-dados.neutro { color: var(--suave); font-weight: 500; }
 .cartao.peca ul { margin-top: 8px; }
 
 /* Interruptor de ligar e desligar (Comunicação › Filiação) */
@@ -995,3 +1009,31 @@ input[type="file"]::file-selector-button {
   transition: background .15s, border-color .15s;
 }
 input[type="file"]::file-selector-button:hover { background: #eef3fa; border-color: rgba(0, 46, 93, .45); }
+
+/* ---------- Contribuições: formas de lançamento, desconto e alçada (0.17.0) ---------- */
+.botao.roxo { background: #6b46c1; border-color: #6b46c1; color: #fff; }
+fieldset.formas { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+fieldset.formas legend { padding: 0; margin-bottom: 6px; font-size: .875rem; font-weight: 600; }
+label.forma { margin: 0; cursor: pointer; }
+label.forma input { position: absolute; opacity: 0; pointer-events: none; }
+label.forma > span { display: flex; flex-direction: column; gap: 2px; height: 100%; padding: 10px 12px; border-radius: 12px; border: 1.5px solid #c9d3e0; background: #fff; transition: border-color .2s, background .2s, box-shadow .2s; }
+label.forma b { font-size: .9rem; }
+label.forma small { font-size: .75rem; font-weight: 500; color: var(--suave); }
+label.forma input:checked + span { border-color: var(--azul); background: #eef4fc; box-shadow: 0 0 0 3px rgba(0, 46, 93, .12); }
+label.forma input:focus-visible + span { outline: 3px solid var(--ouro); outline-offset: 1px; }
+.campo-com-tipo { display: flex; gap: 6px; }
+.campo-com-tipo input { flex: 1; min-width: 0; }
+.campo-com-tipo select { width: auto; flex: none; }
+details.bloco-desconto { border: 1px dashed #c9b7ef; border-radius: 12px; padding: 10px 14px; margin: 4px 0 12px; background: #faf8ff; }
+details.bloco-desconto summary { cursor: pointer; font-weight: 600; color: #5b3aa6; }
+details.bloco-desconto[open] summary { margin-bottom: 10px; }
+.previa-plano { border-radius: 12px; background: #f4f7fb; padding: 10px 12px; margin-bottom: 12px; }
+.previa-plano table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+.previa-plano td { padding: 4px 6px; border-bottom: 1px solid #e3e9f1; }
+.previa-plano tr:last-child td { border-bottom: 0; }
+.cartao.destaque-ouro { border-left: 4px solid var(--ouro); }
+ul.lista-descontos { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 10px; }
+ul.lista-descontos li { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 12px; background: #f7f9fc; border: 1px solid #e3e9f1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  fieldset.formas { grid-template-columns: minmax(0, 1fr); }
+}

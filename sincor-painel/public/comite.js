@@ -215,11 +215,11 @@ function novoProcesso(formas) {
     <label>Quem recebeu <input type="text" name="recebido_por" required maxlength="120"></label>
     <label>Assunto <input type="text" name="assunto" required maxlength="160"></label>
     <fieldset class="bloco"><legend>Reclamante</legend>
-      <label>CPF ou CNPJ <span class="opcional">(o CNPJ preenche o resto)</span><input type="text" name="reclamante_doc" inputmode="numeric" data-mascara="doc" maxlength="20" data-preenche="reclamante_nome" data-preenche-contato="reclamante_contato"></label>
+      <label>CPF ou CNPJ <span class="opcional">(preenche o resto)</span><input type="text" name="reclamante_doc" inputmode="numeric" data-mascara="doc" maxlength="20" data-preenche="reclamante_nome" data-preenche-contato="reclamante_contato"></label>
       <label>Nome ou razão social <input type="text" name="reclamante_nome" maxlength="160"></label>
       <label>Contato <span class="opcional">(telefone ou e-mail)</span><input type="text" name="reclamante_contato" data-mascara="contato" maxlength="160"></label></fieldset>
     <fieldset class="bloco"><legend>Reclamado</legend>
-      <label>CPF ou CNPJ <span class="opcional">(o CNPJ preenche o resto)</span><input type="text" name="reclamado_doc" inputmode="numeric" data-mascara="doc" maxlength="20" data-preenche="reclamado_nome" data-preenche-endereco="reclamado_contato"></label>
+      <label>CPF ou CNPJ <span class="opcional">(preenche o resto)</span><input type="text" name="reclamado_doc" inputmode="numeric" data-mascara="doc" maxlength="20" data-preenche="reclamado_nome" data-preenche-susep="reclamado_susep" data-preenche-endereco="reclamado_contato"></label>
       <label>Nome ou razão social <input type="text" name="reclamado_nome" required maxlength="160"></label>
       <label>Registro SUSEP <input type="text" name="reclamado_susep" maxlength="30"></label>
       <label>Endereço ou contato <input type="text" name="reclamado_contato" data-mascara="contato" maxlength="160"></label></fieldset>
@@ -429,7 +429,7 @@ function formularioTermo(p, x, recarregar) {
       <label>Para <select name="finalidade">${opcoes([['defesa', 'Apresentar defesa oral'], ['esclarecimentos', 'Prestar esclarecimentos']], v.finalidade)}</select></label></div>
     <div class="grade"><label>Dia <input type="date" name="data" required value="${esc(v.data)}"></label><label>Hora <input type="time" name="hora" required value="${esc(v.hora)}"></label></div>
     <label>Quem compareceu <input type="text" name="nome" required maxlength="160" value="${esc(v.nome || '')}"></label>
-    <div class="grade"><label>CPF <input type="text" name="cpf" inputmode="numeric" data-mascara="cpf" value="${esc(v.cpf || '')}"></label>
+    <div class="grade"><label>CPF <input type="text" name="cpf" inputmode="numeric" data-mascara="cpf" data-preenche="nome" data-preenche-susep="susep" value="${esc(v.cpf || '')}"></label>
       <label>Registro SUSEP <input type="text" name="susep" maxlength="30" value="${esc(v.susep || '')}"></label></div>
     <label>Acompanhado de <span class="opcional">(se houver)</span><input type="text" name="acompanhante" maxlength="160" value="${esc(v.acompanhante || '')}"></label>
     <fieldset class="bloco"><legend>Membros presentes</legend>${p.modelos.membros.map((m) => `<label class="marcar"><input type="checkbox" name="presentes" value="${m.id}" ${presentes.has(m.id) ? 'checked' : ''}> ${esc(m.nome)} (${esc(m.funcao_nome)})</label>`).join('')}</fieldset>

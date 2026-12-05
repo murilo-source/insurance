@@ -26,6 +26,8 @@ import { hashSenha, senhaConfere } from './senhas.js';
 import { chavesAvisos, guardarAssinatura, avisarUsuario, avisarAdministradores, avisarParticipantes, avisarParticipacao } from './avisos.js';
 import { Erro, soDigitos, cpfValido, cnpjValido, mascararCpf, validarPessoa, texto, celulaCsv } from './validar.js';
 import { consultarCnpj, paraPublico } from './cnpj.js';
+import { consultarSusep } from './susep.js';
+import { consultarCep } from './cep.js';
 import { MODO_FUNCAO, emSegundoPlano } from './execucao.js';
 import { agendar, rodarTarefa } from './tarefas.js';
 import { contarTentativa, passouDoLimite, limparLimites } from './limites.js';
@@ -229,6 +231,12 @@ async function temaDe(parceiroId) {
 // Dados da empresa na Receita, para preencher os formulários ao digitar o CNPJ.
 app.get('/api/publico/cnpj/:cnpj', limite(60), async (req, res) => res.json(paraPublico(await consultarCnpj(req.params.cnpj))));
 app.get('/api/cnpj/:cnpj', qualquer, limite(200), async (req, res) => res.json(await consultarCnpj(req.params.cnpj)));
+// Registro na SUSEP (CPF ou CNPJ) e endereço pelo CEP, para as telas da equipe preencherem sozinhas.
+app.get('/api/susep/:doc', qualquer, limite(200), async (req, res) => {
+  const e = await consultarSusep(req.params.doc);
+  res.json(e.found ? { found: true, numero: e.numero, situacao: e.situacao, ativo: e.ativo, produtos: e.produtos, nome: e.nome } : { found: false });
+});
+app.get('/api/cep/:cep', qualquer, limite(200), async (req, res) => res.json(await consultarCep(req.params.cep)));
 
 app.get('/api/publico/evento/:slug', async (req, res) => {
   const ev = await eventoPorSlug(req.params.slug);

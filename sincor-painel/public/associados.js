@@ -19,6 +19,12 @@ const opcoes = (pares, atual) => pares.map(([v, t]) => `<option value="${esc(v)}
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const competencia = (c) => (/^\d{4}-\d{2}$/.test(c) ? `${MESES[Number(c.slice(5)) - 1]}/${c.slice(0, 4)}` : c);
 const mesAtual = (hoje) => hoje.slice(0, 7);
+const pct = (v) => `${String(Number(v)).replace('.', ',')}%`;
+const parcelaDe = (c) => (c.parcela ? ` · ${c.parcela}/${c.parcelas}` : '');
+const nomeContrib = (c) => `${c.descricao}${c.plano === 'mensal' || /^\d{4}-\d{2}$/.test(c.competencia) ? ` ${competencia(c.competencia)}` : ''}${parcelaDe(c)}`;
+// Abaixo do valor: o cheio riscado e o que já foi abatido.
+const valorComDesconto = (c) => (Number(c.desconto) > 0 && c.valor_cheio
+  ? `<br><span class="pequeno suave" title="${esc(c.desconto_motivo ? `Desconto: ${c.desconto_motivo}` : 'Desconto')}"><s>${real(c.valor_cheio)}</s> · −${real(c.desconto)}</span>` : '');
 
 function formulario(titulo, campos, botao, enviar, { perigo = false, verde = false, larga = false } = {}) {
   ui.abrirJanela(`<form id="f-janela">
@@ -50,12 +56,43 @@ function selos(a) {
   return s.join(' ');
 }
 
+// ================= Descontos e alçadas =================
+const SIT_DESCONTO = { pendente: ['ouro', 'Aguardando gestor'], aprovado: ['verde', 'Aprovado'], recusado: ['vermelho', 'Recusado'], sem_efeito: ['cinza', 'Sem efeito'] };
+// Pedido de desconto acima da alçada: quem pediu, quanto, por quê; o gestor (outro, não quem pediu) aprova ou recusa.
+function listaDescontos(lista, eu, { comNome = false } = {}) {
+  return `<ul class="lista-descontos">${lista.map((x) => {
+    const [cor, nome] = SIT_DESCONTO[x.situacao];
+    const decide = dirige() && x.situacao === 'pendente' && x.pedido_por_id !== eu;
+    return `<li><div class="linha entre" style="gap:8px"><span><b>${pct(x.percentual)} · ${real(x.valor)}</b>${comNome ? ` · <a href="#/associado/${x.associado_id}">${esc(x.nome)}</a>` : ''}</span><span class="selo ${cor}">${nome}</span></div>
+      <span class="pequeno">${x.sobre ? `${esc(x.sobre)} · ` : ''}${esc(x.motivo)}</span>
+      <span class="pequeno suave">Pedido por ${esc(x.pedido_por)} em ${fmtHora(x.pedido_em)}${x.decidido_por ? ` · ${x.situacao === 'recusado' ? 'recusado' : 'decidido'} por ${esc(x.decidido_por)}${x.resposta ? `: ${esc(x.resposta)}` : ''}` : ''}</span>
+      ${decide ? `<div class="linha" style="gap:6px;margin-top:6px"><button class="botao verde mini" data-aprovar-desc="${x.id}">Aprovar</button><button class="botao perigo mini" data-recusar-desc="${x.id}">Recusar</button></div>`
+        : dirige() && x.situacao === 'pendente' ? '<span class="pequeno suave">Seu pedido: outro gestor decide.</span>' : ''}</li>`;
+  }).join('')}</ul>`;
+}
+function ligarDescontos(raiz, lista, eu, depois) {
+  const de = (id) => lista.find((x) => String(x.id) === String(id));
+  raiz.querySelectorAll('[data-aprovar-desc]').forEach((b) => b.addEventListener('click', () => {
+    const x = de(b.dataset.aprovarDesc);
+    formulario('Aprovar desconto', `<p>Desconto de <b>${pct(x.percentual)} (${real(x.valor)})</b>${x.nome ? ` para <b>${esc(x.nome)}</b>` : ''}, pedido por ${esc(x.pedido_por)}.</p>
+      <p class="pequeno">Motivo: ${esc(x.motivo)}</p><label>Observação <span class="opcional">(opcional)</span><input type="text" name="resposta" maxlength="300"></label>`,
+    'Aprovar', async (v) => { await api(`/api/associados/descontos/${x.id}/decidir`, { body: { aprovar: true, resposta: v.resposta } }); await depois(); }, { verde: true });
+  }));
+  raiz.querySelectorAll('[data-recusar-desc]').forEach((b) => b.addEventListener('click', () => {
+    const x = de(b.dataset.recusarDesc);
+    formulario('Recusar desconto', `<p>A contribuição continua pelo valor sem esse desconto.</p><label>Por quê <textarea name="resposta" rows="2" maxlength="300" required></textarea></label>`,
+      'Recusar', async (v) => { await api(`/api/associados/descontos/${x.id}/decidir`, { body: { aprovar: false, resposta: v.resposta } }); await depois(); }, { perigo: true });
+  }));
+}
+
 // ================= Painel =================
 export async function telaPainelAssociados() {
   const d = await api('/api/associados/painel');
-  const [filiacoes, pedidos] = await Promise.all([
+  const [filiacoes, pedidos, descontos, eu] = await Promise.all([
     cadastra() ? api('/api/associados/filiacoes') : Promise.resolve([]),
     api('/api/associados-pedidos?filtro=abertos'),
+    d.descontos_pendentes ? api('/api/associados/descontos?situacao=pendente') : Promise.resolve([]),
+    api('/api/eu'),
   ]);
   const maior = Math.max(1, ...d.meses.map((m) => Number(m.valor)));
   const meses = [];
@@ -86,10 +123,13 @@ export async function telaPainelAssociados() {
           <small>${esc(p.nome)} · ${fmtHora(p.criado_em)}${p.status === 'andamento' ? ' · em andamento' : ''}</small></li>`).join('')}</ul>` : '<p class="pequeno suave" style="margin-top:8px">Nenhum pedido esperando.</p>'}
       </div>
     </div>
+    ${descontos.length ? `<div class="cartao destaque-ouro"><h2>Descontos aguardando aprovação</h2>
+      <p class="pequeno suave">Pedidos acima da alçada de quem lançou.${dirige() ? '' : ' Só um gestor decide.'}</p>${listaDescontos(descontos, eu.id, { comNome: true })}</div>` : ''}
     ${filiacoes.length ? `<div class="cartao"><h2>Filiações aprovadas pelo Comitê</h2>
       <p class="pequeno suave">Cadastre como associado para trazer os dados e os documentos da filiação.</p>
       <ul class="lista-simples">${filiacoes.map((f) => `<li><span><b>${esc(f.nome)}</b><br><span class="pequeno suave">${esc(fmtDoc(f.documento))} · ${esc(f.numero)} · aprovada em ${dia(f.concluida_em)}</span></span>
         <button class="botao verde mini" data-filiacao="${f.id}" data-nome="${esc(f.nome)}">Cadastrar como associado</button></li>`).join('')}</ul></div>` : ''}`;
+  ligarDescontos(ui.tela, descontos, eu.id, telaPainelAssociados);
   ui.tela.querySelectorAll('[data-filiacao]').forEach((b) => b.addEventListener('click', () => {
     formulario(`Cadastrar ${b.dataset.nome}`, '<p>Entra no quadro como ativo, com a data da aprovação como filiação, e os documentos do cadastro vão para a ficha.</p>', 'Cadastrar', async () => {
       const r = await api(`/api/associados/filiacoes/${b.dataset.filiacao}`, { method: 'POST' });
@@ -141,12 +181,30 @@ const camposCadastro = (a = {}) => `
     <label>E-mail <span class="opcional">(opcional)</span><input type="email" name="email" maxlength="160" autocapitalize="none" value="${esc(a.email || '')}"></label>
     <label>Celular <span class="opcional">(opcional)</span><input type="tel" name="telefone" data-mascara="tel" value="${esc(a.telefone ? fmtTel(a.telefone) : '')}"></label>
   </div>
-  <label>Cidade <span class="opcional">(opcional)</span><input type="text" name="cidade" maxlength="80" value="${esc(a.cidade || '')}"></label>
+  ${camposEndereco(a)}
   <label>Observações <span class="opcional">(só a equipe vê)</span><textarea name="observacoes" rows="2" maxlength="2000">${esc(a.observacoes || '')}</textarea></label>`;
+
+// "Rua X, 10, sala 2 · Setor Y · Goiânia/GO · CEP 74000-000"
+export const enderecoLinha = (a) => [[a.rua, a.numero, a.complemento].filter(Boolean).join(', '), a.bairro,
+  [a.cidade, a.uf].filter(Boolean).join('/'), a.cep && `CEP ${a.cep.slice(0, 5)}-${a.cep.slice(5)}`].filter(Boolean).join(' · ');
+// Endereço: o CEP preenche rua, bairro, cidade e UF (o mesmo em todas as telas).
+export const camposEndereco = (a = {}) => `
+  <fieldset class="bloco-endereco"><legend>Endereço <span class="opcional">(opcional)</span></legend>
+    <div class="grade endereco">
+      <label class="e-cep">CEP <input type="text" name="cep" inputmode="numeric" autocomplete="postal-code" data-mascara="cep" data-busca-cep value="${esc(a.cep ? `${a.cep.slice(0, 5)}-${a.cep.slice(5)}` : '')}"></label>
+      <label class="e-rua">Rua <input type="text" name="rua" maxlength="160" autocomplete="address-line1" value="${esc(a.rua || '')}"></label>
+      <label class="e-num">Número <input type="text" name="numero" maxlength="20" value="${esc(a.numero || '')}"></label>
+      <label class="e-comp">Complemento <input type="text" name="complemento" maxlength="80" autocomplete="address-line2" value="${esc(a.complemento || '')}"></label>
+      <label class="e-bairro">Bairro <input type="text" name="bairro" maxlength="80" value="${esc(a.bairro || '')}"></label>
+      <label class="e-cidade">Cidade <input type="text" name="cidade" maxlength="80" autocomplete="address-level2" value="${esc(a.cidade || '')}"></label>
+      <label class="e-uf">UF <input type="text" name="uf" maxlength="2" autocapitalize="characters" autocomplete="address-level1" value="${esc(a.uf || '')}"></label>
+    </div>
+  </fieldset>`;
 
 function novoAssociado() {
   const form = formulario('Novo associado', `
-    <label>CPF ou CNPJ <input type="text" name="documento" inputmode="numeric" data-mascara="doc" data-preenche="nome" required></label>
+    <label>CPF ou CNPJ <input type="text" name="documento" inputmode="numeric" data-mascara="doc" data-preenche="nome" data-preenche-susep="susep"
+      data-preenche-telefone="telefone" data-preenche-email="email" data-campos-endereco="" required></label>
     ${camposCadastro()}`, 'Cadastrar', async (v) => {
     const r = await api('/api/associados', { body: v });
     location.hash = `#/associado/${r.id}`;
@@ -204,11 +262,11 @@ export async function telaFichaAssociado(id) {
       : c.situacao === 'cancelada' ? '<span class="selo cinza">Cancelada</span>'
         : c.atrasada ? '<span class="selo vermelho">Atrasada</span>' : '<span class="selo azul">Em aberto</span>';
     const acoes = !lanca() ? '' : c.situacao === 'aberta'
-      ? `<button class="botao verde mini" data-baixa="${c.id}">Dar baixa</button><button class="botao perigo mini" data-cancelar="${c.id}">Cancelar</button>`
+      ? `<button class="botao verde mini" data-baixa="${c.id}">Dar baixa</button>${c.desconto_pedido ? '' : `<button class="botao roxo mini" data-desconto="${c.id}">Desconto</button>`}<button class="botao perigo mini" data-cancelar="${c.id}">Cancelar</button>`
       : c.situacao === 'paga' ? `<button class="botao claro mini" data-estorno="${c.id}">Estornar</button>` : '';
-    return `<tr class="${c.situacao === 'cancelada' ? 'cancelado' : ''}"><td><b>${esc(c.descricao)}</b><br><span class="pequeno suave">${esc(competencia(c.competencia))}</span></td>
-      <td data-rotulo="Vence">${dia(c.vencimento)}</td><td data-rotulo="Valor" style="text-align:right">${real(c.valor_pago || c.valor)}${c.meio ? `<br><span class="pequeno suave">${esc(d.meios[c.meio] || c.meio)}</span>` : ''}</td>
-      <td data-rotulo="Situação">${sit}${c.motivo ? `<br><span class="pequeno suave">${esc(c.motivo)}</span>` : ''}</td><td data-rotulo=""><div class="linha" style="justify-content:flex-end;gap:6px">${acoes}</div></td></tr>`;
+    return `<tr class="${c.situacao === 'cancelada' ? 'cancelado' : ''}"><td><b>${esc(c.descricao)}${esc(parcelaDe(c))}</b><br><span class="pequeno suave">${esc(c.plano === 'mensal' ? competencia(c.competencia) : (d.planos?.[c.plano] || c.competencia))}</span></td>
+      <td data-rotulo="Vence">${dia(c.vencimento)}</td><td data-rotulo="Valor" style="text-align:right">${real(c.valor_pago || c.valor)}${c.meio ? `<br><span class="pequeno suave">${esc(d.meios[c.meio] || c.meio)}</span>` : valorComDesconto(c)}</td>
+      <td data-rotulo="Situação">${sit}${c.desconto_pedido ? `<br><span class="selo ouro">Desconto de ${real(c.desconto_pedido)} aguardando</span>` : ''}${c.motivo ? `<br><span class="pequeno suave">${esc(c.motivo)}</span>` : ''}</td><td data-rotulo=""><div class="linha" style="justify-content:flex-end;gap:6px">${acoes}</div></td></tr>`;
   };
   ui.tela.innerHTML = `
     <p class="pequeno" style="margin:0 0 12px"><a href="#/associados">‹ Quadro</a></p>
@@ -230,6 +288,7 @@ export async function telaFichaAssociado(id) {
           ${d.contribuicoes.length ? `<div class="rolagem"><table class="empilha"><thead><tr><th>Contribuição</th><th>Vence</th><th style="text-align:right">Valor</th><th>Situação</th><th></th></tr></thead>
             <tbody>${d.contribuicoes.map(contrib).join('')}</tbody></table></div>` : '<p class="pequeno suave">Nenhuma contribuição lançada.</p>'}
         </div>
+        ${d.descontos.length ? `<div class="cartao"><h2>Descontos</h2>${listaDescontos(d.descontos.slice(0, 8), d.eu)}</div>` : ''}
         <div class="cartao"><h2>Pedidos</h2>
           ${d.pedidos.length ? `<ul class="regua-acessos">${d.pedidos.map((p) => `<li><span><a href="#/assoc-pedido/${p.id}">${esc(p.assunto)}</a> <span class="selo ${p.status === 'atendido' ? 'verde' : p.status === 'recusado' ? 'vermelho' : 'ouro'}">${esc(d.pedido_status[p.status])}</span></span>
             <small>${fmtHora(p.criado_em)}</small></li>`).join('')}</ul>` : '<p class="pequeno suave">Nenhum pedido.</p>'}
@@ -246,7 +305,7 @@ export async function telaFichaAssociado(id) {
           <dt>Filiado em</dt><dd>${a.filiado_em ? dia(a.filiado_em) : '—'}</dd>
           <dt>E-mail</dt><dd>${esc(a.email || '—')}</dd>
           <dt>Celular</dt><dd>${a.telefone ? esc(fmtTel(a.telefone)) : '—'}</dd>
-          <dt>Cidade</dt><dd>${esc(a.cidade || '—')}</dd>
+          <dt>Endereço</dt><dd>${esc(enderecoLinha(a) || '—')}</dd>
           <dt>Área do associado</dt><dd>${a.tem_acesso ? (a.ultimo_acesso ? `Entrou em ${fmtHora(a.ultimo_acesso)}` : 'Senha criada') : d.convite_aberto ? 'Convite enviado' : 'Sem acesso'}</dd>
           <dt>Último pagamento</dt><dd>${a.ultimo_pagamento ? dia(a.ultimo_pagamento) : '—'}</dd>
           <dt>Carteirinha</dt><dd><a href="/carteira/${esc(a.carteira)}" target="_blank" rel="noopener">${esc(a.carteira)}</a></dd>
@@ -317,26 +376,91 @@ export async function telaFichaAssociado(id) {
   }, { perigo: true })));
   $('#lancar')?.addEventListener('click', async () => {
     const aj = await api('/api/associados/ajustes');
-    formulario('Lançar contribuição', camposContribuicao(aj, d.hoje), 'Lançar', async (v) => {
-      await api(`/api/associados/ficha/${a.id}/contribuicoes`, { body: v });
+    const form = formulario('Lançar contribuição', `${camposContribuicao(aj, d.hoje)}${camposDesconto(d.alcada)}<div id="previa-lanc" aria-live="polite"></div>`, 'Lançar', async (v) => {
+      const r = await api(`/api/associados/ficha/${a.id}/contribuicoes`, { body: v });
       await recarregar();
-    }, { verde: true });
+      if (r.precisa_aprovacao) setTimeout(() => alert('Lançado pelo valor sem o desconto extra. O desconto ficou esperando a aprovação de um gestor.'), 50);
+    }, { verde: true, larga: true });
+    ligarFormaLancamento(form, aj);
+    let espera;
+    const previa = async () => {
+      const v = dadosForm(form);
+      if (!v.valor || !v.vencimento) { $('#previa-lanc').innerHTML = ''; return; }
+      try {
+        const r = await api(`/api/associados/ficha/${a.id}/contribuicoes`, { body: { ...v, previa: true } });
+        $('#previa-lanc').innerHTML = `<div class="previa-plano">
+          <table><tbody>${r.linhas.map((l) => `<tr><td>${esc(l.descricao)}${l.parcela ? ` · ${l.parcela}/${l.parcelas}` : ''}</td><td>${dia(l.vencimento)}</td><td style="text-align:right"><b>${real(l.valor)}</b></td></tr>`).join('')}</tbody></table>
+          <p class="pequeno" style="margin:8px 0 0">Total <b>${real(r.total)}</b>${Number(r.regra) ? ` · desconto à vista ${real(r.regra)}` : ''}${Number(r.desconto) && !r.precisa_aprovacao ? ` · desconto ${pct(r.percentual)} (${real(r.desconto)})` : ''}</p>
+          ${r.precisa_aprovacao ? `<div class="aviso atencao" style="margin-top:8px">Desconto de ${pct(r.percentual)} passa da sua alçada (${pct(r.alcada)}). Sai pelo valor acima e o desconto de ${real(r.desconto)} espera um gestor aprovar.</div>` : ''}
+          ${r.aviso ? `<div class="aviso erro" style="margin-top:8px">${esc(r.aviso)}</div>` : ''}</div>`;
+      } catch (e) { $('#previa-lanc').innerHTML = `<div class="aviso erro">${esc(e.message)}</div>`; }
+    };
+    form.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(previa, 350); });
+    form.addEventListener('change', () => { clearTimeout(espera); espera = setTimeout(previa, 100); });
+    previa();
   });
   ligarAcoesContribuicao(ui.tela, d.contribuicoes, d.meios, d.hoje, recarregar);
+  ligarDescontos(ui.tela, d.descontos, d.eu, recarregar);
 }
 
+// Mensal, anuidade à vista ou anuidade parcelada. Os campos de cada forma aparecem conforme a escolha.
 function camposContribuicao(aj, hoje) {
   const mes = mesAtual(hoje);
   const venc = `${mes}-${String(aj.padrao.dia).padStart(2, '0')}`;
-  return `<div class="grade">
-      <label>Descrição <input type="text" name="descricao" required maxlength="80" value="${esc(aj.padrao.descricao)}" list="descricoes"></label>
-      <label>Competência <input type="month" name="competencia" required value="${mes}"></label>
+  const ano = Number(hoje.slice(0, 4)) + (Number(hoje.slice(5, 7)) >= 11 ? 1 : 0);
+  const reaisDe = (v) => (v ? String(v).replace('.', ',') : '');
+  const formas = [['mensal', 'Mensal', 'Um mês'], ['anual', 'Anuidade à vista', aj.padrao.avista_pct ? `${pct(aj.padrao.avista_pct)} de desconto` : 'Ano inteiro'], ['parcelado', 'Anuidade parcelada', `Até ${aj.padrao.parcelas_max}x`]];
+  return `<fieldset class="formas"><legend>Forma</legend>${formas.map(([v, t, sub], i) => `<label class="forma"><input type="radio" name="plano" value="${v}" ${i ? '' : 'checked'}><span><b>${t}</b><small>${esc(sub)}</small></span></label>`).join('')}</fieldset>
+    <div class="grade" data-so="mensal">
+      <label>Descrição <input type="text" name="descricao" maxlength="80" value="${esc(aj.padrao.descricao)}" list="descricoes"></label>
+      <label>Competência <input type="month" name="competencia" value="${mes}"></label>
     </div>
-    <datalist id="descricoes"><option value="Mensalidade"><option value="Anuidade"><option value="Contribuição associativa"></datalist>
+    <datalist id="descricoes"><option value="Mensalidade"><option value="Contribuição associativa"><option value="Taxa"></datalist>
+    <div class="grade" data-so="anual parcelado" hidden>
+      <label>Ano <input type="number" name="ano" min="2020" max="2099" value="${ano}"></label>
+      <label data-so="parcelado" hidden>Parcelas <input type="number" name="parcelas" min="2" max="${aj.padrao.parcelas_max}" value="${Math.min(10, aj.padrao.parcelas_max)}"></label>
+    </div>
     <div class="grade">
-      <label>Vencimento <input type="date" name="vencimento" required value="${venc}"></label>
-      <label>Valor (R$) <input type="text" name="valor" inputmode="decimal" required value="${esc(aj.padrao.valor ? String(aj.padrao.valor).replace('.', ',') : '')}" placeholder="0,00"></label>
+      <label><span data-so="mensal anual">Vencimento</span><span data-so="parcelado" hidden>Vencimento da 1ª parcela</span> <input type="date" name="vencimento" required value="${venc}"></label>
+      <label><span data-so="mensal">Valor (R$)</span><span data-so="anual parcelado" hidden>Valor da anuidade, sem desconto (R$)</span>
+        <input type="text" name="valor" inputmode="decimal" required value="${esc(reaisDe(aj.padrao.valor))}" placeholder="0,00" data-mensal="${esc(reaisDe(aj.padrao.valor))}" data-anual="${esc(reaisDe(aj.padrao.anual))}"></label>
     </div>`;
+}
+// Desconto do lançamento individual: em % ou R$, sempre com motivo. A alçada de quem lança aparece junto.
+const camposDesconto = (alcada) => `
+    <details class="bloco-desconto"><summary>Dar desconto <span class="pequeno suave">(sua alçada: até ${pct(alcada)})</span></summary>
+      <div class="grade">
+        <label>Desconto <span class="campo-com-tipo"><input type="text" name="desconto" inputmode="decimal" placeholder="0"><select name="desconto_tipo" aria-label="Tipo do desconto"><option value="pct">%</option><option value="valor">R$</option></select></span></label>
+        <label>Motivo <input type="text" name="desconto_motivo" maxlength="300" placeholder="Ex.: acordo da Diretoria"></label>
+      </div>
+    </details>`;
+function ligarFormaLancamento(form, aj) {
+  const valor = form.valor;
+  const venc = form.vencimento;
+  const dia = String(aj.padrao.dia).padStart(2, '0');
+  let anterior = 'mensal';
+  let vencAuto = venc.value;
+  // Vencimento sugerido: o do mês da competência (mensal) ou janeiro do ano (anuidade), enquanto a pessoa não mudar.
+  const sugerir = () => {
+    if (venc.value !== vencAuto) return;
+    const p = form.querySelector('[name=plano]:checked').value;
+    const novo = p === 'mensal' ? (form.competencia.value ? `${form.competencia.value}-${dia}` : '') : (/^\d{4}$/.test(form.ano.value) ? `${form.ano.value}-01-${dia}` : '');
+    if (novo) { venc.value = novo; vencAuto = novo; }
+  };
+  form.competencia.addEventListener('change', sugerir);
+  form.ano.addEventListener('input', sugerir);
+  const mostrar = () => {
+    const p = form.querySelector('[name=plano]:checked').value;
+    form.querySelectorAll('[data-so]').forEach((el) => { el.hidden = !el.dataset.so.split(' ').includes(p); });
+    // Troca o valor sugerido entre mensal e anual, sem apagar o que a pessoa escreveu.
+    const de = anterior === 'mensal' ? 'mensal' : 'anual';
+    const para = p === 'mensal' ? 'mensal' : 'anual';
+    if (de !== para && (!valor.value || valor.value === valor.dataset[de])) valor.value = valor.dataset[para] || '';
+    anterior = p;
+    sugerir();
+  };
+  form.querySelectorAll('[name=plano]').forEach((r) => r.addEventListener('change', mostrar));
+  mostrar();
 }
 
 // Baixa, estorno e cancelamento: iguais na ficha e na lista de contribuições.
@@ -350,8 +474,33 @@ function ligarAcoesContribuicao(raiz, linhas, meios, hoje, depois) {
         <label>Pago em <input type="date" name="pago_em" required value="${hoje}" max="${hoje}"></label>
         <label>Valor pago (R$) <input type="text" name="valor_pago" inputmode="decimal" value="${esc(String(c.valor).replace('.', ','))}"></label>
       </div>
-      <label>Como foi pago <select name="meio" required><option value="">Escolha</option>${opcoes(Object.entries(meios), '')}</select></label>`,
+      <label>Como foi pago <select name="meio" required><option value="">Escolha</option>${opcoes(Object.entries(meios), '')}</select></label>
+      <label id="motivo-menor" hidden>Motivo do desconto <span class="opcional">(pagou menos que ${real(c.valor)})</span><input type="text" name="desconto_motivo" maxlength="300"></label>`,
     'Dar baixa', async (v) => { await api(`/api/contribuicoes/${c.id}/baixa`, { body: v }); await depois(); }, { verde: true });
+    const f = $('#f-janela');
+    const confere = () => {
+      let n = String(f.valor_pago.value).replace(/[R$\s]/g, '');
+      n = n.includes(',') ? Number(n.replace(/\./g, '').replace(',', '.')) : Number(n);
+      const menor = n > 0 && n < Number(c.valor);
+      $('#motivo-menor').hidden = !menor;
+      f.desconto_motivo.required = menor;
+    };
+    f.valor_pago.addEventListener('input', confere);
+  }));
+  raiz.querySelectorAll('[data-desconto]').forEach((b) => b.addEventListener('click', async () => {
+    const c = de(b.dataset.desconto);
+    const { alcada } = await api(`/api/associados/ficha/${c.associado_id}`).catch(() => ({ alcada: 0 }));
+    formulario(`Desconto: ${nomeContrib(c)}`, `<p>Em aberto: <b>${real(c.valor)}</b>${c.nome ? ` · ${esc(c.nome)}` : ''}</p>
+      <div class="grade">
+        <label>Desconto <span class="campo-com-tipo"><input type="text" name="desconto" inputmode="decimal" required placeholder="0"><select name="desconto_tipo" aria-label="Tipo do desconto"><option value="pct">%</option><option value="valor">R$</option></select></span></label>
+        <label>Motivo <input type="text" name="desconto_motivo" maxlength="300" required></label>
+      </div>
+      <p class="pequeno suave">Sua alçada: até ${pct(alcada)}. Acima disso, o desconto espera um gestor aprovar.</p>`,
+    'Dar desconto', async (v) => {
+      const r = await api(`/api/contribuicoes/${c.id}/desconto`, { body: v });
+      await depois();
+      if (r.precisa_aprovacao) setTimeout(() => alert('Desconto acima da sua alçada: ficou esperando a aprovação de um gestor.'), 50);
+    });
   }));
   raiz.querySelectorAll('[data-cancelar]').forEach((b) => b.addEventListener('click', () => {
     const c = de(b.dataset.cancelar);
@@ -385,8 +534,8 @@ export async function telaContribuicoes() {
     </div>
     ${d.linhas.length ? `<div class="cartao rolagem" style="padding:6px 10px"><table class="empilha"><thead><tr><th>Associado</th><th>Contribuição</th><th>Vence</th><th style="text-align:right">Valor</th><th>Situação</th><th></th></tr></thead><tbody>
       ${d.linhas.map((c) => `<tr class="${c.situacao === 'cancelada' ? 'cancelado' : ''}"><td><a href="#/associado/${c.associado_id}"><b>${esc(c.nome)}</b></a><br><span class="pequeno suave">${esc(fmtDoc(c.documento))}</span></td>
-        <td data-rotulo="Contribuição">${esc(c.descricao)} · ${esc(competencia(c.competencia))}</td><td data-rotulo="Vence">${dia(c.vencimento)}</td>
-        <td data-rotulo="Valor" style="text-align:right">${real(c.valor_pago || c.valor)}</td>
+        <td data-rotulo="Contribuição">${esc(nomeContrib(c))}${c.desconto_pedido ? '<br><span class="selo ouro">Desconto aguardando</span>' : ''}</td><td data-rotulo="Vence">${dia(c.vencimento)}</td>
+        <td data-rotulo="Valor" style="text-align:right">${real(c.valor_pago || c.valor)}${c.situacao === 'paga' ? '' : valorComDesconto(c)}</td>
         <td data-rotulo="Situação">${c.situacao === 'paga' ? `<span class="selo verde">Paga ${dia(c.pago_em)}</span>` : c.situacao === 'cancelada' ? '<span class="selo cinza">Cancelada</span>' : c.atrasada ? '<span class="selo vermelho">Atrasada</span>' : '<span class="selo azul">Em aberto</span>'}</td>
         <td data-rotulo=""><div class="linha" style="justify-content:flex-end;gap:6px">${lanca() && c.situacao === 'aberta' ? `<button class="botao verde mini" data-baixa="${c.id}">Dar baixa</button>` : ''}
           ${c.situacao === 'aberta' && c.atrasada && c.telefone ? `<a class="botao claro mini" target="_blank" rel="noopener" href="https://wa.me/55${esc(c.telefone)}?text=${encodeURIComponent(`Olá${String(c.documento).length === 14 ? '' : `, ${c.nome.split(' ')[0]}`}! Aqui é o Sincor-GO. Consta em aberto a ${c.descricao.toLowerCase()} de ${competencia(c.competencia)} (${real(c.valor)}), vencida em ${dia(c.vencimento)}. Se já pagou, desconsidere e nos mande o comprovante.`)}">Lembrar</a>` : ''}</div></td></tr>`).join('')}
@@ -394,8 +543,8 @@ export async function telaContribuicoes() {
   $('#competencia').addEventListener('change', (e) => { location.hash = `#/contribuicoes?filtro=${filtro}${e.target.value ? `&competencia=${e.target.value}` : ''}`; });
   $('#lote')?.addEventListener('click', lote);
   $('#planilha').addEventListener('click', () => {
-    const csv = [['Associado', 'CPF/CNPJ', 'Descrição', 'Competência', 'Vencimento', 'Valor', 'Situação', 'Pago em', 'Valor pago', 'Meio']]
-      .concat(d.linhas.map((c) => [c.nome, fmtDoc(c.documento), c.descricao, competencia(c.competencia), dia(c.vencimento), String(c.valor).replace('.', ','),
+    const csv = [['Associado', 'CPF/CNPJ', 'Descrição', 'Competência', 'Parcela', 'Vencimento', 'Valor', 'Desconto', 'Situação', 'Pago em', 'Valor pago', 'Meio']]
+      .concat(d.linhas.map((c) => [c.nome, fmtDoc(c.documento), c.descricao, competencia(c.competencia), c.parcela ? `${c.parcela}/${c.parcelas}` : '', dia(c.vencimento), String(c.valor).replace('.', ','), Number(c.desconto) ? String(c.desconto).replace('.', ',') : '',
         c.situacao === 'aberta' && c.atrasada ? 'atrasada' : c.situacao, dia(c.pago_em), c.valor_pago ? String(c.valor_pago).replace('.', ',') : '', d.meios[c.meio] || '']))
       .map((l) => l.map((x) => `"${String(x ?? '').replace(/"/g, '""').replace(/^[=+\-@]/, "'$&")}"`).join(';')).join('\r\n');
     const a = document.createElement('a');
@@ -410,21 +559,24 @@ export async function telaContribuicoes() {
   async function lote() {
     const aj = await api('/api/associados/ajustes');
     let confirmado = false;
-    const form = formulario('Lançar em lote', `${camposContribuicao(aj, d.hoje)}
+    const form = formulario('Lançar em lote', `${camposContribuicao(aj, d.hoje)}<p class="pequeno suave">Desconto individual se dá na ficha de cada associado.</p>
       <label>Para quem <select name="publico">${opcoes([['todos', 'Todo o quadro (ativos e suspensos)'], ['pf', 'Só pessoas físicas (CPF)'], ['pj', 'Só corretoras (CNPJ)']], 'todos')}</select></label>
       <div id="previa-lote"></div>`, 'Conferir', async (v) => {
       if (!confirmado) {
         const r = await api('/api/contribuicoes/lote', { body: v });
-        $('#previa-lote').innerHTML = `<div class="aviso ${r.entram ? 'ok' : 'atencao'}">${r.entram ? `Entram <b>${r.entram}</b> associados, total de <b>${esc(r.total)}</b>.` : 'Ninguém para lançar.'}${r.ja_lancados ? ` ${r.ja_lancados} já têm esta contribuição e ficam de fora.` : ''}</div>`;
+        $('#previa-lote').innerHTML = `<div class="aviso ${r.entram ? 'ok' : 'atencao'}">${r.entram ? `Entram <b>${r.entram}</b> associados, <b>${esc(r.por_associado)}</b> cada${r.parcela ? ` (${r.parcelas} parcelas de ${esc(r.parcela)})` : ''}${Number(r.regra) ? `, já com o desconto à vista de ${real(r.regra)}` : ''}: total de <b>${esc(r.total)}</b>.` : 'Ninguém para lançar.'}${r.ja_lancados ? ` ${r.ja_lancados} já têm esta contribuição ou o ano coberto e ficam de fora.` : ''}</div>`;
         if (r.entram) { confirmado = true; form.querySelector('button[type=submit]').textContent = `Lançar para ${r.entram}`; }
         return false;
       }
       const r = await api('/api/contribuicoes/lote', { body: { ...v, confirmar: true } });
-      location.hash = `#/contribuicoes?filtro=aberta&competencia=${v.competencia}`;
-      setTimeout(() => alert(`${r.criadas} contribuições lançadas.`), 50);
-    }, { verde: true });
+      location.hash = `#/contribuicoes?filtro=aberta&competencia=${v.plano === 'mensal' ? v.competencia : v.ano}`;
+      setTimeout(() => alert(`${r.criadas} associados com contribuição lançada.`), 50);
+    }, { verde: true, larga: true });
+    ligarFormaLancamento(form, aj);
     // Mudou qualquer campo: confere de novo antes de lançar.
-    form.addEventListener('input', () => { confirmado = false; form.querySelector('button[type=submit]').textContent = 'Conferir'; $('#previa-lote').innerHTML = ''; });
+    const desfaz = () => { confirmado = false; form.querySelector('button[type=submit]').textContent = 'Conferir'; $('#previa-lote').innerHTML = ''; };
+    form.addEventListener('input', desfaz);
+    form.addEventListener('change', desfaz);
   }
 }
 
@@ -576,6 +728,18 @@ export async function telaAjustesAssociados() {
         <label>Valor (R$) <input type="text" name="valor" inputmode="decimal" value="${esc(aj.padrao.valor ? String(aj.padrao.valor).replace('.', ',') : '')}" placeholder="0,00"></label>
         <label>Dia do vencimento <input type="number" name="dia" min="1" max="28" value="${esc(aj.padrao.dia)}"></label>
       </div>
+      <h2>Anuidade</h2>
+      <div class="grade">
+        <label>Valor da anuidade (R$) <input type="text" name="anual" inputmode="decimal" value="${esc(aj.padrao.anual ? String(aj.padrao.anual).replace('.', ',') : '')}" placeholder="0,00"></label>
+        <label>Desconto à vista (%) <input type="text" name="avista_pct" inputmode="decimal" value="${esc(aj.padrao.avista_pct ? String(aj.padrao.avista_pct).replace('.', ',') : '')}" placeholder="0"></label>
+        <label>Máximo de parcelas <input type="number" name="parcelas_max" min="2" max="12" value="${esc(aj.padrao.parcelas_max)}"></label>
+      </div>
+      <h2>Alçadas de desconto</h2>
+      <p class="pequeno suave">Desconto máximo que cada perfil dá sozinho, em %. Acima disso, o lançamento sai sem o desconto e o pedido espera outro gestor aprovar. O desconto à vista acima é regra e não conta.</p>
+      <div class="grade">
+        <label>Financeiro até (%) <input type="text" name="alcada_financeiro" inputmode="decimal" value="${esc(String(aj.alcadas.financeiro).replace('.', ','))}"></label>
+        <label>Gestor até (%) <input type="text" name="alcada_gestor" inputmode="decimal" value="${esc(String(aj.alcadas.gestor).replace('.', ','))}"></label>
+      </div>
       <div class="aviso erro aviso-form" hidden></div>
       <div class="aviso ok" id="salvo" hidden>Salvo.</div>
       <button class="botao" type="submit">Salvar</button>
@@ -585,7 +749,11 @@ export async function telaAjustesAssociados() {
     </div>`;
   ui.aoEnviar($('#f-ajustes'), async (v) => {
     $('#salvo').hidden = true;
-    await api('/api/associados/ajustes', { method: 'PUT', body: { pausa_dias: v.pausa_dias, como_pagar: v.como_pagar, padrao: { descricao: v.descricao, valor: v.valor, dia: v.dia } } });
+    await api('/api/associados/ajustes', { method: 'PUT', body: {
+      pausa_dias: v.pausa_dias, como_pagar: v.como_pagar,
+      padrao: { descricao: v.descricao, valor: v.valor, dia: v.dia, anual: v.anual, avista_pct: v.avista_pct, parcelas_max: v.parcelas_max },
+      alcadas: { financeiro: v.alcada_financeiro, gestor: v.alcada_gestor },
+    } });
     $('#salvo').hidden = false;
   });
 }

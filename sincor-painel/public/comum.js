@@ -31,26 +31,50 @@ export function fmtQuando(q) {
 export const fmtHora = (iso) =>
   iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 
-// Aplica máscara enquanto a pessoa digita: <input data-mascara="cpf|cnpj|tel|doc|contato">
-// Nos campos de CNPJ, os dados da Receita preenchem os campos indicados em data-preenche (nome),
-// data-preenche-contato e data-preenche-endereco, sem apagar o que a pessoa escreveu.
+// Aplica máscara enquanto a pessoa digita: <input data-mascara="cpf|cnpj|tel|doc|contato|cep">
+// O mesmo preenchimento em todas as telas (os atributos dizem quais campos do formulário recebem o quê,
+// e nada que a pessoa escreveu é apagado):
+//   CPF  -> SUSEP: data-preenche (nome) e data-preenche-susep (registro).
+//   CNPJ -> Receita: data-preenche (razão social), data-preenche-contato, data-preenche-endereco (uma linha),
+//           data-preenche-telefone, data-preenche-email e data-campos-endereco="prefixo" (cep, rua, numero,
+//           complemento, bairro, cidade, uf); e SUSEP da empresa em data-preenche-susep.
+//   CEP  -> com data-busca-cep, preenche rua, bairro, cidade e UF do mesmo prefixo (ex.: "cep" -> "rua").
 export function mascaras(raiz = document) {
-  const mapa = { cep: (v) => { const n = String(v).replace(/\D/g, '').slice(0, 8); return n.length > 5 ? `${n.slice(0, 5)}-${n.slice(5)}` : n; }, cpf: fmtCpf, cnpj: fmtCnpj, tel: fmtTel, doc: fmtDoc, contato: fmtContato };
+  const mapa = { cep: fmtCep, cpf: fmtCpf, cnpj: fmtCnpj, tel: fmtTel, doc: fmtDoc, contato: fmtContato };
   for (const campo of raiz.querySelectorAll('[data-mascara]')) {
+    if (campo.dataset.mascaraLigada) continue;
+    campo.dataset.mascaraLigada = '1';
     campo.addEventListener('input', () => {
       const novo = mapa[campo.dataset.mascara](campo.value);
       if (novo !== campo.value) campo.value = novo;
     });
     if (['cpf', 'cnpj', 'doc'].includes(campo.dataset.mascara)) conferirDocumento(campo);
+    if (campo.dataset.mascara === 'cep' && 'buscaCep' in campo.dataset) buscarCep(campo);
   }
 }
+const fmtCep = (v) => { const n = String(v).replace(/\D/g, '').slice(0, 8); return n.length > 5 ? `${n.slice(0, 5)}-${n.slice(5)}` : n; };
 
-// Confere os dígitos do CPF/CNPJ e, no CNPJ, busca a empresa na Receita (pelo servidor do portal).
-function conferirDocumento(campo) {
+// Telas da equipe usam as consultas internas; as abertas ao público, as públicas (com limite menor).
+const interno = () => location.pathname.startsWith('/admin');
+const consultas = {
+  cnpj: (n) => `${interno() ? '/api' : '/api/publico'}/cnpj/${n}`,
+  susep: (n) => (interno() ? `/api/susep/${n}` : `/api/publico/cadastro-susep/${n}`),
+  cep: (n) => (interno() ? `/api/cep/${n}` : `/api/publico/cadastro-cep/${n}`),
+};
+
+// Preenche um campo do formulário só se estiver vazio ou se fomos nós que o preenchemos antes.
+function preencherCampo(form, nome, valor) {
+  const alvo = nome && form?.elements[nome];
+  if (!alvo) return;
+  if (alvo.value.trim() && alvo.value !== alvo.dataset.automatico) return;
+  alvo.value = valor || '';
+  alvo.dataset.automatico = alvo.value;
+  if (valor) alvo.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function avisoDe(campo) {
   let aviso;
-  let espera;
-  let ultimo = '';
-  const dizer = (texto, erro = false) => {
+  return (texto, tom = '') => {
     if (!aviso && !texto) return;
     if (!aviso) {
       aviso = document.createElement('span');
@@ -60,42 +84,108 @@ function conferirDocumento(campo) {
     }
     aviso.textContent = texto;
     aviso.hidden = !texto;
-    aviso.classList.toggle('erro', erro);
+    aviso.classList.toggle('erro', tom === 'erro');
+    aviso.classList.toggle('neutro', tom === 'neutro');
   };
-  const preencher = (nomeDoCampo, valor) => {
-    const alvo = nomeDoCampo && campo.form?.elements[nomeDoCampo];
-    if (!alvo) return;
-    // Só preenche campo vazio ou que nós mesmos preenchemos antes.
-    if (alvo.value.trim() && alvo.value !== alvo.dataset.automatico) return;
-    alvo.value = valor || '';
-    alvo.dataset.automatico = alvo.value;
+}
+
+function conferirDocumento(campo) {
+  const dizer = avisoDe(campo);
+  const ds = campo.dataset;
+  let espera;
+  let ultimo = '';
+  const p = (nome) => preencherCampo(campo.form, nome[0], nome[1]);
+  const camposEndereco = (e) => {
+    if (ds.camposEndereco === undefined) return;
+    const x = ds.camposEndereco;
+    const cep = e?.cep && /^\d{8}$/.test(e.cep) ? fmtCep(e.cep) : e?.cep;
+    [[`${x}cep`, cep], [`${x}rua`, e?.logradouro || e?.rua], [`${x}numero`, e?.numero], [`${x}complemento`, e?.complemento],
+      [`${x}bairro`, e?.bairro], [`${x}cidade`, e?.cidade], [`${x}uf`, e?.uf]].forEach(p);
   };
-  const preencherTudo = (e) => {
-    preencher(campo.dataset.preenche, e?.razao_social);
-    preencher(campo.dataset.preencheContato, e && (e.telefone ? fmtTel(e.telefone) : e.email));
-    preencher(campo.dataset.preencheEndereco, e?.endereco);
+  const daReceita = (e) => {
+    [[ds.preenche, e?.razao_social], [ds.preencheContato, e && (e.telefone ? fmtTel(e.telefone) : e.email)], [ds.preencheEndereco, e?.endereco],
+      [ds.preencheTelefone, e?.telefone ? fmtTel(e.telefone) : ''], [ds.preencheEmail, e?.email]].forEach(p);
+    camposEndereco(e);
   };
+  const daSusep = (s, comNome) => {
+    p([ds.preencheSusep, s?.found ? s.numero : '']);
+    if (comNome) p([ds.preenche, s?.found ? s.nome : '']);
+  };
+  const frase = (s) => (s?.found ? `SUSEP ${s.numero}${s.ativo ? '' : ` (${s.situacao || 'sem situação'})`}` : '');
   campo.addEventListener('input', () => {
     const n = d(campo.value);
     if (n === ultimo) return;
     ultimo = n;
     clearTimeout(espera);
-    preencherTudo(null);
-    const completo = campo.dataset.mascara === 'cpf' ? n.length === 11 : n.length === 14 || (campo.dataset.mascara === 'doc' && n.length === 11);
+    daReceita(null);
+    daSusep(null, true);
+    const cpf = n.length === 11 && campo.dataset.mascara !== 'cnpj';
+    const completo = campo.dataset.mascara === 'cpf' ? n.length === 11 : n.length === 14 || cpf;
     if (!completo) return dizer('');
-    if (!documentoValido(n)) return dizer(`${n.length === 14 ? 'CNPJ' : 'CPF'} inválido: confira os números.`, true);
-    if (n.length !== 14) return dizer('');
-    dizer('Consultando a Receita…');
+    if (!documentoValido(n)) return dizer(`${n.length === 14 ? 'CNPJ' : 'CPF'} inválido: confira os números.`, 'erro');
+    const querSusep = ds.preencheSusep !== undefined;
+    if (cpf) {
+      // CPF: a SUSEP é a única fonte pública com o nome (só de quem é corretor).
+      if (!querSusep && !ds.preenche) return dizer('');
+      dizer('Consultando a SUSEP…', 'neutro');
+      espera = setTimeout(async () => {
+        try {
+          const s = await api(consultas.susep(n));
+          if (d(campo.value) !== n) return;
+          daSusep(s, true);
+          if (s.found) dizer(`${s.nome} · ${frase(s)}`, s.ativo ? '' : 'erro');
+          else dizer(querSusep ? 'Sem registro na SUSEP com este CPF: preencha à mão.' : '', 'neutro');
+        } catch (erro) {
+          if (d(campo.value) === n) dizer(querSusep ? erro.message : '', 'neutro');
+        }
+      }, 300);
+      return;
+    }
+    dizer('Consultando a Receita…', 'neutro');
     espera = setTimeout(async () => {
+      const susep = querSusep ? api(consultas.susep(n)).catch(() => null) : Promise.resolve(null);
       try {
-        const e = await api(`${location.pathname.startsWith('/admin') ? '/api' : '/api/publico'}/cnpj/${n}`);
+        const e = await api(consultas.cnpj(n));
         if (d(campo.value) !== n) return;
-        preencherTudo(e);
-        dizer(`${e.razao_social} · ${e.ativa ? 'Ativa' : `Atenção: ${e.situacao || 'sem situação'}`}${e.cidade ? ` · ${e.cidade}/${e.uf}` : ''}`, !e.ativa);
+        daReceita(e);
+        const s = await susep;
+        if (d(campo.value) !== n) return;
+        daSusep(s, false);
+        dizer([e.razao_social, e.ativa ? 'Ativa' : `Atenção: ${e.situacao || 'sem situação'}`, e.cidade && `${e.cidade}/${e.uf}`, frase(s)].filter(Boolean).join(' · '), e.ativa ? '' : 'erro');
       } catch (erro) {
-        if (d(campo.value) === n) dizer(erro.message, true);
+        if (d(campo.value) === n) dizer(erro.message, 'erro');
       }
     }, 300);
+  });
+}
+
+// CEP: a rua, o bairro, a cidade e a UF vêm preenchidos; a pessoa completa o número.
+function buscarCep(campo) {
+  const dizer = avisoDe(campo);
+  const x = campo.name.replace(/cep$/, '');
+  let espera;
+  let ultimo = '';
+  const p = (nome, valor) => preencherCampo(campo.form, x + nome, valor);
+  campo.addEventListener('input', () => {
+    const n = d(campo.value);
+    if (n === ultimo) return;
+    ultimo = n;
+    clearTimeout(espera);
+    if (n.length !== 8) return dizer('');
+    dizer('Consultando o CEP…', 'neutro');
+    espera = setTimeout(async () => {
+      try {
+        const e = await api(consultas.cep(n));
+        if (d(campo.value) !== n) return;
+        if (!e.found) return dizer('CEP não encontrado: confira ou preencha à mão.', 'erro');
+        p('rua', e.rua); p('bairro', e.bairro); p('cidade', e.cidade); p('uf', e.uf);
+        dizer(e.rua ? '' : 'CEP geral da cidade: informe a rua e o bairro.', 'neutro');
+        const numero = campo.form?.elements[`${x}numero`];
+        if (e.rua && numero && !numero.value) numero.focus();
+      } catch (erro) {
+        if (d(campo.value) === n) dizer(erro.message, 'erro');
+      }
+    }, 250);
   });
 }
 

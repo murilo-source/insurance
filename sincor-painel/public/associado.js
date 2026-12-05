@@ -261,7 +261,7 @@ async function telaContribuicoes() {
     <div class="area-cartao">${eu.como_pagar ? `<h2>Como pagar</h2><p>${comLinks(eu.como_pagar)}</p>` : ''}
       <button class="area-botao mini" id="comprovante" style="margin-top:${eu.como_pagar ? '6px' : '0'}">Enviar comprovante de pagamento</button></div>
     ${d.linhas.length ? `<div class="area-cartao area-lista">${d.linhas.map((c) => `<div class="area-linha">
-      <span><b>${esc(c.descricao)}</b><small>${esc(competencia(c.competencia))} · vence ${dia(c.vencimento)}</small></span>
+      <span><b>${esc(c.descricao)}${c.parcela ? ` · ${c.parcela}/${c.parcelas}` : ''}</b><small>${esc(/^\d{4}-\d{2}$/.test(c.competencia) ? `${competencia(c.competencia)} · ` : '')}vence ${dia(c.vencimento)}${Number(c.desconto) > 0 && c.situacao !== 'paga' ? ` · desconto de ${real(c.desconto)}` : ''}</small></span>
       <span class="area-valor">${real(c.valor_pago || c.valor)}${sit(c)}</span></div>`).join('')}</div>` : '<div class="area-cartao">Nenhuma contribuição lançada.</div>'}`;
   $('#comprovante').addEventListener('click', () => {
     formPedido();
@@ -301,7 +301,16 @@ function telaDados() {
     <form class="area-cartao" id="f-dados"><h2>Contato</h2>
       <label>E-mail <input type="email" name="email" maxlength="160" autocapitalize="none" value="${esc(a.email || '')}"></label>
       <label>Celular <input type="tel" name="telefone" data-mascara="tel" value="${esc(a.telefone ? fmtTel(a.telefone) : '')}"></label>
-      <label>Cidade <input type="text" name="cidade" maxlength="80" value="${esc(a.cidade || '')}"></label>
+      <h2 style="margin-top:14px">Endereço</h2>
+      <div class="grade endereco">
+        <label class="e-cep">CEP <input type="text" name="cep" inputmode="numeric" autocomplete="postal-code" data-mascara="cep" data-busca-cep value="${esc(a.cep ? `${a.cep.slice(0, 5)}-${a.cep.slice(5)}` : '')}"></label>
+        <label class="e-rua">Rua <input type="text" name="rua" maxlength="160" autocomplete="address-line1" value="${esc(a.rua || '')}"></label>
+        <label class="e-num">Número <input type="text" name="numero" maxlength="20" value="${esc(a.numero || '')}"></label>
+        <label class="e-comp">Complemento <input type="text" name="complemento" maxlength="80" autocomplete="address-line2" value="${esc(a.complemento || '')}"></label>
+        <label class="e-bairro">Bairro <input type="text" name="bairro" maxlength="80" value="${esc(a.bairro || '')}"></label>
+        <label class="e-cidade">Cidade <input type="text" name="cidade" maxlength="80" autocomplete="address-level2" value="${esc(a.cidade || '')}"></label>
+        <label class="e-uf">UF <input type="text" name="uf" maxlength="2" autocapitalize="characters" autocomplete="address-level1" value="${esc(a.uf || '')}"></label>
+      </div>
       <div class="aviso erro aviso-form" hidden></div><div class="aviso ok" id="dados-ok" hidden>Salvo.</div>
       <button class="botao" type="submit">Salvar</button></form>
     <form class="area-cartao" id="f-senha"><h2>Trocar a senha</h2>

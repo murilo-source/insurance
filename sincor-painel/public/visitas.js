@@ -22,7 +22,7 @@ export async function telaVisitas(tela, admin) {
     <form class="cartao" id="f-visita">
       <h3>Registrar chegada</h3>
       <div class="grade">
-        <label>CPF <span class="opcional">(opcional, preenche o resto)</span><input type="text" name="cpf" inputmode="numeric" data-mascara="cpf"></label>
+        <label>CPF <span class="opcional">(opcional, preenche o resto)</span><input type="text" name="cpf" inputmode="numeric" data-mascara="cpf" data-preenche="nome"></label>
         <label>Nome <input type="text" name="nome" required></label>
         <label>Corretora <span class="opcional">(opcional)</span><input type="text" name="empresa"></label>
         <label>Celular <span class="opcional">(opcional)</span><input type="tel" name="telefone" inputmode="numeric" data-mascara="tel"></label>

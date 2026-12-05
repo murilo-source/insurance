@@ -38,7 +38,7 @@ const dataValida = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.pa
 
 // Em atraso: contribuição aberta com vencimento antes de hoje (horário de Goiânia).
 const HOJE = `(now() at time zone 'America/Sao_Paulo')::date`;
-const RESUMO = `a.id, a.documento, a.nome, a.tipo, a.status, a.ativo, a.susep, a.email, a.telefone, a.cidade,
+const RESUMO = `a.id, a.documento, a.nome, a.tipo, a.status, a.ativo, a.susep, a.email, a.telefone, a.cidade, a.cep, a.rua, a.numero, a.complemento, a.bairro, a.uf,
   a.filiado_em::text as filiado_em, a.ultimo_acesso, (a.senha is not null) as tem_acesso, associado_com_direitos(a.id) as com_direitos,
   (select count(*)::int from contribuicoes c where c.associado_id = a.id and c.situacao = 'aberta' and c.vencimento < ${HOJE}) as atrasadas,
   (select coalesce(sum(c.valor), 0)::text from contribuicoes c where c.associado_id = a.id and c.situacao = 'aberta' and c.vencimento < ${HOJE}) as valor_atrasado,
@@ -46,6 +46,7 @@ const RESUMO = `a.id, a.documento, a.nome, a.tipo, a.status, a.ativo, a.susep, a
   (select max(c.pago_em)::text from contribuicoes c where c.associado_id = a.id and c.situacao = 'paga') as ultimo_pagamento`;
 const CONTRIB = `c.id, c.associado_id, c.competencia, c.descricao, c.vencimento::text as vencimento, c.valor::text as valor, c.situacao,
   c.pago_em::text as pago_em, c.valor_pago::text as valor_pago, c.meio, c.baixa_por, c.baixa_em, c.motivo, c.criada_por, c.criada_em,
+  c.plano, c.parcela, c.parcelas, c.grupo, c.valor_cheio::text as valor_cheio, c.desconto::text as desconto, c.desconto_motivo, c.desconto_pedido::text as desconto_pedido,
   (c.situacao = 'aberta' and c.vencimento < ${HOJE}) as atrasada`;
 
 export const anotar = (db, autor, associadoId, acao) =>
@@ -53,14 +54,22 @@ export const anotar = (db, autor, associadoId, acao) =>
     [associadoId, autor?.id ?? null, autor?.nome || 'Portal', acao]);
 
 async function ajustes() {
-  const linhas = await q(`select chave, valor from config where chave in ('associados_pausa_dias','associados_como_pagar','associados_padrao')`);
+  const linhas = await q(`select chave, valor from config where chave in ('associados_pausa_dias','associados_como_pagar','associados_padrao','associados_alcadas')`);
   const c = Object.fromEntries(linhas.map((l) => [l.chave, l.valor]));
   let padrao = {};
+  let alcadas = {};
   try { padrao = JSON.parse(c.associados_padrao || '{}'); } catch { /* fica vazio */ }
+  try { alcadas = JSON.parse(c.associados_alcadas || '{}'); } catch { /* fica vazio */ }
   return {
     pausa_dias: c.associados_pausa_dias ? Number(c.associados_pausa_dias) : null,
     como_pagar: c.associados_como_pagar || '',
-    padrao: { descricao: padrao.descricao || 'Mensalidade', valor: padrao.valor || '', dia: padrao.dia || 10 },
+    padrao: {
+      descricao: padrao.descricao || 'Mensalidade', valor: padrao.valor || '', dia: padrao.dia || 10,
+      // Anuidade: valor cheio do ano, desconto de quem paga à vista (regra da Diretoria) e o máximo de parcelas.
+      anual: padrao.anual || '', avista_pct: Number(padrao.avista_pct) || 0, parcelas_max: Number(padrao.parcelas_max) || 12,
+    },
+    // Desconto máximo (em %) que cada perfil dá sozinho. Acima disso, o desconto espera um gestor aprovar.
+    alcadas: { financeiro: Number(alcadas.financeiro) || 0, gestor: Number(alcadas.gestor) || 0 },
   };
 }
 
@@ -80,19 +89,120 @@ function camposCadastro(b, atual = {}) {
   const filiado = b.filiado_em !== undefined ? String(b.filiado_em || '') : atual.filiado_em || '';
   if (filiado && (!dataValida(filiado) || filiado > hojeLocal())) throw new Erro(422, 'Data de filiação inválida.');
   const tipo = b.tipo !== undefined ? (b.tipo === 'parceiro' ? 'parceiro' : 'corretor') : atual.tipo || 'corretor';
+  const cep = b.cep !== undefined ? soDigitos(b.cep) : atual.cep || '';
+  if (cep && cep.length !== 8) throw new Erro(422, 'CEP inválido: são 8 números.');
+  const uf = v('uf', 20).toUpperCase();
+  if (uf && !/^[A-Z]{2}$/.test(uf)) throw new Erro(422, 'UF inválida: use a sigla (ex.: GO).');
   return {
     nome, tipo, email: email || null, telefone: telefone || null, susep: v('susep', 40) || null, cidade: v('cidade', 80) || null,
+    cep: cep || null, rua: v('rua', 160) || null, numero: v('numero', 20) || null, complemento: v('complemento', 80) || null, bairro: v('bairro', 80) || null, uf: uf || null,
     filiado_em: filiado || null, observacoes: b.observacoes !== undefined ? String(b.observacoes ?? '').trim().slice(0, 2000) || null : atual.observacoes ?? null,
   };
 }
-function lerContribuicao(b) {
-  const competencia = texto(b.competencia, 7);
-  if (!/^\d{4}(-(0[1-9]|1[0-2]))?$/.test(competencia)) throw new Erro(422, 'Competência no formato AAAA-MM (mês) ou AAAA (ano).');
-  const descricao = texto(b.descricao, 80);
-  if (descricao.length < 3) throw new Erro(422, 'Informe a descrição (ex.: Mensalidade).');
+// ---------- Formas de lançamento, desconto e alçada ----------
+// Contas em centavos para a soma das parcelas fechar com o total.
+export const PLANOS = { mensal: 'Mensal', anual: 'Anuidade à vista', parcelado: 'Anuidade parcelada' };
+const centavos = (v) => Math.round(Number(v) * 100);
+const reais = (c) => (c / 100).toFixed(2);
+// 1000 em 3 vira [334, 333, 333]: o centavo que sobra vai nas primeiras.
+const dividir = (total, n) => Array.from({ length: n }, (_, i) => Math.floor(total / n) + (i < total % n ? 1 : 0));
+// Mesmo dia nos meses seguintes; dia 31 em mês curto vira o último dia do mês.
+function somarMeses(iso, n) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1 + n, 1));
+  const ultimo = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(d, ultimo)).padStart(2, '0')}`;
+}
+// Mensal: um mês (competência AAAA-MM). Anuidade: o ano (AAAA), à vista (com o desconto da regra) ou em parcelas.
+function lerPlano(b, aj) {
+  const plano = PLANOS[b.plano] ? b.plano : 'mensal';
   const vencimento = String(b.vencimento || '');
-  if (!dataValida(vencimento)) throw new Erro(422, 'Informe o vencimento.');
-  return { competencia, descricao, vencimento, valor: lerValor(b.valor) };
+  if (!dataValida(vencimento)) throw new Erro(422, plano === 'parcelado' ? 'Informe o vencimento da 1ª parcela.' : 'Informe o vencimento.');
+  const cheio = lerValor(b.valor);
+  if (plano === 'mensal') {
+    const competencia = texto(b.competencia, 7);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(competencia)) throw new Erro(422, 'Informe o mês da competência.');
+    const descricao = texto(b.descricao, 80) || aj.padrao.descricao;
+    if (descricao.length < 3) throw new Erro(422, 'Informe a descrição (ex.: Mensalidade).');
+    return { plano, competencia, descricao, vencimento, cheio, parcelas: 1, regra: 0 };
+  }
+  const ano = String(b.ano || b.competencia || '').slice(0, 4);
+  if (!/^20\d{2}$/.test(ano)) throw new Erro(422, 'Informe o ano da anuidade.');
+  const parcelas = plano === 'parcelado' ? Math.trunc(Number(b.parcelas)) : 1;
+  if (plano === 'parcelado' && !(parcelas >= 2 && parcelas <= aj.padrao.parcelas_max)) throw new Erro(422, `Parcelas: de 2 a ${aj.padrao.parcelas_max}.`);
+  // O desconto de quem paga a anuidade à vista é regra da Diretoria: entra sozinho, sem alçada.
+  const regra = plano === 'anual' ? Math.round((centavos(cheio) * aj.padrao.avista_pct) / 100) : 0;
+  return { plano, competencia: ano, descricao: `Anuidade ${ano}`, vencimento, cheio, parcelas, regra };
+}
+// Desconto extra, em % ou em R$, sempre com motivo. 100% não é desconto: é isenção (cancelar com o motivo).
+function lerDesconto(b, base) {
+  const bruto = String(b.desconto ?? '').trim();
+  if (!bruto || /^0+([.,]0+)?$/.test(bruto)) return { c: 0, pct: 0 };
+  let c;
+  if (b.desconto_tipo === 'valor') c = centavos(lerValor(bruto));
+  else {
+    const pct = Number(bruto.replace('%', '').replace(',', '.'));
+    if (!(pct > 0 && pct <= 100)) throw new Erro(422, 'Desconto em %: um número de 0 a 100.');
+    c = Math.round((base * pct) / 100);
+  }
+  if (c >= base) throw new Erro(422, 'Desconto do valor inteiro é isenção: cancele a contribuição e escreva o motivo.');
+  const motivo = texto(b.desconto_motivo, 300);
+  if (motivo.length < 5) throw new Erro(422, 'Escreva o motivo do desconto.');
+  return { c, pct: Math.round((c / base) * 10000) / 100, motivo };
+}
+const alcadaDe = (usuario, aj) => aj.alcadas[usuario.acessos?.associados] ?? 0;
+const fmtPct = (p) => `${String(p).replace('.', ',')}%`;
+// As linhas do lançamento: valor de cada parcela, o cheio, o desconto já dado e o que espera aprovação.
+function montarLinhas(p, extra, aprovado) {
+  const cheioC = centavos(p.cheio);
+  const totalC = cheioC - p.regra - (aprovado ? extra : 0);
+  const n = p.parcelas;
+  const cheios = dividir(cheioC, n);
+  const valores = dividir(totalC, n);
+  const pedidos = dividir(aprovado ? 0 : extra, n);
+  return valores.map((v, i) => ({
+    competencia: p.competencia, descricao: p.descricao, vencimento: somarMeses(p.vencimento, i),
+    valor: reais(v), valor_cheio: reais(cheios[i]), desconto: reais(cheios[i] - v), desconto_pedido: pedidos[i] ? reais(pedidos[i]) : null,
+    parcela: n > 1 ? i + 1 : null, parcelas: n > 1 ? n : null,
+  }));
+}
+// Anuidade e mensalidade do mesmo ano não se somam: quem pagou o ano não recebe a mensalidade, e vice-versa.
+async function cobreAno(db, associadoId, p, aj) {
+  const ano = p.competencia.slice(0, 4);
+  if (p.plano === 'mensal') {
+    if (p.descricao.toLowerCase() !== aj.padrao.descricao.toLowerCase()) return '';
+    const [x] = await db.q(`select descricao from contribuicoes where associado_id = $1 and situacao <> 'cancelada' and competencia = $2 and plano in ('anual','parcelado') limit 1`, [associadoId, ano]);
+    return x ? `Já tem ${x.descricao}: a ${p.descricao.toLowerCase()} de ${fmtComp(p.competencia)} seria cobrança em dobro.` : '';
+  }
+  const [x] = await db.q(`select descricao, competencia from contribuicoes where associado_id = $1 and situacao <> 'cancelada'
+    and (competencia = $2 or (plano = 'mensal' and competencia like $2 || '-%' and lower(descricao) = lower($3))) order by competencia limit 1`, [associadoId, ano, aj.padrao.descricao]);
+  if (!x) return '';
+  return x.competencia === ano ? `Já tem ${x.descricao}.` : `Já tem ${x.descricao.toLowerCase()} em ${ano} (${fmtComp(x.competencia)}): a anuidade seria cobrança em dobro. Cancele as mensalidades antes.`;
+}
+// Grava as linhas; com desconto acima da alçada, abre o pedido de aprovação ligado a elas.
+async function gravarLinhas(db, usuario, associadoId, p, linhas, d, { lote = false } = {}) {
+  const grupo = linhas.length > 1 ? crypto.randomUUID() : null;
+  const motivoDesconto = [p.regra ? 'Desconto à vista (regra da Diretoria)' : '', d.c && !linhas[0].desconto_pedido ? d.motivo : ''].filter(Boolean).join('; ') || null;
+  const ids = [];
+  for (const l of linhas) {
+    const [x] = await db.q(`insert into contribuicoes (associado_id, competencia, descricao, vencimento, valor, criada_por, plano, parcela, parcelas, grupo, valor_cheio, desconto, desconto_motivo, desconto_pedido)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,
+    [associadoId, l.competencia, l.descricao, l.vencimento, l.valor, usuario.nome, p.plano, l.parcela, l.parcelas, grupo, l.valor_cheio, l.desconto, Number(l.desconto) ? motivoDesconto : null, l.desconto_pedido]).catch((e) => {
+      if (e.code === '23505') throw new Erro(409, `Já existe ${l.descricao} ${fmtComp(l.competencia)}${l.parcela ? ` (parcela ${l.parcela})` : ''} para este associado.`);
+      throw e;
+    });
+    ids.push(x.id);
+  }
+  const total = linhas.reduce((s, l) => s + centavos(l.valor), 0);
+  const forma = p.parcelas > 1 ? `em ${p.parcelas} parcelas de ${fmtValor(linhas[0].valor)}` : `à vista, ${fmtValor(reais(total))}`;
+  const dado = linhas.reduce((s, l) => s + centavos(l.desconto), 0);
+  await anotar(db, usuario, associadoId, `lançou ${p.descricao}${p.plano === 'mensal' ? ` ${fmtComp(p.competencia)}` : ''}${lote ? ' em lote' : ''} ${p.plano === 'mensal' ? `(${fmtValor(linhas[0].valor)}, vence ${fmtDia(linhas[0].vencimento)})` : forma}${dado ? ` com desconto de ${fmtValor(reais(dado))}` : ''}`);
+  if (linhas[0].desconto_pedido) {
+    await db.q(`insert into contribuicoes_descontos (associado_id, contribuicoes, valor, percentual, base, motivo, pedido_por_id, pedido_por)
+      values ($1,$2,$3,$4,$5,$6,$7,$8)`, [associadoId, ids, reais(d.c), d.pct, reais(total), d.motivo, usuario.id ?? null, usuario.nome]);
+    await anotar(db, usuario, associadoId, `pediu aprovação de desconto de ${fmtPct(d.pct)} (${fmtValor(reais(d.c))}) em ${p.descricao}: ${d.motivo}`);
+  }
+  return ids;
 }
 function lerArquivo(req) {
   const nome = texto(req.query.nome, 150).replace(/[\\/"\r\n]/g, '-');
@@ -168,11 +278,12 @@ export function rotasAssociados(app, { logado, tem, limite, urlBase, producao })
         coalesce(sum(valor_pago) filter (where situacao = 'paga' and extract(year from pago_em) = extract(year from ${HOJE})), 0)::text as recebido_ano
       from contribuicoes c join associados a on a.id = c.associado_id where a.status <> 'desligado'`);
     const [p] = await q(`select count(*) filter (where status in ('aberto','andamento'))::int as pedidos from associados_pedidos`);
+    const [dp] = await q(`select count(*)::int as descontos_pendentes from contribuicoes_descontos where situacao = 'pendente'`);
     const [f] = await q(`select count(*)::int as filiacoes from comite_cadastros k join comite_demandas d on d.id = k.demanda_id
       where d.parecer = 'favoravel' and d.situacao = 'concluida' and not exists (select 1 from associados a where a.documento = k.documento and a.status <> 'desligado')`);
     const meses = await q(`select to_char(pago_em, 'YYYY-MM') as mes, sum(valor_pago)::text as valor from contribuicoes
       where situacao = 'paga' and pago_em >= date_trunc('month', ${HOJE}) - interval '11 months' group by 1 order by 1`);
-    res.json({ ...n, ...c, ...p, ...f, meses, ajustes: await ajustes(), hoje: hojeLocal() });
+    res.json({ ...n, ...c, ...p, ...dp, ...f, meses, ajustes: await ajustes(), hoje: hojeLocal() });
   });
 
   // ---------- Lista e ficha ----------
@@ -208,6 +319,9 @@ export function rotasAssociados(app, { logado, tem, limite, urlBase, producao })
       documentos: veDocs ? await q('select id, origem, nome, tipo, tamanho, enviado_por, criado_em from associados_documentos where associado_id = $1 order by id', [a.id]) : [],
       pedidos: await q('select id, assunto, status, criado_em, respondido_em from associados_pedidos where associado_id = $1 order by id desc limit 50', [a.id]),
       registro: await q('select quando, autor_nome, acao from associados_registro where associado_id = $1 order by id desc limit 80', [a.id]),
+      descontos: await q(`select id, contribuicoes, valor::text as valor, percentual::text as percentual, motivo, pedido_por, pedido_por_id, pedido_em, situacao, decidido_por, decidido_em, resposta
+        from contribuicoes_descontos where associado_id = $1 order by id desc limit 30`, [a.id]),
+      eu: req.usuario.id, alcada: alcadaDe(req.usuario, await ajustes()), planos: PLANOS,
       convite_aberto: Boolean((await q('select 1 as ok from associados_convites where associado_id = $1 and usado_em is null and expira > now()', [a.id]))[0]),
     });
   });
@@ -218,9 +332,9 @@ export function rotasAssociados(app, { logado, tem, limite, urlBase, producao })
     const [dup] = await q('select id, status from associados where documento = $1', [documento]);
     if (dup) throw new Erro(409, dup.status === 'desligado' ? 'Este CPF/CNPJ já foi associado e está desligado. Abra a ficha e reative.' : 'Este CPF/CNPJ já está no quadro.');
     const id = await tx(async (db) => {
-      const [{ id }] = await db.q(`insert into associados (documento, nome, tipo, email, telefone, susep, cidade, filiado_em, observacoes)
-        values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
-      [documento, d.nome, d.tipo, d.email, d.telefone, d.susep, d.cidade, d.filiado_em || hojeLocal(), d.observacoes]);
+      const [{ id }] = await db.q(`insert into associados (documento, nome, tipo, email, telefone, susep, cidade, filiado_em, observacoes, cep, rua, numero, complemento, bairro, uf)
+        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning id`,
+      [documento, d.nome, d.tipo, d.email, d.telefone, d.susep, d.cidade, d.filiado_em || hojeLocal(), d.observacoes, d.cep, d.rua, d.numero, d.complemento, d.bairro, d.uf]);
       await anotar(db, req.usuario, id, 'cadastrou');
       return id;
     });
@@ -231,10 +345,13 @@ export function rotasAssociados(app, { logado, tem, limite, urlBase, producao })
     const a = await associadoDe(req.params.id);
     const d = camposCadastro(req.body || {}, a);
     await tx(async (db) => {
-      await db.q(`update associados set nome = $2, tipo = $3, email = $4, telefone = $5, susep = $6, cidade = $7, filiado_em = $8, observacoes = $9, atualizado_em = now() where id = $1`,
-        [a.id, d.nome, d.tipo, d.email, d.telefone, d.susep, d.cidade, d.filiado_em, d.observacoes]);
-      const nomes = { nome: 'nome', tipo: 'tipo', email: 'e-mail', telefone: 'telefone', susep: 'SUSEP', cidade: 'cidade', filiado_em: 'data de filiação', observacoes: 'observações' };
+      await db.q(`update associados set nome = $2, tipo = $3, email = $4, telefone = $5, susep = $6, cidade = $7, filiado_em = $8, observacoes = $9,
+        cep = $10, rua = $11, numero = $12, complemento = $13, bairro = $14, uf = $15, atualizado_em = now() where id = $1`,
+        [a.id, d.nome, d.tipo, d.email, d.telefone, d.susep, d.cidade, d.filiado_em, d.observacoes, d.cep, d.rua, d.numero, d.complemento, d.bairro, d.uf]);
+      const nomes = { nome: 'nome', tipo: 'tipo', email: 'e-mail', telefone: 'telefone', susep: 'SUSEP', filiado_em: 'data de filiação', observacoes: 'observações' };
+      const endereco = ['cep', 'rua', 'numero', 'complemento', 'bairro', 'cidade', 'uf'];
       const mudou = Object.keys(nomes).filter((k) => (d[k] ?? '') !== (a[k] ?? '')).map((k) => nomes[k]);
+      if (endereco.some((k) => (d[k] ?? '') !== (a[k] ?? ''))) mudou.push('endereço');
       if (mudou.length) await anotar(db, req.usuario, a.id, `mudou ${mudou.join(', ')}`);
     });
     res.json({ ok: true });
@@ -322,15 +439,20 @@ export function rotasAssociados(app, { logado, tem, limite, urlBase, producao })
     const id = await tx(async (db) => {
       const [ja] = await db.q('select id, status from associados where documento = $1', [k.documento]);
       if (ja && ja.status !== 'desligado') throw new Erro(409, 'Este CPF/CNPJ já está no quadro.');
-      const campos = [k.nome, 'corretor', k.email, soDigitos(k.telefone) || null, texto(dados.susep, 40) || null, texto(dados.cidade, 80) || null, filiado, k.id];
+      const cepFil = soDigitos(dados.cep);
+      const ufFil = texto(dados.uf, 2).toUpperCase();
+      const campos = [k.nome, 'corretor', k.email, soDigitos(k.telefone) || null, texto(dados.susep, 40) || null, texto(dados.cidade, 80) || null, filiado, k.id,
+        cepFil.length === 8 ? cepFil : null, texto(dados.rua ?? dados.endereco, 160) || null, texto(dados.numero, 20) || null, texto(dados.complemento, 80) || null,
+        texto(dados.bairro, 80) || null, /^[A-Z]{2}$/.test(ufFil) ? ufFil : null];
       let id;
       if (ja) {
         await db.q(`update associados set nome = $2, tipo = $3, email = $4, telefone = $5, susep = $6, cidade = $7, filiado_em = $8, cadastro_id = $9,
+          cep = $10, rua = $11, numero = $12, complemento = $13, bairro = $14, uf = $15,
           status = 'ativo', ativo = true, status_motivo = null, atualizado_em = now() where id = $1`, [ja.id, ...campos]);
         id = ja.id;
       } else {
-        [{ id }] = await db.q(`insert into associados (documento, nome, tipo, email, telefone, susep, cidade, filiado_em, cadastro_id)
-          values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`, [k.documento, ...campos]);
+        [{ id }] = await db.q(`insert into associados (documento, nome, tipo, email, telefone, susep, cidade, filiado_em, cadastro_id, cep, rua, numero, complemento, bairro, uf)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning id`, [k.documento, ...campos]);
       }
       // Os documentos da filiação vêm junto (cópia), com a ficha assinada quando houver.
       await db.q(`insert into associados_documentos (associado_id, origem, nome, tipo, tamanho, conteudo, enviado_por)
@@ -390,37 +512,61 @@ export function rotasAssociados(app, { logado, tem, limite, urlBase, producao })
     res.json({ linhas, competencias, meios: MEIOS, hoje: hojeLocal() });
   });
 
+  // Lançamento individual: mensal, anuidade à vista ou parcelada, com desconto (motivo e alçada). "previa" só calcula.
   app.post('/api/associados/ficha/:id/contribuicoes', financeiro, async (req, res) => {
     const a = await associadoDe(req.params.id);
     if (a.status === 'desligado') throw new Erro(422, 'Associado desligado: reative antes de lançar.');
-    const c = lerContribuicao(req.body || {});
-    let nova;
-    await tx(async (db) => {
-      [nova] = await db.q(`insert into contribuicoes (associado_id, competencia, descricao, vencimento, valor, criada_por) values ($1,$2,$3,$4,$5,$6) returning id`,
-        [a.id, c.competencia, c.descricao, c.vencimento, c.valor, req.usuario.nome]).catch((e) => {
-        if (e.code === '23505') throw new Erro(409, `Já existe ${c.descricao} da competência ${fmtComp(c.competencia)} para este associado.`);
-        throw e;
-      });
-      await anotar(db, req.usuario, a.id, `lançou ${c.descricao} ${fmtComp(c.competencia)} (${fmtValor(c.valor)}, vence ${fmtDia(c.vencimento)})`);
-    });
-    res.json({ ok: true, id: nova.id });
+    const b = req.body || {};
+    const aj = await ajustes();
+    // Formato antigo (competência AAAA = anuidade à vista) continua aceito.
+    if (!b.plano && /^\d{4}$/.test(String(b.competencia || ''))) b.plano = 'anual';
+    const p = lerPlano(b, aj);
+    const d = lerDesconto(b, centavos(p.cheio) - p.regra);
+    const alcada = alcadaDe(req.usuario, aj);
+    const aprovado = d.pct <= alcada;
+    const linhas = montarLinhas(p, d.c, aprovado);
+    const dobra = await cobreAno({ q }, a.id, p, aj);
+    if (b.previa) {
+      return res.json({ linhas, total: reais(linhas.reduce((s, l) => s + centavos(l.valor), 0)), regra: reais(p.regra), desconto: reais(d.c), percentual: d.pct,
+        precisa_aprovacao: d.c > 0 && !aprovado, alcada, aviso: dobra });
+    }
+    if (dobra) throw new Erro(409, dobra);
+    const ids = await tx((db) => gravarLinhas(db, req.usuario, a.id, p, linhas, d));
+    res.json({ ok: true, id: ids[0], ids, precisa_aprovacao: d.c > 0 && !aprovado });
   });
 
-  // Lançamento em lote para o quadro (ativos e suspensos). Sem "confirmar", só conta quantos entram.
+  // Lançamento em lote para o quadro (ativos e suspensos), sem desconto individual. Sem "confirmar", só conta quem entra.
+  // Fica de fora quem já tem a mesma contribuição ou quem já tem o ano coberto (anuidade x mensalidade).
   app.post('/api/contribuicoes/lote', financeiro, async (req, res) => {
-    const c = lerContribuicao(req.body || {});
-    const publico = ['todos', 'pf', 'pj'].includes(req.body?.publico) ? req.body.publico : 'todos';
-    const quem = `a.status <> 'desligado' ${publico === 'pf' ? 'and length(a.documento) = 11' : publico === 'pj' ? 'and length(a.documento) = 14' : ''}
-      and not exists (select 1 from contribuicoes x where x.associado_id = a.id and x.competencia = $1 and x.descricao = $2 and x.situacao <> 'cancelada')`;
-    const [{ n }] = await q(`select count(*)::int as n from associados a where ${quem}`, [c.competencia, c.descricao]);
-    const [{ ja }] = await q(`select count(*)::int as ja from associados a where a.status <> 'desligado' and exists (select 1 from contribuicoes x where x.associado_id = a.id and x.competencia = $1 and x.descricao = $2 and x.situacao <> 'cancelada')`, [c.competencia, c.descricao]);
-    if (req.body?.confirmar !== true) return res.json({ entram: n, ja_lancados: ja, total: fmtValor(n * c.valor) });
-    if (!n) throw new Erro(422, 'Ninguém para lançar: todos já têm esta contribuição.');
+    const b = req.body || {};
+    const aj = await ajustes();
+    if (!b.plano && /^\d{4}$/.test(String(b.competencia || ''))) b.plano = 'anual';
+    const p = lerPlano(b, aj);
+    const linhas = montarLinhas(p, 0, true);
+    const publico = ['todos', 'pf', 'pj'].includes(b.publico) ? b.publico : 'todos';
+    const ano = p.competencia.slice(0, 4);
+    const doQuadro = `a.status <> 'desligado' ${publico === 'pf' ? 'and length(a.documento) = 11' : publico === 'pj' ? 'and length(a.documento) = 14' : ''}`;
+    const jaTem = p.plano === 'mensal'
+      ? `exists (select 1 from contribuicoes x where x.associado_id = a.id and x.situacao <> 'cancelada' and ((x.competencia = $1::text and x.descricao = $2::text)
+          or ($4::boolean and x.competencia = $3::text and x.plano in ('anual','parcelado'))))`
+      : `exists (select 1 from contribuicoes x where x.associado_id = a.id and x.situacao <> 'cancelada' and (x.competencia = $3::text
+          or (x.plano = 'mensal' and x.competencia like $3::text || '-%' and lower(x.descricao) = lower($5::text))))`;
+    const args = [p.competencia, p.descricao, ano, p.descricao.toLowerCase() === aj.padrao.descricao.toLowerCase(), aj.padrao.descricao];
+    // Postgres quer todos os parâmetros com tipo, mesmo os que esta forma não usa: entram num filtro neutro.
+    const todos = `$1::text is not null and $2::text is not null and $3::text is not null and $4::boolean is not null and $5::text is not null`;
+    const sqlEntram = `select a.id from associados a where ${todos} and ${doQuadro} and not ${jaTem}`;
+    const sqlJa = `select count(*)::int as ja from associados a where ${todos} and ${doQuadro} and ${jaTem}`;
+    const entram = await q(sqlEntram, args);
+    const [{ ja }] = await q(sqlJa, args);
+    const porAssociado = linhas.reduce((s, l) => s + centavos(l.valor), 0);
+    if (b.confirmar !== true) {
+      return res.json({ entram: entram.length, ja_lancados: ja, total: fmtValor(reais(entram.length * porAssociado)), por_associado: fmtValor(reais(porAssociado)),
+        parcela: p.parcelas > 1 ? fmtValor(linhas[0].valor) : null, parcelas: p.parcelas, regra: reais(p.regra) });
+    }
+    if (!entram.length) throw new Erro(422, 'Ninguém para lançar: todos já têm esta contribuição ou o ano coberto.');
     const criadas = await tx(async (db) => {
-      const r = await db.q(`insert into contribuicoes (associado_id, competencia, descricao, vencimento, valor, criada_por)
-        select a.id, $1, $2, $3, $4, $5 from associados a where ${quem} returning associado_id`, [c.competencia, c.descricao, c.vencimento, c.valor, req.usuario.nome]);
-      for (const x of r) await anotar(db, req.usuario, x.associado_id, `lançou ${c.descricao} ${fmtComp(c.competencia)} em lote (${fmtValor(c.valor)})`);
-      return r.length;
+      for (const x of entram) await gravarLinhas(db, req.usuario, x.id, p, linhas, { c: 0 }, { lote: true });
+      return entram.length;
     });
     res.json({ criadas });
   });
@@ -438,11 +584,23 @@ export function rotasAssociados(app, { logado, tem, limite, urlBase, producao })
     const valor = req.body?.valor_pago !== undefined && req.body.valor_pago !== '' ? lerValor(req.body.valor_pago) : Number(c.valor);
     const meio = MEIOS[req.body?.meio] ? req.body.meio : null;
     if (!meio) throw new Erro(422, 'Escolha como foi pago.');
+    // Receber menos que o valor é dar desconto: pede o motivo e respeita a alçada de quem dá a baixa.
+    const falta = centavos(c.valor) - centavos(valor);
+    let abate = null;
+    if (falta > 0) {
+      const pct = Math.round((falta / centavos(c.valor)) * 10000) / 100;
+      const alcada = alcadaDe(req.usuario, await ajustes());
+      if (pct > alcada) throw new Erro(422, `Receber ${fmtValor(reais(falta))} a menos é desconto de ${fmtPct(pct)}, acima da sua alçada (${fmtPct(alcada)}). Peça o desconto e espere a aprovação de um gestor.`);
+      const motivo = texto(req.body?.desconto_motivo, 300);
+      if (motivo.length < 5) throw new Erro(422, `O valor pago é ${fmtValor(reais(falta))} menor: escreva o motivo do desconto.`);
+      abate = { c: falta, pct, motivo };
+    }
     await tx(async (db) => {
-      const [ok] = await db.q(`update contribuicoes set situacao = 'paga', pago_em = $2, valor_pago = $3, meio = $4, baixa_por = $5, baixa_em = now(), motivo = null
-        where id = $1 and situacao = 'aberta' returning id`, [c.id, pago, valor, meio, req.usuario.nome]);
+      const [ok] = await db.q(`update contribuicoes set situacao = 'paga', pago_em = $2, valor_pago = $3, meio = $4, baixa_por = $5, baixa_em = now(), motivo = null,
+          desconto = desconto + $6, desconto_motivo = coalesce($7, desconto_motivo), desconto_pedido = null
+        where id = $1 and situacao = 'aberta' returning id`, [c.id, pago, valor, meio, req.usuario.nome, abate ? reais(abate.c) : '0', abate ? [c.desconto_motivo, `Na baixa: ${abate.motivo}`].filter(Boolean).join('; ') : null]);
       if (!ok) throw new Erro(409, 'Outra pessoa mexeu nesta contribuição. Atualize a tela.');
-      await anotar(db, req.usuario, c.associado_id, `deu baixa em ${c.descricao} ${fmtComp(c.competencia)}: ${fmtValor(valor)} por ${MEIOS[meio]} em ${fmtDia(pago)}`);
+      await anotar(db, req.usuario, c.associado_id, `deu baixa em ${c.descricao} ${fmtComp(c.competencia)}${c.parcela ? ` (parcela ${c.parcela}/${c.parcelas})` : ''}: ${fmtValor(valor)} por ${MEIOS[meio]} em ${fmtDia(pago)}${abate ? `, com desconto de ${fmtPct(abate.pct)}: ${abate.motivo}` : ''}`);
     });
     res.json({ ok: true });
   });
@@ -470,6 +628,65 @@ export function rotasAssociados(app, { logado, tem, limite, urlBase, producao })
     res.json({ ok: true });
   });
 
+  // Desconto numa contribuição em aberto. Dentro da alçada vale na hora; acima, espera um gestor aprovar.
+  app.post('/api/contribuicoes/:id/desconto', financeiro, async (req, res) => {
+    const c = await contribuicaoDe(req.params.id);
+    if (c.situacao !== 'aberta') throw new Erro(422, 'Só contribuição em aberto recebe desconto.');
+    if (c.desconto_pedido) throw new Erro(409, 'Já há um desconto desta contribuição esperando aprovação.');
+    const d = lerDesconto(req.body || {}, centavos(c.valor));
+    if (!d.c) throw new Erro(422, 'Informe o desconto.');
+    const alcada = alcadaDe(req.usuario, await ajustes());
+    const nome = `${c.descricao}${c.parcela ? ` (parcela ${c.parcela}/${c.parcelas})` : ` ${fmtComp(c.competencia)}`}`;
+    await tx(async (db) => {
+      if (d.pct <= alcada) {
+        await db.q(`update contribuicoes set valor = valor - $2, desconto = desconto + $2, valor_cheio = coalesce(valor_cheio, valor),
+          desconto_motivo = concat_ws('; ', desconto_motivo, $3::text) where id = $1 and situacao = 'aberta'`, [c.id, reais(d.c), d.motivo]);
+        await anotar(db, req.usuario, c.associado_id, `deu desconto de ${fmtPct(d.pct)} (${fmtValor(reais(d.c))}) em ${nome}: ${d.motivo}`);
+      } else {
+        await db.q('update contribuicoes set desconto_pedido = $2 where id = $1', [c.id, reais(d.c)]);
+        await db.q(`insert into contribuicoes_descontos (associado_id, contribuicoes, valor, percentual, base, motivo, pedido_por_id, pedido_por)
+          values ($1,$2,$3,$4,$5,$6,$7,$8)`, [c.associado_id, [c.id], reais(d.c), d.pct, c.valor, d.motivo, req.usuario.id ?? null, req.usuario.nome]);
+        await anotar(db, req.usuario, c.associado_id, `pediu aprovação de desconto de ${fmtPct(d.pct)} (${fmtValor(reais(d.c))}) em ${nome}: ${d.motivo}`);
+      }
+    });
+    res.json({ ok: true, precisa_aprovacao: d.pct > alcada });
+  });
+
+  app.get('/api/associados/descontos', ver, async (req, res) => {
+    const situacao = ['pendente', 'aprovado', 'recusado', 'sem_efeito'].includes(req.query.situacao) ? req.query.situacao : 'pendente';
+    res.json(await q(`select d.id, d.associado_id, a.nome, d.valor::text as valor, d.percentual::text as percentual, d.base::text as base, d.motivo,
+        d.pedido_por, d.pedido_por_id, d.pedido_em, d.situacao, d.decidido_por, d.decidido_em, d.resposta,
+        (select string_agg(c.descricao || coalesce(' ' || c.parcela || '/' || c.parcelas, ''), ', ' order by c.vencimento) from contribuicoes c where c.id = any(d.contribuicoes)) as sobre
+      from contribuicoes_descontos d join associados a on a.id = d.associado_id where d.situacao = $1 order by d.id desc limit 200`, [situacao]));
+  });
+  // Só um gestor decide, e nunca o próprio pedido. Aprovado, o desconto vale nas parcelas ainda em aberto.
+  app.post('/api/associados/descontos/:id/decidir', gestor, async (req, res) => {
+    const [d] = await q('select * from contribuicoes_descontos where id = $1', [idDe(req.params.id)]);
+    if (!d) throw new Erro(404, 'Pedido de desconto não encontrado.');
+    if (d.situacao !== 'pendente') throw new Erro(409, 'Este pedido já foi decidido.');
+    if (d.pedido_por_id != null && d.pedido_por_id === req.usuario.id) throw new Erro(403, 'Quem pediu o desconto não aprova o próprio pedido: outro gestor decide.');
+    const aprovar = req.body?.aprovar === true;
+    const resposta = texto(req.body?.resposta, 300);
+    if (!aprovar && resposta.length < 5) throw new Erro(422, 'Escreva por que o desconto foi recusado.');
+    const r = await tx(async (db) => {
+      let valeu = 0;
+      if (aprovar) {
+        const linhas = await db.q(`update contribuicoes set valor = valor - desconto_pedido, desconto = desconto + desconto_pedido, valor_cheio = coalesce(valor_cheio, valor),
+            desconto_motivo = concat_ws('; ', desconto_motivo, $2::text), desconto_pedido = null
+          where id = any($1) and situacao = 'aberta' and desconto_pedido is not null and desconto_pedido < valor returning id`, [d.contribuicoes, d.motivo]);
+        valeu = linhas.length;
+      }
+      await db.q('update contribuicoes set desconto_pedido = null where id = any($1)', [d.contribuicoes]);
+      const situacao = aprovar ? (valeu ? 'aprovado' : 'sem_efeito') : 'recusado';
+      await db.q(`update contribuicoes_descontos set situacao = $2, decidido_por = $3, decidido_em = now(), resposta = $4 where id = $1`, [d.id, situacao, req.usuario.nome, resposta || null]);
+      await anotar(db, req.usuario, d.associado_id, aprovar
+        ? (valeu ? `aprovou o desconto de ${fmtPct(Number(d.percentual))} (${fmtValor(d.valor)}) pedido por ${d.pedido_por}` : `aprovou o desconto pedido por ${d.pedido_por}, mas nada estava mais em aberto`)
+        : `recusou o desconto de ${fmtPct(Number(d.percentual))} pedido por ${d.pedido_por}: ${resposta}`);
+      return situacao;
+    });
+    res.json({ ok: true, situacao: r });
+  });
+
   // ---------- Ajustes (Diretoria) ----------
   app.get('/api/associados/ajustes', ver, async (req, res) => res.json(await ajustes()));
   app.put('/api/associados/ajustes', gestor, async (req, res) => {
@@ -480,16 +697,30 @@ export function rotasAssociados(app, { logado, tem, limite, urlBase, producao })
       : b.pausa_dias === null || String(b.pausa_dias).trim() === '' ? null : Number(b.pausa_dias);
     if (pausa !== null && (!Number.isInteger(pausa) || pausa < 0 || pausa > 365)) throw new Erro(422, 'A tolerância vai de 0 a 365 dias.');
     const comoPagar = 'como_pagar' in b ? String(b.como_pagar ?? '').trim().slice(0, 1500) : antes.como_pagar;
+    const pct = (v, nome) => {
+      const n = v === undefined || v === null || String(v).trim() === '' ? 0 : Number(String(v).replace('%', '').replace(',', '.'));
+      if (!(n >= 0 && n < 100)) throw new Erro(422, `${nome}: um número de 0 a 99.`);
+      return Math.round(n * 100) / 100;
+    };
     const padrao = !b.padrao ? antes.padrao : {
       descricao: texto(b.padrao.descricao, 80) || 'Mensalidade',
       valor: b.padrao.valor ? String(lerValor(b.padrao.valor)) : '',
       dia: Math.min(28, Math.max(1, idDe(b.padrao.dia) || 10)),
+      anual: b.padrao.anual ? String(lerValor(b.padrao.anual)) : '',
+      avista_pct: pct(b.padrao.avista_pct, 'Desconto à vista'),
+      parcelas_max: Math.min(12, Math.max(2, idDe(b.padrao.parcelas_max) || 12)),
     };
+    const alcadas = !b.alcadas ? antes.alcadas : { financeiro: pct(b.alcadas.financeiro, 'Alçada do financeiro'), gestor: pct(b.alcadas.gestor, 'Alçada do gestor') };
     await tx(async (db) => {
       if (pausa === null) await db.q(`delete from config where chave = 'associados_pausa_dias'`);
       else await db.q(`insert into config (chave, valor) values ('associados_pausa_dias', $1) on conflict (chave) do update set valor = excluded.valor`, [String(pausa)]);
       await db.q(`insert into config (chave, valor) values ('associados_como_pagar', $1) on conflict (chave) do update set valor = excluded.valor`, [comoPagar]);
       await db.q(`insert into config (chave, valor) values ('associados_padrao', $1) on conflict (chave) do update set valor = excluded.valor`, [JSON.stringify(padrao)]);
+      await db.q(`insert into config (chave, valor) values ('associados_alcadas', $1) on conflict (chave) do update set valor = excluded.valor`, [JSON.stringify(alcadas)]);
+      if (antes.alcadas.financeiro !== alcadas.financeiro || antes.alcadas.gestor !== alcadas.gestor) {
+        await anotar(db, req.usuario, null, `definiu as alçadas de desconto: financeiro até ${fmtPct(alcadas.financeiro)}, gestor até ${fmtPct(alcadas.gestor)}`);
+      }
+      if (antes.padrao.avista_pct !== padrao.avista_pct) await anotar(db, req.usuario, null, `definiu o desconto da anuidade à vista em ${fmtPct(padrao.avista_pct)}`);
       if (antes.pausa_dias !== pausa) {
         await anotar(db, req.usuario, null, pausa === null ? 'tirou a pausa automática dos benefícios por atraso' : `definiu a pausa dos benefícios após ${pausa} dias de atraso`);
       }
@@ -692,7 +923,7 @@ export function rotasAssociados(app, { logado, tem, limite, urlBase, producao })
     res.json({
       associado: {
         nome: a.nome, documento: a.documento, tipo: a.tipo, status: a.status, status_nome: STATUS[a.status], susep: a.susep, email: a.email, telefone: a.telefone,
-        cidade: a.cidade, filiado_em: a.filiado_em, com_direitos: a.com_direitos, atrasadas: a.atrasadas, valor_atrasado: a.valor_atrasado,
+        cidade: a.cidade, cep: a.cep, rua: a.rua, numero: a.numero, complemento: a.complemento, bairro: a.bairro, uf: a.uf, filiado_em: a.filiado_em, com_direitos: a.com_direitos, atrasadas: a.atrasadas, valor_atrasado: a.valor_atrasado,
         atraso_desde: a.atraso_desde, carteira: a.carteira,
       },
       carteira_url: `${urlBase(req)}/carteira/${a.carteira}`,
@@ -714,7 +945,9 @@ export function rotasAssociados(app, { logado, tem, limite, urlBase, producao })
     enviarArquivo(res, f, f.dados, req.query.ver === '1');
   });
   app.get('/api/area/contribuicoes', daArea, async (req, res) => {
-    res.json({ linhas: await q(`select ${CONTRIB} from contribuicoes c where c.associado_id = $1 and c.situacao <> 'cancelada' order by c.vencimento desc, c.id desc`, [req.associado.id]), meios: MEIOS });
+    // O associado vê valor, parcela e desconto dado; o motivo, quem lançou e o desconto em aprovação ficam com a equipe.
+    const linhas = await q(`select ${CONTRIB} from contribuicoes c where c.associado_id = $1 and c.situacao <> 'cancelada' order by c.vencimento desc, c.id desc`, [req.associado.id]);
+    res.json({ linhas: linhas.map(({ criada_por, baixa_por, desconto_motivo, desconto_pedido, grupo, ...c }) => c), meios: MEIOS });
   });
   app.get('/api/area/pedidos', daArea, async (req, res) => {
     res.json({
@@ -767,15 +1000,20 @@ export function rotasAssociados(app, { logado, tem, limite, urlBase, producao })
     if (!f) throw new Erro(404, 'Arquivo não encontrado.');
     enviarArquivo(res, f, f.dados, req.query.ver === '1');
   });
-  // O associado atualiza o próprio contato. Nome, documento e SUSEP só a secretaria muda.
+  // O associado atualiza o próprio contato e endereço. Nome, documento e SUSEP só a secretaria muda.
   app.patch('/api/area/dados', daArea, limite(20), async (req, res) => {
     const a = await associadoDe(req.associado.id);
     const b = req.body || {};
-    const d = camposCadastro({ email: b.email, telefone: b.telefone, cidade: b.cidade }, a);
+    const pode = ['email', 'telefone', 'cep', 'rua', 'numero', 'complemento', 'bairro', 'cidade', 'uf'];
+    const d = camposCadastro(Object.fromEntries(pode.map((k) => [k, b[k]])), a);
     await tx(async (db) => {
-      await db.q('update associados set email = $2, telefone = $3, cidade = $4, atualizado_em = now() where id = $1', [a.id, d.email, d.telefone, d.cidade]);
-      const mudou = ['email', 'telefone', 'cidade'].filter((k) => (d[k] ?? '') !== (a[k] ?? ''));
-      if (mudou.length) await anotar(db, { nome: `${a.nome} (associado)` }, a.id, `atualizou pela área: ${mudou.map((k) => ({ email: 'e-mail', telefone: 'telefone', cidade: 'cidade' })[k]).join(', ')}`);
+      await db.q(`update associados set email = $2, telefone = $3, cidade = $4, cep = $5, rua = $6, numero = $7, complemento = $8, bairro = $9, uf = $10,
+        atualizado_em = now() where id = $1`, [a.id, d.email, d.telefone, d.cidade, d.cep, d.rua, d.numero, d.complemento, d.bairro, d.uf]);
+      const mudou = [];
+      if ((d.email ?? '') !== (a.email ?? '')) mudou.push('e-mail');
+      if ((d.telefone ?? '') !== (a.telefone ?? '')) mudou.push('telefone');
+      if (pode.slice(2).some((k) => (d[k] ?? '') !== (a[k] ?? ''))) mudou.push('endereço');
+      if (mudou.length) await anotar(db, { nome: `${a.nome} (associado)` }, a.id, `atualizou pela área: ${mudou.join(', ')}`);
     });
     res.json({ ok: true });
   });

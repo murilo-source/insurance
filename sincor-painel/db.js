@@ -772,6 +772,13 @@ alter table associados add column if not exists susep text;
 alter table associados add column if not exists email text;
 alter table associados add column if not exists telefone text;
 alter table associados add column if not exists cidade text;
+-- Endereço completo (o CEP preenche rua, bairro, cidade e UF).
+alter table associados add column if not exists cep text;
+alter table associados add column if not exists rua text;
+alter table associados add column if not exists numero text;
+alter table associados add column if not exists complemento text;
+alter table associados add column if not exists bairro text;
+alter table associados add column if not exists uf text;
 alter table associados add column if not exists filiado_em date;
 alter table associados add column if not exists status text not null default 'ativo';
 alter table associados add column if not exists status_motivo text;
@@ -816,6 +823,36 @@ create table if not exists contribuicoes (
 );
 create unique index if not exists contribuicoes_unica on contribuicoes (associado_id, competencia, descricao) where situacao <> 'cancelada';
 create index if not exists contribuicoes_abertas on contribuicoes (associado_id, vencimento) where situacao = 'aberta';
+-- Formas de lançamento: mensal, anuidade à vista ou parcelada (parcela k de n, ligadas pelo grupo).
+-- valor_cheio e desconto mostram o que foi abatido; desconto_pedido é o que espera um gestor aprovar (alçada).
+alter table contribuicoes add column if not exists plano text;
+alter table contribuicoes add column if not exists parcela integer;
+alter table contribuicoes add column if not exists parcelas integer;
+alter table contribuicoes add column if not exists grupo text;
+alter table contribuicoes add column if not exists valor_cheio numeric(12,2);
+alter table contribuicoes add column if not exists desconto numeric(12,2) not null default 0;
+alter table contribuicoes add column if not exists desconto_motivo text;
+alter table contribuicoes add column if not exists desconto_pedido numeric(12,2);
+update contribuicoes set plano = case when length(competencia) = 7 then 'mensal' else 'anual' end where plano is null;
+drop index if exists contribuicoes_unica;
+create unique index if not exists contribuicoes_unica_parcela on contribuicoes (associado_id, competencia, descricao, coalesce(parcela, 0)) where situacao <> 'cancelada';
+create table if not exists contribuicoes_descontos (
+  id integer generated always as identity primary key,
+  associado_id integer not null references associados(id) on delete cascade,
+  contribuicoes integer[] not null,
+  valor numeric(12,2) not null check (valor > 0),
+  percentual numeric(6,2) not null,
+  base numeric(12,2) not null,
+  motivo text not null,
+  pedido_por_id integer,
+  pedido_por text not null,
+  pedido_em timestamptz not null default now(),
+  situacao text not null default 'pendente' check (situacao in ('pendente','aprovado','recusado','sem_efeito')),
+  decidido_por text,
+  decidido_em timestamptz,
+  resposta text
+);
+create index if not exists contribuicoes_descontos_pendentes on contribuicoes_descontos (situacao) where situacao = 'pendente';
 -- Com direito aos benefícios e ao preço de associado: no quadro, ativo e sem contribuição vencida além da tolerância
 -- (dias) que a Diretoria definir em config.associados_pausa_dias. Sem esse número, o atraso aparece mas não pausa nada.
 create or replace function associado_com_direitos(p_id integer) returns boolean language sql stable as $f$

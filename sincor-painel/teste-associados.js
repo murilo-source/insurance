@@ -54,7 +54,7 @@ test('cadastro: novo associado, CPF repetido e edição ficam no registro', asyn
   assert.equal(f.associado.status, 'ativo');
   assert.equal(f.associado.com_direitos, true);
   assert.match(f.associado.carteira, /^[0-9A-F]{10}$/);
-  assert.ok(f.registro.some((x) => /mudou cidade/.test(x.acao)));
+  assert.ok(f.registro.some((x) => /mudou endereço/.test(x.acao)));
   assert.ok(f.registro.some((x) => x.acao === 'cadastrou'));
 });
 
@@ -133,6 +133,8 @@ test('perfis: secretaria cadastra sem lançar; financeiro lança sem cadastrar; 
   };
   const sec = await novo('secretaria', 'secretaria');
   const fin = await novo('financeiro', 'financeiro');
+  ids.fin = fin;
+  ids.novo = novo;
   const con = await novo('consulta', 'consulta');
   const sem = await novo('semassoc', null);
   const contrib = { competencia: '2027-01', descricao: 'Anuidade', vencimento: '2027-01-10', valor: '300' };
@@ -325,4 +327,113 @@ test('valor com ponto decimal não vira milhar', async () => {
   const l = f.contribuicoes.find((x) => x.id === c.id);
   assert.equal(Number(l.valor), 80.5);
   assert.equal(Number(l.valor_pago), 1250);
+});
+
+test('endereço completo e consultas internas de SUSEP e CEP (só para quem entrou)', async () => {
+  const susep = await import('./susep.js');
+  const cep = await import('./cep.js');
+  const json = (corpo) => ({ ok: true, status: 200, json: async () => corpo });
+  susep.trocarBusca(async () => json({ retorno: { registros: [{ cpfCnpj: '***985426**', protocolo: '202099999', situacao: 'Ativo', produtos: 'Danos', nome: 'Eva Corretora' }] } }));
+  cep.trocarBusca(async (url) => (url.includes('brasilapi') ? json({ street: 'Rua 1', neighborhood: 'Setor Oeste', city: 'Goiânia', state: 'go' }) : json({})));
+  assert.equal((await pedir('/api/susep/71298542600')).status, 401);
+  assert.equal((await pedir('/api/cep/74110010')).status, 401);
+  const s = ok(await pedir('/api/susep/71298542600', { cookie: adm }));
+  assert.deepEqual([s.found, s.numero, s.nome, s.ativo], [true, '202099999', 'Eva Corretora', true]);
+  const e = ok(await pedir('/api/cep/74110-010', { cookie: adm }));
+  assert.deepEqual([e.rua, e.bairro, e.cidade, e.uf], ['Rua 1', 'Setor Oeste', 'Goiânia', 'GO']);
+  const id = ok(await pedir('/api/associados', { body: { documento: '71298542600', nome: 'Eva Corretora', susep: s.numero, cep: '74110-010', rua: 'Rua 1', numero: '10', bairro: 'Setor Oeste', cidade: 'Goiânia', uf: 'go' }, cookie: adm })).id;
+  let a = ok(await pedir(`/api/associados/ficha/${id}`, { cookie: adm })).associado;
+  assert.deepEqual([a.cep, a.rua, a.numero, a.uf], ['74110010', 'Rua 1', '10', 'GO']);
+  assert.equal((await pedir(`/api/associados/ficha/${id}`, { method: 'PATCH', body: { cep: '7411' }, cookie: adm })).status, 422);
+  assert.equal((await pedir(`/api/associados/ficha/${id}`, { method: 'PATCH', body: { uf: 'Goiás' }, cookie: adm })).status, 422);
+  ok(await pedir(`/api/associados/ficha/${id}`, { method: 'PATCH', body: { complemento: 'Sala 2' }, cookie: adm }));
+  a = ok(await pedir(`/api/associados/ficha/${id}`, { cookie: adm })).associado;
+  assert.deepEqual([a.complemento, a.rua], ['Sala 2', 'Rua 1'], 'o que não veio no pedido fica como estava');
+});
+
+test('formas de lançamento: anuidade à vista com o desconto da regra, parcelada e sem cobrança em dobro no ano', async () => {
+  ok(await pedir('/api/associados/ajustes', { method: 'PUT', body: {
+    padrao: { descricao: 'Mensalidade', valor: '80', dia: 10, anual: '900', avista_pct: '10', parcelas_max: 10 }, alcadas: { financeiro: '5', gestor: '15' } }, cookie: adm }));
+  const aj = ok(await pedir('/api/associados/ajustes', { cookie: adm }));
+  assert.deepEqual([aj.padrao.anual, aj.padrao.avista_pct, aj.alcadas.financeiro, aj.alcadas.gestor], ['900', 10, 5, 15]);
+  ids.x = ok(await pedir('/api/associados', { body: { documento: '28491736573', nome: 'Xavier Anual' }, cookie: adm })).id;
+  ids.y = ok(await pedir('/api/associados', { body: { documento: '51928374646', nome: 'Yara Parcelada' }, cookie: adm })).id;
+  const anual = { plano: 'anual', ano: '2028', vencimento: '2028-01-10', valor: '900' };
+  const pv = ok(await pedir(`/api/associados/ficha/${ids.x}/contribuicoes`, { body: { ...anual, previa: true }, cookie: adm }));
+  assert.deepEqual([pv.total, pv.regra, pv.linhas.length], ['810.00', '90.00', 1]);
+  ok(await pedir(`/api/associados/ficha/${ids.x}/contribuicoes`, { body: anual, cookie: adm }));
+  let c = ok(await pedir(`/api/associados/ficha/${ids.x}`, { cookie: adm })).contribuicoes[0];
+  assert.deepEqual([c.descricao, c.plano, c.valor, c.valor_cheio, c.desconto], ['Anuidade 2028', 'anual', '810.00', '900.00', '90.00']);
+  const dobra = await pedir(`/api/associados/ficha/${ids.x}/contribuicoes`, { body: { plano: 'mensal', competencia: '2028-03', descricao: 'Mensalidade', vencimento: '2028-03-10', valor: '80' }, cookie: adm });
+  assert.equal(dobra.status, 409);
+  assert.match(dobra.corpo.erro, /em dobro/);
+  assert.equal((await pedir(`/api/associados/ficha/${ids.x}/contribuicoes`, { body: { ...anual, plano: 'parcelado', parcelas: 3 }, cookie: adm })).status, 409);
+  // Taxa avulsa no mesmo ano não é mensalidade: passa.
+  ok(await pedir(`/api/associados/ficha/${ids.x}/contribuicoes`, { body: { plano: 'mensal', competencia: '2028-03', descricao: 'Taxa de evento', vencimento: '2028-03-10', valor: '30' }, cookie: adm }));
+
+  ok(await pedir(`/api/associados/ficha/${ids.y}/contribuicoes`, { body: { plano: 'parcelado', ano: '2028', parcelas: 3, vencimento: '2028-01-31', valor: '1000' }, cookie: adm }));
+  const ps = ok(await pedir(`/api/associados/ficha/${ids.y}`, { cookie: adm })).contribuicoes.filter((x) => x.plano === 'parcelado').sort((p, q) => p.parcela - q.parcela);
+  assert.deepEqual(ps.map((x) => [x.parcela, x.parcelas, x.valor, x.vencimento]), [[1, 3, '333.34', '2028-01-31'], [2, 3, '333.33', '2028-02-29'], [3, 3, '333.33', '2028-03-31']]);
+  assert.equal(new Set(ps.map((x) => x.grupo)).size, 1);
+  assert.equal((await pedir(`/api/associados/ficha/${ids.y}/contribuicoes`, { body: { plano: 'parcelado', ano: '2028', parcelas: 11, vencimento: '2028-01-31', valor: '1000' }, cookie: adm })).status, 422);
+
+  // Lote: quem tem a anuidade de 2028 não recebe a mensalidade de 2028.
+  const lote = ok(await pedir('/api/contribuicoes/lote', { body: { plano: 'mensal', competencia: '2028-06', descricao: 'Mensalidade', vencimento: '2028-06-10', valor: '80' }, cookie: adm }));
+  const quadro = ok(await pedir('/api/associados', { cookie: adm })).linhas.filter((a) => a.status !== 'desligado').length;
+  assert.equal(lote.entram, quadro - 2);
+  assert.equal(lote.ja_lancados, 2);
+  const loteAnual = ok(await pedir('/api/contribuicoes/lote', { body: { plano: 'anual', ano: '2028', vencimento: '2028-01-10', valor: '900' }, cookie: adm }));
+  assert.equal(loteAnual.ja_lancados, 2);
+  assert.equal(loteAnual.por_associado, 'R$\u00a0810,00');
+});
+
+test('alçada de desconto: dentro vale na hora; acima espera outro gestor; recusa pede motivo; baixa a menor respeita a alçada', async () => {
+  const fin = ids.fin.cookie;
+  const g2 = await ids.novo('gestor2', 'gestor');
+  const z = ok(await pedir('/api/associados', { body: { documento: '63718452928', nome: 'Zuleica Desconto' }, cookie: adm })).id;
+  const mes = (m, extra = {}) => ({ plano: 'mensal', competencia: `2029-0${m}`, descricao: 'Mensalidade', vencimento: `2029-0${m}-10`, valor: '100', ...extra });
+  const sem = await pedir(`/api/associados/ficha/${z}/contribuicoes`, { body: mes(1, { desconto: '5' }), cookie: fin });
+  assert.equal(sem.status, 422, 'desconto sem motivo');
+  let r = ok(await pedir(`/api/associados/ficha/${z}/contribuicoes`, { body: mes(1, { desconto: '5', desconto_motivo: 'Acordo antigo' }), cookie: fin }));
+  assert.equal(r.precisa_aprovacao, false);
+  r = ok(await pedir(`/api/associados/ficha/${z}/contribuicoes`, { body: mes(2, { desconto: '20', desconto_motivo: 'Corretor novo' }), cookie: fin }));
+  assert.equal(r.precisa_aprovacao, true);
+  r = ok(await pedir(`/api/associados/ficha/${z}/contribuicoes`, { body: mes(3, { desconto: '30', desconto_tipo: 'valor', desconto_motivo: 'Pedido do presidente' }), cookie: adm }));
+  assert.equal(r.precisa_aprovacao, true, '30% passa da alçada do gestor (15%)');
+  assert.equal((await pedir(`/api/associados/ficha/${z}/contribuicoes`, { body: mes(4, { desconto: '100', desconto_motivo: 'Isento' }), cookie: adm })).status, 422);
+
+  let f = ok(await pedir(`/api/associados/ficha/${z}`, { cookie: adm }));
+  const por = (m) => f.contribuicoes.find((x) => x.competencia === `2029-0${m}`);
+  assert.deepEqual([por(1).valor, por(1).desconto], ['95.00', '5.00']);
+  assert.deepEqual([por(2).valor, por(2).desconto_pedido], ['100.00', '20.00']);
+  const pend = ok(await pedir('/api/associados/descontos', { cookie: adm }));
+  const doFin = pend.find((x) => x.associado_id === z && x.pedido_por === 'Pessoa financeiro');
+  const doAdm = pend.find((x) => x.associado_id === z && x.pedido_por !== 'Pessoa financeiro');
+  assert.ok(doFin && doAdm);
+  assert.equal(ok(await pedir('/api/associados/painel', { cookie: adm })).descontos_pendentes, 2);
+
+  assert.equal((await pedir(`/api/associados/descontos/${doFin.id}/decidir`, { body: { aprovar: true }, cookie: fin })).status, 403, 'financeiro não decide');
+  assert.equal((await pedir(`/api/associados/descontos/${doAdm.id}/decidir`, { body: { aprovar: true }, cookie: adm })).status, 403, 'quem pediu não aprova');
+  assert.equal((await pedir(`/api/associados/descontos/${doAdm.id}/decidir`, { body: { aprovar: false }, cookie: g2.cookie })).status, 422, 'recusa sem motivo');
+  ok(await pedir(`/api/associados/descontos/${doAdm.id}/decidir`, { body: { aprovar: false, resposta: 'Fora da política' }, cookie: g2.cookie }));
+  ok(await pedir(`/api/associados/descontos/${doFin.id}/decidir`, { body: { aprovar: true }, cookie: adm }));
+  assert.equal((await pedir(`/api/associados/descontos/${doFin.id}/decidir`, { body: { aprovar: true }, cookie: g2.cookie })).status, 409);
+  f = ok(await pedir(`/api/associados/ficha/${z}`, { cookie: adm }));
+  assert.deepEqual([por(2).valor, por(2).desconto, por(2).desconto_pedido], ['80.00', '20.00', null]);
+  assert.deepEqual([por(3).valor, por(3).desconto, por(3).desconto_pedido], ['100.00', '0.00', null]);
+  assert.deepEqual(f.descontos.map((x) => x.situacao).sort(), ['aprovado', 'recusado']);
+
+  // Desconto numa contribuição já lançada: R$ 4 em 95 (4,21%) cabe na alçada do financeiro.
+  ok(await pedir(`/api/contribuicoes/${por(1).id}/desconto`, { body: { desconto: '4', desconto_tipo: 'valor', desconto_motivo: 'Arredondar' }, cookie: fin }));
+  f = ok(await pedir(`/api/associados/ficha/${z}`, { cookie: adm }));
+  assert.deepEqual([por(1).valor, por(1).desconto], ['91.00', '9.00']);
+  // Baixa a menor é desconto: acima da alçada barra; dentro pede motivo.
+  const baixa = (v, extra = {}) => pedir(`/api/contribuicoes/${por(3).id}/baixa`, { body: { pago_em: '2026-12-01', valor_pago: v, meio: 'pix', ...extra }, cookie: fin });
+  assert.equal((await baixa('90')).status, 422);
+  assert.equal((await baixa('97')).status, 422, 'sem motivo');
+  ok(await baixa('97', { desconto_motivo: 'Tarifa do Pix' }));
+  f = ok(await pedir(`/api/associados/ficha/${z}`, { cookie: adm }));
+  assert.deepEqual([por(3).situacao, por(3).valor_pago, por(3).desconto], ['paga', '97.00', '3.00']);
+  assert.ok(f.registro.some((x) => /recusou o desconto de 30% .*Fora da política/.test(x.acao)));
+  assert.ok(f.registro.some((x) => /aprovou o desconto de 20%/.test(x.acao)));
 });
