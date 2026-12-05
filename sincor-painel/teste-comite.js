@@ -238,6 +238,41 @@ test('documentos: numeração das peças e acesso', async () => {
   assert.equal((await chamar(c.admin, `/api/comite/documentos/${d.documentos[0].id}`)).status, 403);
 });
 
+test('documentos só na sede: computador autorizado, só no leitor, sem baixar', async () => {
+  const d = await ok(chamar(c.sec, `/api/comite/processos/${ped}`));
+  const doc = d.documentos[0].id;
+  const ver = (cookie, extra = {}) => fetch(`${base}/api/comite/documentos/${doc}?ver=1`, { headers: { Cookie: cookie, 'Sec-Fetch-Dest': 'empty', ...extra } }).then((r) => r.status);
+  assert.equal((await ok(chamar(c.vice, '/api/comite/sede'))).ativo, false);
+  // Sem computador autorizado o modo não liga, e só quem cuida do Comitê autoriza.
+  assert.equal((await chamar(c.sec, '/api/comite/sede', { ativo: true })).status, 409);
+  assert.equal((await chamar(c.cons1, '/api/comite/sede/autorizar', { nome: 'Notebook de casa' })).status, 403);
+  const autorizado = await chamar(c.sec, '/api/comite/sede/autorizar', { nome: 'Sala do Comitê' });
+  assert.equal(autorizado.status, 200);
+  assert.match(autorizado.cookie, /^comite_aparelho=/);
+  const sede = `${c.vice}; ${autorizado.cookie}`;
+  assert.equal((await chamar(sede, '/api/comite/sede/autorizar', { nome: 'De novo' })).status, 409);
+  await ok(chamar(c.sec, '/api/comite/sede', { ativo: true }));
+  // Fora da sede, nada abre; na sede, abre no leitor, mas não baixa nem abre direto numa aba.
+  assert.equal(await ver(c.vice), 403);
+  assert.equal(await ver(sede), 200);
+  assert.equal((await chamar(sede, `/api/comite/documentos/${doc}`)).status, 403, 'baixar');
+  assert.equal(await ver(sede, { 'Sec-Fetch-Dest': 'document' }), 403, 'aba nova');
+  assert.equal((await chamar(sede, `/api/comite/processos/${ped}/notificacao.pdf?baixar=1`)).status, 403);
+  const estado = await ok(chamar(sede, '/api/comite/sede'));
+  assert.equal(estado.ativo, true);
+  assert.equal(estado.este.nome, 'Sala do Comitê');
+  // O registro diz em qual computador o documento foi aberto.
+  const [r] = await q(`select acao from comite_registro where acao like 'abriu a peça%' order by id desc limit 1`);
+  assert.match(r.acao, /no computador "Sala do Comitê"/);
+  // Retirada a autorização, o computador para de abrir.
+  await ok(chamar(c.sec, `/api/comite/sede/aparelhos/${estado.aparelhos[0].id}/revogar`, null, 'POST'));
+  assert.equal(await ver(sede), 403);
+  // Desligado, tudo volta ao normal.
+  await ok(chamar(c.sec, '/api/comite/sede', { ativo: false }));
+  assert.equal(await ver(c.vice), 200);
+  assert.equal((await chamar(c.vice, `/api/comite/documentos/${doc}`)).status, 200);
+});
+
 test('leitor: abre no portal, entrega o áudio em pedaços, registra e respeita o acesso', async () => {
   const gravacao = Buffer.from('0123456789abcdef');
   await ok(chamar(c.sec, `/api/comite/documentos?processo=${ped}&nome=audiencia.opus`, null, 'POST', gravacao));

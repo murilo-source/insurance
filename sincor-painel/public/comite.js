@@ -3,14 +3,34 @@ import { api, esc, $, fmtHora, fmtTel, fmtDoc, fmtContato, dadosForm } from '/co
 import { abrirVisor, podeAbrir } from '/visor.js';
 
 let ui; // { tela, abrirJanela, aoEnviar, janela, cartaoAvisos }
+
+// Documentos só na sede: o servidor é quem trava; aqui o leitor some com Baixar e Imprimir e põe a marca d'água.
+let sede = null;
+let sedeEm = 0;
+function estadoSede(novo = false) {
+  if (novo || !sede || Date.now() - sedeEm > 60_000) {
+    sedeEm = Date.now();
+    sede = api('/api/comite/sede').catch(() => ({ ativo: false }));
+    sede.then((s) => document.documentElement.classList.toggle('comite-so-sede', Boolean(s.ativo)));
+  }
+  return sede;
+}
+const agoraTexto = () => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date());
+async function abrir(lista, indice = 0) {
+  const s = await estadoSede();
+  abrirVisor(lista, indice, s.ativo ? { protegido: { marca: `${s.nome} · ${agoraTexto()}` } } : {});
+}
+
 export function prepararComite(u) {
   ui = u;
   // "Abrir" de qualquer tela: o leitor recebe todos os documentos da mesma lista, para passar de um ao outro.
   ui.tela.addEventListener('click', (ev) => {
+    const baixar = ev.target.closest('a[download][href^="/api/comite/"]:not([href$=".ics"])');
+    if (baixar && document.documentElement.classList.contains('comite-so-sede')) { ev.preventDefault(); return; }
     const botao = ev.target.closest('[data-abrir]');
     if (!botao) return;
     const lista = [...(botao.closest('ul') || botao.parentElement).querySelectorAll('[data-abrir]')];
-    abrirVisor(lista.map((b) => ({ nome: b.dataset.nome, ver: b.dataset.abrir, baixar: b.dataset.baixar })), lista.indexOf(botao));
+    abrir(lista.map((b) => ({ nome: b.dataset.nome, ver: b.dataset.abrir, baixar: b.dataset.baixar })), lista.indexOf(botao));
   });
 }
 
@@ -111,6 +131,7 @@ function ligarAbas(telas, atual, guardar) {
 
 // ---------- Painel ----------
 export async function telaComite() {
+  estadoSede(true);
   const d = await api('/api/comite/painel');
   const n = d.numeros;
   ui.tela.innerHTML = `
@@ -211,6 +232,7 @@ function novoProcesso(formas) {
 
 const abaDoProcesso = new Map();
 export async function telaProcesso(id) {
+  estadoSede();
   const p = await api(`/api/comite/processos/${Number(id)}`);
   const recarregar = () => telaProcesso(id);
   const pessoa = (titulo, campos) => `<div><h3>${titulo}</h3><dl class="dados">${campos.filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('') || '<dd>Não identificado</dd>'}</dl></div>`;
@@ -329,7 +351,7 @@ function prepararNotificacao(p, recarregar) {
     await api(`/api/comite/processos/${p.id}/notificacao`, { body: { ...dados, documentos: brutos.getAll('documentos'), juntar: dados.juntar === 'on', controle: dados.controle === 'on' } });
     const { url, nome } = pdfDaNotificacao(p);
     await recarregar();
-    abrirVisor([{ nome, ver: url, baixar: `${url}?baixar=1` }]);
+    abrir([{ nome, ver: url, baixar: `${url}?baixar=1` }]);
   });
   form.closest('dialog').classList.add('larga');
   // Sem endereço no processo, o da Receita entra como sugestão quando o denunciado é empresa.
@@ -387,7 +409,7 @@ const guardarPeca = (p, tipo, x, dados, registrar) => api(`/api/comite/processos
 async function mostrarPeca(p, tipo, id, recarregar) {
   await recarregar();
   const url = `/api/comite/processos/${p.id}/pecas/${id}/pdf`;
-  abrirVisor([{ nome: `${tipo === 'termo' ? 'Termo' : 'Parecer'}-${p.numero.replace('/', '-')}.pdf`, ver: url, baixar: `${url}?baixar=1` }]);
+  abrir([{ nome: `${tipo === 'termo' ? 'Termo' : 'Parecer'}-${p.numero.replace('/', '-')}.pdf`, ver: url, baixar: `${url}?baixar=1` }]);
 }
 const marcarRegistro = (rotulo) => `<label class="marcar"><input type="checkbox" name="registrar"> <span><b>${rotulo}</b> Depois disso não dá para alterar.</span></label>`;
 
@@ -996,7 +1018,7 @@ export async function telaAta(id) {
 
 // ---------- Membros ----------
 export async function telaMembros(aoMudar) {
-  const d = await api('/api/comite/membros');
+  const [d, s] = await Promise.all([api('/api/comite/membros'), estadoSede(true)]);
   const ativos = d.membros.filter((m) => m.ativo);
   const inativos = d.membros.filter((m) => !m.ativo);
   const semAcesso = ativos.filter((m) => !m.acesso).length;
@@ -1022,8 +1044,25 @@ export async function telaMembros(aoMudar) {
         <label>E-mail <span class="opcional">(libera o acesso)</span><input type="email" name="email" maxlength="160"></label>
         <label>Senha provisória <input type="text" name="senha" minlength="8" autocomplete="off"></label>
       </div>${campoPleno}
-      <div class="aviso erro aviso-form" hidden></div><button class="botao" type="submit">Incluir</button></form></details>` : ''}`;
+      <div class="aviso erro aviso-form" hidden></div><button class="botao" type="submit">Incluir</button></form></details>` : ''}
+    ${s.pode_gerir ? cartaoSede(s) : ''}`;
   const depois = async () => { await aoMudar(); };
+  ligar('[data-sede-ligar]', (b) => {
+    const ativo = b.dataset.sedeLigar === '1';
+    formulario(ativo ? 'Documentos só na sede' : 'Liberar os documentos fora da sede', ativo
+      ? '<p>Peças, atas, notificações e documentos de filiação passam a abrir só nos computadores autorizados, no leitor do portal, com marca d\'água e sem baixar nem imprimir.</p>'
+      : '<p>Os documentos voltam a abrir em qualquer aparelho dos membros e podem ser baixados. Fica registrado.</p>',
+    'Confirmar', async () => { await api('/api/comite/sede', { body: { ativo } }); await depois(); }, { perigo: !ativo });
+  });
+  ligar('[data-sede-autorizar]', () => {
+    formulario('Autorizar este computador', `<label>Nome do computador <input type="text" name="nome" required minlength="3" maxlength="60" placeholder="Ex.: Sala do Comitê"></label>
+      <p class="pequeno suave">Vale para este navegador, neste computador. Faça isso na sede.</p>`,
+    'Autorizar', async (v) => { await api('/api/comite/sede/autorizar', { body: v }); await depois(); });
+  });
+  ligar('[data-sede-revogar]', (b) => {
+    formulario('Retirar a autorização', `<p>${esc(b.dataset.nome)} deixa de abrir os documentos do Comitê.</p>`,
+      'Retirar', async () => { await api(`/api/comite/sede/aparelhos/${b.dataset.sedeRevogar}/revogar`, { method: 'POST' }); await depois(); }, { perigo: true });
+  });
   const form = $('#f-membro');
   if (form) {
     form.funcao.addEventListener('change', () => { $('#campo-pleno').hidden = form.funcao.value !== 'presidente'; });
@@ -1065,6 +1104,19 @@ export async function telaMembros(aoMudar) {
       <label class="marcar"><input type="checkbox" name="pleno"> Para Presidente: é corretor habilitado em todos os ramos</label>`,
     'Salvar', async (v) => { await api(`/api/comite/membros/${m.id}`, { body: { funcao: v.funcao, pleno: v.pleno === 'on' } }); await depois(); });
   });
+}
+
+function cartaoSede(s) {
+  const linha = (x) => `<li><span><b>${esc(x.nome)}</b>${s.este?.id === x.id ? ' <span class="selo verde">este</span>' : ''}<br>
+    <span class="pequeno suave">${esc(x.autorizado_por)} · ${fmtHora(x.criado_em)}${x.ultimo_uso ? ` · último uso ${fmtHora(x.ultimo_uso)}` : ''}</span></span>
+    <button type="button" class="botao perigo mini" data-sede-revogar="${x.id}" data-nome="${esc(x.nome)}">Retirar</button></li>`;
+  return `<div class="cartao" id="cartao-sede">
+    <div class="linha entre"><h2>Documentos só na sede</h2><span class="selo ${s.ativo ? 'verde' : ''}">${s.ativo ? 'Ligado' : 'Desligado'}</span></div>
+    ${s.aparelhos.length ? `<ul class="lista-simples">${s.aparelhos.map(linha).join('')}</ul>` : '<p class="pequeno suave">Nenhum computador autorizado.</p>'}
+    <div class="linha">
+      ${s.este ? '' : '<button type="button" class="botao claro" data-sede-autorizar>Autorizar este computador</button>'}
+      <button type="button" class="botao ${s.ativo ? 'claro' : ''}" data-sede-ligar="${s.ativo ? '0' : '1'}">${s.ativo ? 'Desligar' : 'Ligar'}</button>
+    </div></div>`;
 }
 
 // ---------- Arquivo geral ----------

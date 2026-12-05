@@ -1,6 +1,6 @@
 {
   "name": "sincor-painel",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "type": "module",
   "description": "Painel de eventos do Sincor-GO: inscrição, check-in por QR Code, sorteios e ingressos nominais",

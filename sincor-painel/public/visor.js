@@ -21,6 +21,26 @@ let atual = 0;
 let zoom = 1;
 let vez = 0; // muda a cada arquivo aberto: o que chegar atrasado é descartado
 let leitor = null; // { zoom(z), fechar() } do arquivo na tela
+let protegido = null; // { marca } quando os documentos só abrem na sede: sem baixar, sem imprimir, com marca d'água
+
+// Marca d'água repetida por cima de tudo: quem fotografar a tela leva junto o nome e a hora.
+function marcaDagua(texto) {
+  const xml = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="220"><g transform="rotate(-24 210 110)" fill="rgba(11,45,91,.16)" font-family="Arial,sans-serif" font-size="15" text-anchor="middle"><text x="210" y="104">${xml(texto)}</text><text x="210" y="126" font-size="12">Comitê de Ética · Sincor-GO · uso restrito</text></g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+function protecao() {
+  document.documentElement.classList.toggle('visor-protegido', Boolean(protegido));
+  let capa = $('#visor-marca', janela);
+  if (!protegido) { capa?.remove(); return; }
+  if (!capa) {
+    capa = document.createElement('div');
+    capa.id = 'visor-marca';
+    capa.setAttribute('aria-hidden', 'true');
+    janela.append(capa);
+  }
+  capa.style.backgroundImage = marcaDagua(protegido.marca);
+}
 
 const proximo = (d) => (d > 0 ? PASSOS.find((p) => p > zoom + 0.01) : [...PASSOS].reverse().find((p) => p < zoom - 0.01)) ?? zoom;
 
@@ -63,8 +83,11 @@ function montar() {
   $('#visor-mais', janela).addEventListener('click', () => mudarZoom(proximo(1)));
   $('#visor-zoom-valor', janela).addEventListener('click', () => mudarZoom(1));
   // O aviso de fechamento chega um instante depois: se outro arquivo já foi aberto, ele fica na tela.
-  janela.addEventListener('close', () => { if (!janela.open) limpar(); });
+  janela.addEventListener('close', () => { if (!janela.open) { limpar(); document.documentElement.classList.remove('visor-protegido'); } });
+  janela.addEventListener('contextmenu', (ev) => { if (protegido) ev.preventDefault(); });
   janela.addEventListener('keydown', (ev) => {
+    // Protegido: sem imprimir e sem salvar pelo teclado.
+    if (protegido && (ev.metaKey || ev.ctrlKey) && ['p', 's'].includes(ev.key.toLowerCase())) { ev.preventDefault(); return; }
     if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.target.closest('audio')) return;
     const acoes = {
       ArrowLeft: () => mostrar(atual - 1), ArrowRight: () => mostrar(atual + 1),
@@ -92,16 +115,19 @@ function limpar() {
   $('#visor-pagina', janela).textContent = '';
 }
 
-export function abrirVisor(lista, indice = 0) {
+// opcoes.protegido = { marca: 'Nome · data e hora' }: documentos que só se leem, sem baixar nem imprimir.
+export function abrirVisor(lista, indice = 0, opcoes = {}) {
   montar();
   itens = lista;
+  protegido = opcoes.protegido || null;
+  protecao();
   if (!janela.open) janela.showModal();
   mostrar(indice);
 }
 
 function falha(corpo, item, mensagem) {
   corpo.innerHTML = `<div class="visor-recado"><p><b>Não consegui abrir este arquivo aqui.</b></p>
-    ${mensagem ? `<p class="pequeno suave">${esc(mensagem)}</p>` : ''}<a class="botao" href="${esc(item.baixar)}" download>Baixar o arquivo</a></div>`;
+    ${mensagem ? `<p class="pequeno suave">${esc(mensagem)}</p>` : ''}${protegido ? '' : `<a class="botao" href="${esc(item.baixar)}" download>Baixar o arquivo</a>`}</div>`;
   $('#visor-zoom', janela).hidden = true;
 }
 
@@ -119,8 +145,9 @@ async function mostrar(indice) {
   $('#visor-nome', janela).textContent = item.nome;
   $('#visor-nome', janela).title = item.nome;
   $('#visor-baixar', janela).href = item.baixar;
+  $('#visor-baixar', janela).hidden = Boolean(protegido);
   // Imprimir: o PDF ou a imagem abre no leitor do próprio navegador, de onde sai para a impressora.
-  $('#visor-imprimir', janela).hidden = !['pdf', 'imagem'].includes(tipo);
+  $('#visor-imprimir', janela).hidden = Boolean(protegido) || !['pdf', 'imagem'].includes(tipo);
   $('#visor-imprimir', janela).href = item.ver;
   $('#visor-nav', janela).hidden = itens.length < 2;
   $('#visor-posicao', janela).textContent = `${indice + 1} de ${itens.length}`;

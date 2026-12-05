@@ -595,3 +595,9 @@ ol.passos { margin: 12px 0 0; padding-left: 20px; display: grid; gap: 4px; }
 .interruptor input:checked + .trilho { background: var(--verde); }
 .interruptor input:checked + .trilho::after { transform: translateX(20px); }
 .interruptor input:focus-visible + .trilho { outline: 3px solid color-mix(in srgb, var(--azul, #002e5d) 35%, transparent); outline-offset: 2px; }
+
+/* Leitor protegido (documentos do Comitê só na sede): marca d'água por cima, sem selecionar e sem imprimir. */
+#visor-marca { position: absolute; inset: 0; pointer-events: none; z-index: 5; background-repeat: repeat; }
+html.visor-protegido #visor-corpo { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+@media print { html.visor-protegido body { display: none !important; } }
+html.comite-so-sede a[download][href^="/api/comite/"]:not([href$=".ics"]) { display: none; }

@@ -4,7 +4,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { q, travarNumeracao, tx } from './db.js';
-import { emSegundoPlano } from './execucao.js';
+import { emSegundoPlano, MODO_FUNCAO } from './execucao.js';
 import { Erro, texto, soDigitos, cpfValido, cnpjValido } from './validar.js';
 import { diaEm, agoraLocal } from './datas.js';
 import { avisarUsuario } from './avisos.js';
@@ -100,7 +100,36 @@ export async function comiteDoUsuario(u) {
 }
 
 const anotar = (req, acao, alvo = null, db = { q }) =>
-  db.q('insert into comite_registro (usuario_id, nome, acao, alvo) values ($1,$2,$3,$4)', [req.usuario.id, req.usuario.nome, acao, alvo]);
+  db.q('insert into comite_registro (usuario_id, nome, acao, alvo) values ($1,$2,$3,$4)',
+    [req.usuario.id, req.usuario.nome, req.aparelho ? `${acao} (no computador "${req.aparelho.nome}")` : acao, alvo]);
+
+// ---------- Documentos só na sede ----------
+// Com o modo ligado, os arquivos do Comitê só saem para um computador autorizado pessoalmente
+// pela presidência ou secretaria, e só para o leitor do portal: nada é baixado nem aberto em outra aba.
+const SEDE = 'comite_sede';
+const SELO = 'comite_aparelho';
+const shaSelo = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+const seloDe = (req) => (req.headers.cookie || '').match(new RegExp(`(?:^|; )${SELO}=([^;]+)`))?.[1] || '';
+export const soNaSede = async () => (await q('select valor from config where chave = $1', [SEDE]))[0]?.valor === '1';
+async function aparelhoDe(req, { usar = false } = {}) {
+  const selo = seloDe(req);
+  if (!selo) return null;
+  const [a] = usar
+    ? await q('update comite_aparelhos set ultimo_uso = now() where token_hash = $1 and revogado_em is null returning id, nome', [shaSelo(selo)])
+    : await q('select id, nome from comite_aparelhos where token_hash = $1 and revogado_em is null', [shaSelo(selo)]);
+  return a || null;
+}
+// Fica depois de membro(): confere o computador e a forma de abrir.
+const naSede = async (req, res, next) => {
+  if (!(await soNaSede())) return next();
+  req.aparelho = await aparelhoDe(req, { usar: true });
+  if (!req.aparelho) throw new Erro(403, 'Os documentos do Comitê só abrem no computador autorizado da sede.');
+  if (req.query.baixar === '1') throw new Erro(403, 'Com os documentos só na sede, nada é baixado: abra no leitor do portal.');
+  // Aberto direto numa aba, o navegador mostraria o botão de baixar do próprio leitor de PDF.
+  if (['document', 'iframe', 'frame', 'embed', 'object'].includes(req.get('sec-fetch-dest'))) throw new Erro(403, 'Abra o documento pelo leitor do portal.');
+  req.soNaSede = true;
+  next();
+};
 
 // Aviso no celular sem detalhe nenhum: o assunto é sigiloso e aparece na tela bloqueada.
 async function avisarMembros(ids, mensagem, url) {
@@ -197,6 +226,49 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     req.membro = m;
     next();
   }];
+  const arquivo = (grupo) => [...membro(grupo), naSede];
+  const cuidaDaSede = (m) => preside(m) || secretaria(m) || m.apoio;
+  app.get('/api/comite/sede', membro(), async (req, res) => {
+    const gestor = cuidaDaSede(req.membro);
+    res.json({
+      ativo: await soNaSede(),
+      este: await aparelhoDe(req),
+      nome: req.usuario.nome,
+      pode_gerir: gestor,
+      aparelhos: gestor ? await q(`select id, nome, autorizado_por, criado_em, ultimo_uso from comite_aparelhos where revogado_em is null order by criado_em`) : [],
+    });
+  });
+  const gestorDaSede = [...membro(), (req, res, next) => {
+    if (!cuidaDaSede(req.membro)) throw new Erro(403, 'Só a presidência, a secretaria ou o apoio cuidam dos computadores da sede.');
+    next();
+  }];
+  // A autorização vale para o navegador de onde ela é feita: quem autoriza precisa estar no computador.
+  app.post('/api/comite/sede/autorizar', gestorDaSede, async (req, res) => {
+    const nome = texto(req.body?.nome, 60);
+    if (nome.length < 3) throw new Erro(422, 'Dê um nome ao computador (por exemplo, Sala do Comitê).');
+    if (await aparelhoDe(req)) throw new Erro(409, 'Este computador já está autorizado.');
+    const selo = crypto.randomBytes(32).toString('base64url');
+    await q('insert into comite_aparelhos (nome, token_hash, autorizado_por) values ($1, $2, $3)', [nome, shaSelo(selo), req.usuario.nome]);
+    await anotar(req, `autorizou o computador "${nome}" a abrir os documentos`, 'Sede');
+    res.cookie(SELO, selo, { httpOnly: true, sameSite: 'strict', secure: MODO_FUNCAO || process.env.NODE_ENV === 'production', maxAge: 400 * 864e5, path: '/' });
+    res.json({ ok: true });
+  });
+  app.post('/api/comite/sede/aparelhos/:id/revogar', gestorDaSede, async (req, res) => {
+    const [a] = await q('update comite_aparelhos set revogado_em = now(), revogado_por = $2 where id = $1 and revogado_em is null returning nome', [idDe(req.params.id), req.usuario.nome]);
+    if (!a) throw new Erro(404, 'Computador não encontrado.');
+    await anotar(req, `retirou a autorização do computador "${a.nome}"`, 'Sede');
+    res.json({ ok: true });
+  });
+  app.post('/api/comite/sede', gestorDaSede, async (req, res) => {
+    const ativo = req.body?.ativo === true;
+    if (ativo && !(await q('select 1 from comite_aparelhos where revogado_em is null limit 1')).length) {
+      throw new Erro(409, 'Autorize primeiro o computador da sede: sem ele, ninguém abriria os documentos.');
+    }
+    await q(`insert into config (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [SEDE, ativo ? '1' : '0']);
+    await anotar(req, ativo ? 'ligou: documentos só no computador da sede' : 'desligou: documentos abrem em qualquer aparelho', 'Sede');
+    res.json({ ok: true });
+  });
+
   const membroDe = async (id, { titular = false } = {}) => {
     const m = (await ativos()).find((x) => x.id === idDe(id));
     if (!m) throw new Erro(422, 'Escolha um membro ativo do Comitê.');
@@ -508,7 +580,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     await anotar(req, `preparou a notificação (ofício ${n.oficio})`, p.numero);
     res.json({ ok: true });
   });
-  app.get('/api/comite/processos/:id/notificacao.pdf', membro(), async (req, res) => {
+  app.get('/api/comite/processos/:id/notificacao.pdf', arquivo(), async (req, res) => {
     const m = req.membro;
     const p = await processoDe(req.params.id, m);
     if (!secretaria(m)) throw new Erro(403, 'A notificação é gerada pela secretaria ou pela presidência.');
@@ -647,7 +719,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     if (!peca || !podeLer(req.membro, p, peca)) throw new Erro(404, 'Documento não encontrado.');
     return { p, peca };
   }
-  app.get('/api/comite/processos/:id/pecas/:peca/pdf', membro(), async (req, res) => {
+  app.get('/api/comite/processos/:id/pecas/:peca/pdf', arquivo(), async (req, res) => {
     const { p, peca } = await pecaDe(req);
     const d = json(peca.dados, {});
     let pdf;
@@ -1101,7 +1173,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     res.json({ ok: true });
   });
   // Relatório da votação, para a Diretoria anexar ao processo do pedido.
-  app.get('/api/comite/demandas/:id/relatorio.pdf', membro(), async (req, res) => {
+  app.get('/api/comite/demandas/:id/relatorio.pdf', arquivo(), async (req, res) => {
     const m = req.membro;
     const d = await demandaDe(req.params.id, m);
     if (!VOTAVEIS.includes(d.tipo)) throw new Erro(409, 'Só pedido de filiação tem relatório de votação.');
@@ -1202,11 +1274,12 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
   // Com ?ver=1 o arquivo abre no leitor do portal; sem isso, é baixado. As duas coisas ficam no registro.
   // O áudio chega em pedaços (o iPhone exige), por isso a abertura entra no registro uma vez a cada 10 minutos.
   const abertos = new Map();
-  app.get('/api/comite/documentos/:id', membro(), async (req, res) => {
+  app.get('/api/comite/documentos/:id', arquivo(), async (req, res) => {
     const [doc] = await q('select id, peca, nome, tipo, tamanho, processo_id, demanda_id, ata_id from comite_documentos where id = $1', [idDe(req.params.id)]);
     if (!doc) throw new Erro(404, 'Documento não encontrado.');
     const d = await dono(req.membro, { processo: doc.processo_id, demanda: doc.demanda_id, ata: doc.ata_id });
     const ler = req.query.ver === '1' && LEGIVEIS.has(doc.nome.toLowerCase().split('.').pop());
+    if (!ler && req.soNaSede) throw new Erro(403, 'Com os documentos só na sede, este arquivo não é baixado. Peça à secretaria uma versão em PDF.');
     if (!ler) await anotar(req, `baixou a peça ${doc.peca}`, d.alvo);
     else {
       const chave = `${req.usuario.id}|${doc.id}`;
@@ -1504,7 +1577,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
   // Assinatura pelo Autentique (comite-autentique.js): envio, acompanhamento, webhook e rotas próprias.
   const autentique = ligarAutentique(app, { membro, limite, ataDe, signatariosDe, ativos, secretaria, avisarMembros, anotar });
   // Cadastro público do corretor: pacote assinado pelo Autentique e, depois, a demanda de filiação.
-  const cadastro = ligarCadastro(app, { membro, limite, anotar, ativos, secretaria, avisarMembros, numeroDe });
+  const cadastro = ligarCadastro(app, { membro, arquivo, limite, anotar, ativos, secretaria, avisarMembros, numeroDe });
   autentique.tambemAvisar(cadastro.aoReceberDocumento);
 
   app.get('/api/comite/atas', membro(), async (req, res) => {
@@ -1699,7 +1772,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     });
     res.json(r);
   });
-  app.get('/api/comite/atas/:id/pdf', membro(), async (req, res) => {
+  app.get('/api/comite/atas/:id/pdf', arquivo(), async (req, res) => {
     const a = await ataDe(req.params.id, req.membro);
     if (a.situacao === 'arquivada') throw new Erro(409, 'Esta ata foi inserida pronta: baixe o arquivo anexado.');
     if (a.assinatura_via === 'autentique' && a.situacao === 'assinada' && a.autentique_arquivo_id) {

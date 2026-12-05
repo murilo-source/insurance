@@ -41,7 +41,7 @@ const pendenciaAberta = (c) => Boolean(c.pendencia && c.pendencia_em && !c.pende
 const pronto = (c) => ({ ...c, dados: json(c.dados, {}), tipo_nome: TIPOS[c.tipo], situacao_nome: SITUACAO[c.situacao] });
 
 // ctx traz o que é do módulo do Comitê: perfis, registro, avisos e a numeração das demandas.
-export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria, avisarMembros, numeroDe }) {
+export function ligarCadastro(app, { membro, arquivo, limite, anotar, ativos, secretaria, avisarMembros, numeroDe }) {
   const registrar = (acao, alvo, db = { q }) => db.q('insert into comite_registro (usuario_id, nome, acao, alvo) values (null, $1, $2, $3)', ['Cadastro público', acao, alvo]);
   const avisarSecretaria = async (mensagem, url) => avisarMembros((await ativos()).filter(secretaria).map((m) => m.id), mensagem, url);
   const andamento = new Set();
@@ -453,7 +453,7 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
     });
   });
 
-  app.get('/api/comite/cadastros/:id/arquivos/:arquivo', membro('secretaria'), async (req, res) => {
+  app.get('/api/comite/cadastros/:id/arquivos/:arquivo', arquivo('secretaria'), async (req, res) => {
     const c = await porId(req.params.id);
     const [a] = await q('select nome, tipo, conteudo from comite_cadastro_arquivos where id = $1 and cadastro_id = $2', [Math.trunc(Number(req.params.arquivo)) || 0, c.id]);
     if (!a) throw new Erro(404, 'Arquivo não encontrado.');
@@ -461,7 +461,7 @@ export function ligarCadastro(app, { membro, limite, anotar, ativos, secretaria,
     res.set({ 'Content-Type': a.tipo, 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(a.nome)}`, 'X-Content-Type-Options': 'nosniff' });
     res.send(Buffer.from(a.conteudo));
   });
-  app.get('/api/comite/cadastros/:id/pacote.pdf', membro('secretaria'), async (req, res) => {
+  app.get('/api/comite/cadastros/:id/pacote.pdf', arquivo('secretaria'), async (req, res) => {
     const c = await porId(req.params.id);
     const [r] = await q('select pacote from comite_cadastros where id = $1', [c.id]);
     if (!r?.pacote) throw new Erro(404, 'O pacote ainda não foi montado.');

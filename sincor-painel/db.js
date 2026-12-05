@@ -630,6 +630,18 @@ create table if not exists site_instagram (
   foto text not null,
   atualizado_em timestamptz not null default now()
 );
+-- Computadores da sede autorizados a abrir os documentos do Comitê (modo "só na sede").
+-- O aparelho guarda um selo num cookie; aqui fica só o hash do selo.
+create table if not exists comite_aparelhos (
+  id integer generated always as identity primary key,
+  nome text not null,
+  token_hash text not null unique,
+  autorizado_por text not null,
+  criado_em timestamptz not null default now(),
+  ultimo_uso timestamptz,
+  revogado_em timestamptz,
+  revogado_por text
+);
 -- Índices das consultas frequentes: filas, apagar evento (cascata) e busca por documento.
 create index if not exists emails_participacao on emails (participacao_id);
 create index if not exists emails_pendentes on emails (proxima_em) where status = 'pendente';
