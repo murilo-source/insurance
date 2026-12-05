@@ -80,7 +80,7 @@ S.append(f'''<section class="s escuro">
     ('pessoa','Uma ficha por associado','Dados, documentos, situação e histórico'),
     ('graf','Adimplência à vista','Recebido no mês e no ano; quem está em atraso'),
     ('escudo','Ativo, suspenso ou desligado','Sempre com o motivo e quem mudou'),
-    ('doc','Da filiação ao quadro','A filiação aprovada vira associado, com os documentos')])}
+    ('busca','Cadastro que se preenche','CPF ou CNPJ traz Receita e SUSEP; o CEP, o endereço')])}
   {janela('img/assoc-painel.jpg', 880, 790, 180)}
   {janela('img/assoc-ficha.jpg', 700, 1130, 470, 1.6)}
   {NOTA}{num(3)}
@@ -88,13 +88,13 @@ S.append(f'''<section class="s escuro">
 # 4 contribuições
 S.append(f'''<section class="s papel">
   {marca(False)}
-  {coluna('Contribuições', 'Lançar, receber <em>e lembrar</em>.', [
-    ('mais','Lote do mês','Confere quem entra antes de lançar, sem duplicar'),
-    ('envio','Baixa com o meio de pagamento','Pix, boleto ou outro, com a data'),
-    ('chat','Lembrete pelo WhatsApp','Mensagem pronta para quem atrasou'),
-    ('cadeado','Benefícios acompanham','Pausam após a tolerância definida pela Diretoria')])}
-  {janela('img/assoc-lote.jpg', 880, 790, 150)}
-  {janela('img/assoc-atraso.jpg', 580, 1240, 606, 1.6)}
+  {coluna('Contribuições', 'Do jeito que <em>cada um paga</em>.', [
+    ('mais','Mensal, anual ou parcelado','Mensalidade em lote, anuidade à vista com desconto ou em parcelas'),
+    ('cadeado','Desconto com alçada','Cada perfil tem um limite; acima dele, outro gestor aprova'),
+    ('envio','Baixa e lembrete','Pix ou boleto com a data; WhatsApp para quem atrasou'),
+    ('escudo','Benefícios acompanham','Pausam após a tolerância definida pela Diretoria')])}
+  {janela('img/assoc-lancar.jpg', 880, 790, 150)}
+  <div class="recorte" style="left:1010px;top:800px;width:840px;--r:-1deg"><img src="img/assoc-descontos.jpg"></div>
   {NOTA}{num(4)}
 </section>''')
 # 5 área do associado
@@ -283,6 +283,8 @@ S.append(f'''<section class="s fim">
 extra = '''
 /* apresentação completa */
 .janela { max-height: none; }
+.recorte { position: absolute; border-radius: 22px; overflow: hidden; transform: rotate(var(--r, 0deg)); box-shadow: 0 30px 60px rgba(0, 24, 56, .28), 0 0 0 1.5px rgba(216, 174, 82, .55); background: #fff; }
+.recorte img { display: block; width: 100%; }
 .legenda-tela { position: absolute; text-align: center; font-size: 19px; color: var(--suave); }
 .escuro .rotulo b { color: #fff; }
 .escuro .etapa-f b { color: var(--ouro-2); }

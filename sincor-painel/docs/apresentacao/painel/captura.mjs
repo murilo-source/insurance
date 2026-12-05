@@ -68,7 +68,7 @@ void pub;
 
 // ---------- Chamados de suporte ----------
 const ctx = (rota, titulo, janela = '390 × 844') => ({
-  rota, titulo, portal: { versao: '0.16.0' }, navegador: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
+  rota, titulo, portal: { versao: '0.17.1' }, navegador: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
   tela: { janela, densidade: 3, toque: true, app: true }, horario: new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
   erros_recentes: [], falhas_de_rede: [], trilha_de_telas: [{ quando: '09:58:10', rota: '#/eventos' }, { quando: '10:02:31', rota }],
 });
@@ -84,7 +84,7 @@ await chamar(c.adm, `/api/suporte/chamados/${acesso.id}`, { status: 'aguardando'
 const cpf = (n) => { const d = String(n).padStart(9, '0').split('').map(Number); for (const t of [10, 11]) { let s = 0; d.forEach((x, i) => { s += x * (t - i); }); d.push((s * 10) % 11 % 10); } return d.join(''); };
 const cnpj = (n) => { const d = (String(n).padStart(8, '0') + '0001').split('').map(Number); for (const p of [[5,4,3,2,9,8,7,6,5,4,3,2],[6,5,4,3,2,9,8,7,6,5,4,3,2]]) { const r = d.reduce((a, x, i) => a + x * p[i], 0) % 11; d.push(r < 2 ? 0 : 11 - r); } return d.join(''); };
 const mesDe = (k) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + k); return d.toISOString().slice(0, 7); };
-await chamar(c.adm, '/api/associados/ajustes', { pausa_dias: 30, como_pagar: 'Pix ou boleto na secretaria.\nDepois, envie o comprovante por aqui.', padrao: { descricao: 'Mensalidade', valor: '80', dia: 10 } }, 'PUT');
+await chamar(c.adm, '/api/associados/ajustes', { pausa_dias: 30, como_pagar: 'Pix ou boleto na secretaria.\nDepois, envie o comprovante por aqui.', padrao: { descricao: 'Mensalidade', valor: '80', dia: 10, anual: '900', avista_pct: '10', parcelas_max: 10 }, alcadas: { financeiro: '5', gestor: '15' } }, 'PUT');
 const quadro = [
   [cpf(123456781), 'Helena Duarte Campos', 'Goiânia', '62999990101'], [cpf(223456782), 'Otávio Prado Reis', 'Anápolis', '62999990102'],
   [cnpj(11222333), 'Horizonte Corretora de Seguros Ltda', 'Goiânia', '62999990103'], [cpf(323456783), 'Larissa Nunes Faria', 'Rio Verde', '62999990104'],
@@ -96,7 +96,7 @@ const assoc = [];
 for (const [i, [documento, nome, cidade, telefone]] of quadro.entries()) {
   assoc.push((await chamar(c.adm, '/api/associados', { documento, nome, cidade, telefone, susep: String(100300 + i), email: `assoc${i}@exemplo.test` })).id);
 }
-for (let k = -11; k <= 1; k++) {
+for (let k = -11; k <= 0; k++) {
   const comp = mesDe(k);
   await chamar(c.adm, '/api/contribuicoes/lote', { competencia: comp, descricao: 'Mensalidade', vencimento: `${comp}-10`, valor: '80,00', publico: 'todos', confirmar: true });
 }
@@ -109,6 +109,11 @@ for (const x of vencidas) {
   if ((pulou[x.associado_id] || 0) < (atrasos[x.associado_id] || 0)) { pulou[x.associado_id] = (pulou[x.associado_id] || 0) + 1; continue; }
   await chamar(c.adm, `/api/contribuicoes/${x.id}/baixa`, { pago_em: x.vencimento, valor_pago: x.valor, meio: x.associado_id % 3 ? 'pix' : 'boleto' });
 }
+const anoQueVem = String(new Date().getFullYear() + 1);
+await chamar(c.adm, `/api/associados/ficha/${assoc[9]}/contribuicoes`, { plano: 'anual', ano: anoQueVem, vencimento: `${anoQueVem}-01-10`, valor: '900,00' });
+await chamar(c.adm, `/api/associados/ficha/${assoc[2]}/contribuicoes`, { plano: 'parcelado', ano: anoQueVem, parcelas: 10, vencimento: `${anoQueVem}-01-10`, valor: '900,00' });
+await pessoa('sonia', 'Sônia Barros', 'funcionario', [['associados', 'financeiro']]);
+await chamar(c.sonia, `/api/associados/ficha/${assoc[3]}/contribuicoes`, { plano: 'parcelado', ano: anoQueVem, parcelas: 4, vencimento: `${anoQueVem}-01-10`, valor: '900,00', desconto: '20', desconto_tipo: 'pct', desconto_motivo: 'Corretora nova no quadro: proposta para a Diretoria' });
 await chamar(c.adm, `/api/associados/ficha/${assoc[6]}/situacao`, { status: 'suspenso', motivo: 'Afastamento temporário, a pedido' });
 await chamar(c.adm, `/api/associados/ficha/${assoc[7]}/situacao`, { status: 'desligado', motivo: 'Encerrou a atividade' });
 // Helena e a Horizonte entram na área; Helena tem um pedido respondido e outro aberto.
@@ -193,18 +198,20 @@ try {
   // Associados: a gestão no computador e a área do associado no celular.
   await tela('computador');
   await como('adm');
-  // Janela mais alta só nesta foto: mostra os cinco módulos e os botões Ajuda e Suporte inteiros.
-  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1060, deviceScaleFactor: 2, mobile: false });
   await abrir('portal', 3200); await foto('portal');
-  await tela('computador');
   await abrir('assoc-painel', 3000); await foto('assoc-painel');
   await abrir('associados'); await foto('assoc-quadro');
   await abrir(`associado/${assoc[1]}`); await foto('assoc-ficha');
-  await abrir('contribuicoes'); await foto('assoc-atraso');
-  await abrir('contribuicoes?filtro=todas');
-  await js(`document.querySelector('#lote').click()`); await esperar(800);
-  await js(`(() => { const f = document.querySelector('[name=publico]').form; f.competencia.value = '${mesDe(2)}'; f.vencimento.value = '${mesDe(2)}-10'; f.requestSubmit(); })()`);
-  await esperar(900); await foto('assoc-lote');
+  await abrir(`associado/${assoc[4]}`);
+  await js(`document.querySelector('#lancar').click()`); await esperar(1200);
+  await js(`(() => { const f = document.querySelector('#f-janela'); f.querySelector('[name=plano][value=parcelado]').click(); f.parcelas.value = '4'; f.querySelector('details.bloco-desconto').open = true; f.desconto.value = '20'; f.desconto_motivo.value = 'Acordo da Diretoria'; f.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await esperar(1800); await foto('assoc-lancar');
+  await abrir('assoc-painel', 3000);
+  // Só o quadro dos descontos, recortado, para o slide não cobrir o aviso da alçada.
+  await rolar('.cartao.destaque-ouro', 140); await limpar(); await esperar(300);
+  const caixa = await js(`(() => { const b = document.querySelector('.cartao.destaque-ouro').getBoundingClientRect(); return { x: b.left + scrollX - 2, y: b.top + scrollY - 2, width: b.width + 4, height: b.height + 4, scale: 1 }; })()`);
+  fs.writeFileSync(`${aqui}telas/assoc-descontos.png`, Buffer.from((await cdp('Page.captureScreenshot', { format: 'png', clip: caixa })).data, 'base64'));
+  console.log('foto', 'assoc-descontos');
   await tela('celular');
   await comoAssociado('helena');
   await abrirArea('inicio', 3200); await foto('m-area-inicio');

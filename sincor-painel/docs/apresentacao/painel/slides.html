@@ -156,6 +156,8 @@ h2 em, h1 em { font-style: normal; color: var(--ouro); }
 
 /* apresentação completa */
 .janela { max-height: none; }
+.recorte { position: absolute; border-radius: 22px; overflow: hidden; transform: rotate(var(--r, 0deg)); box-shadow: 0 30px 60px rgba(0, 24, 56, .28), 0 0 0 1.5px rgba(216, 174, 82, .55); background: #fff; }
+.recorte img { display: block; width: 100%; }
 .legenda-tela { position: absolute; text-align: center; font-size: 19px; color: var(--suave); }
 .escuro .rotulo b { color: #fff; }
 .escuro .etapa-f b { color: var(--ouro-2); }
@@ -202,7 +204,7 @@ h2 em, h1 em { font-style: normal; color: var(--ouro); }
 
 <section class="s escuro">
   <img class="marca-canto" src="../img/marca-branca.png" alt="">
-  <div class="coluna"><div class="kicker">Associados</div><h2>O quadro <em>em dia</em>.</h2><ul class="lista"><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 21c.8-4 3.700-6 7.500-6s6.700 2 7.500 6"/></svg></div><div><b>Uma ficha por associado</b><span>Dados, documentos, situação e histórico</span></div></li><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 20V11M10 20V5M16 20v-8M2 20h20"/></svg></div><div><b>Adimplência à vista</b><span>Recebido no mês e no ano; quem está em atraso</span></div></li><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.500-3.200 7.700-8 9-4.800-1.300-8-4.500-8-9V6zM8.500 12l2.500 2.500 4.500-5"/></svg></div><div><b>Ativo, suspenso ou desligado</b><span>Sempre com o motivo e quem mudou</span></div></li><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h7"/></svg></div><div><b>Da filiação ao quadro</b><span>A filiação aprovada vira associado, com os documentos</span></div></li></ul></div>
+  <div class="coluna"><div class="kicker">Associados</div><h2>O quadro <em>em dia</em>.</h2><ul class="lista"><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 21c.8-4 3.700-6 7.500-6s6.700 2 7.500 6"/></svg></div><div><b>Uma ficha por associado</b><span>Dados, documentos, situação e histórico</span></div></li><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 20V11M10 20V5M16 20v-8M2 20h20"/></svg></div><div><b>Adimplência à vista</b><span>Recebido no mês e no ano; quem está em atraso</span></div></li><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.500-3.200 7.700-8 9-4.800-1.300-8-4.500-8-9V6zM8.500 12l2.500 2.500 4.500-5"/></svg></div><div><b>Ativo, suspenso ou desligado</b><span>Sempre com o motivo e quem mudou</span></div></li><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg></div><div><b>Cadastro que se preenche</b><span>CPF ou CNPJ traz Receita e SUSEP; o CEP, o endereço</span></div></li></ul></div>
   <div class="janela" style="--w:880px;--r:0deg;left:790px;top:180px"><div class="barra"><i></i><i></i><i></i></div><img src="img/assoc-painel.jpg"></div>
   <div class="janela" style="--w:700px;--r:1.6deg;left:1130px;top:470px"><div class="barra"><i></i><i></i><i></i></div><img src="img/assoc-ficha.jpg"></div>
   <div class="nota">Telas reais do portal. Nomes e dados fictícios.</div><div class="num">03 / 18</div>
@@ -210,9 +212,9 @@ h2 em, h1 em { font-style: normal; color: var(--ouro); }
 
 <section class="s papel">
   <img class="marca-canto" src="../img/marca-azul.png" alt="">
-  <div class="coluna"><div class="kicker">Contribuições</div><h2>Lançar, receber <em>e lembrar</em>.</h2><ul class="lista"><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div><div><b>Lote do mês</b><span>Confere quem entra antes de lançar, sem duplicar</span></div></li><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M21 3L3 10.500l7 2.500 2.500 7zM10 13L21 3"/></svg></div><div><b>Baixa com o meio de pagamento</b><span>Pix, boleto ou outro, com a data</span></div></li><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4zM8 9h8M8 12h5"/></svg></div><div><b>Lembrete pelo WhatsApp</b><span>Mensagem pronta para quem atrasou</span></div></li><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M6 11h12v10H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3M12 15v2.500"/></svg></div><div><b>Benefícios acompanham</b><span>Pausam após a tolerância definida pela Diretoria</span></div></li></ul></div>
-  <div class="janela" style="--w:880px;--r:0deg;left:790px;top:150px"><div class="barra"><i></i><i></i><i></i></div><img src="img/assoc-lote.jpg"></div>
-  <div class="janela" style="--w:580px;--r:1.6deg;left:1240px;top:606px"><div class="barra"><i></i><i></i><i></i></div><img src="img/assoc-atraso.jpg"></div>
+  <div class="coluna"><div class="kicker">Contribuições</div><h2>Do jeito que <em>cada um paga</em>.</h2><ul class="lista"><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div><div><b>Mensal, anual ou parcelado</b><span>Mensalidade em lote, anuidade à vista com desconto ou em parcelas</span></div></li><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M6 11h12v10H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3M12 15v2.500"/></svg></div><div><b>Desconto com alçada</b><span>Cada perfil tem um limite; acima dele, outro gestor aprova</span></div></li><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M21 3L3 10.500l7 2.500 2.500 7zM10 13L21 3"/></svg></div><div><b>Baixa e lembrete</b><span>Pix ou boleto com a data; WhatsApp para quem atrasou</span></div></li><li><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.500-3.200 7.700-8 9-4.800-1.300-8-4.500-8-9V6zM8.500 12l2.500 2.500 4.500-5"/></svg></div><div><b>Benefícios acompanham</b><span>Pausam após a tolerância definida pela Diretoria</span></div></li></ul></div>
+  <div class="janela" style="--w:880px;--r:0deg;left:790px;top:150px"><div class="barra"><i></i><i></i><i></i></div><img src="img/assoc-lancar.jpg"></div>
+  <div class="recorte" style="left:1010px;top:800px;width:840px;--r:-1deg"><img src="img/assoc-descontos.jpg"></div>
   <div class="nota">Telas reais do portal. Nomes e dados fictícios.</div><div class="num">04 / 18</div>
 </section>
 
