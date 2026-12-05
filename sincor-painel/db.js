@@ -6,6 +6,7 @@ import pg from 'pg';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { MODO_FUNCAO } from './execucao.js';
+import { SQL_CONTEUDO_INICIAL } from './area-conteudo-inicial.js';
 
 const vivo = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 // O banco local aceita um programa por vez: dois ao mesmo tempo podem estragar os dados.
@@ -764,6 +765,159 @@ create table if not exists suporte_anexos (
   criado_em timestamptz not null default now()
 );
 create index if not exists suporte_anexos_chamado on suporte_anexos (chamado_id);
+-- ---------- Associados ----------
+-- A lista que vinha da planilha vira cadastro: contatos, SUSEP, filiação e situação.
+-- "status" diz se está ativo, suspenso ou desligado; "ativo" continua valendo "está no quadro" (não desligado).
+alter table associados add column if not exists susep text;
+alter table associados add column if not exists email text;
+alter table associados add column if not exists telefone text;
+alter table associados add column if not exists cidade text;
+alter table associados add column if not exists filiado_em date;
+alter table associados add column if not exists status text not null default 'ativo';
+alter table associados add column if not exists status_motivo text;
+alter table associados add column if not exists observacoes text;
+alter table associados add column if not exists cadastro_id integer references comite_cadastros(id) on delete set null;
+alter table associados add column if not exists criado_em timestamptz not null default now();
+-- Área do associado: senha própria (criada pelo link de convite) e o código da carteirinha (conferência pública).
+alter table associados add column if not exists senha text;
+alter table associados add column if not exists ultimo_acesso timestamptz;
+alter table associados add column if not exists carteira text not null default upper(substr(md5(random()::text || clock_timestamp()::text), 1, 10));
+update associados set status = 'desligado' where not ativo and status = 'ativo';
+do $$ begin
+  alter table associados add constraint associados_status_check check (status in ('ativo','suspenso','desligado'));
+exception when duplicate_object then null; end $$;
+create unique index if not exists associados_carteira on associados (carteira);
+create table if not exists associados_registro (
+  id integer generated always as identity primary key,
+  associado_id integer references associados(id) on delete cascade,
+  autor_id integer,
+  autor_nome text not null,
+  acao text not null,
+  quando timestamptz not null default now()
+);
+create index if not exists associados_registro_assoc on associados_registro (associado_id, id desc);
+-- Contribuições lançadas e baixadas pelo financeiro (a cobrança automática pelo banco fica para depois).
+create table if not exists contribuicoes (
+  id integer generated always as identity primary key,
+  associado_id integer not null references associados(id) on delete cascade,
+  competencia text not null,
+  descricao text not null,
+  vencimento date not null,
+  valor numeric(12,2) not null check (valor > 0),
+  situacao text not null default 'aberta' check (situacao in ('aberta','paga','cancelada')),
+  pago_em date,
+  valor_pago numeric(12,2),
+  meio text,
+  baixa_por text,
+  baixa_em timestamptz,
+  motivo text,
+  criada_por text not null,
+  criada_em timestamptz not null default now()
+);
+create unique index if not exists contribuicoes_unica on contribuicoes (associado_id, competencia, descricao) where situacao <> 'cancelada';
+create index if not exists contribuicoes_abertas on contribuicoes (associado_id, vencimento) where situacao = 'aberta';
+-- Com direito aos benefícios e ao preço de associado: no quadro, ativo e sem contribuição vencida além da tolerância
+-- (dias) que a Diretoria definir em config.associados_pausa_dias. Sem esse número, o atraso aparece mas não pausa nada.
+create or replace function associado_com_direitos(p_id integer) returns boolean language sql stable as $f$
+  select coalesce((
+    select a.ativo and a.status = 'ativo' and (
+      not exists (select 1 from config where chave = 'associados_pausa_dias')
+      or not exists (select 1 from contribuicoes c where c.associado_id = a.id and c.situacao = 'aberta'
+        and c.vencimento < (now() at time zone 'America/Sao_Paulo')::date - (select valor::int from config where chave = 'associados_pausa_dias')))
+    from associados a where a.id = p_id), false)
+$f$;
+create table if not exists associados_documentos (
+  id integer generated always as identity primary key,
+  associado_id integer not null references associados(id) on delete cascade,
+  origem text not null check (origem in ('filiacao','secretaria')),
+  nome text not null,
+  tipo text not null,
+  tamanho integer not null,
+  conteudo bytea not null,
+  enviado_por text not null,
+  criado_em timestamptz not null default now()
+);
+create index if not exists associados_documentos_assoc on associados_documentos (associado_id);
+create table if not exists associados_convites (
+  token_hash text primary key,
+  associado_id integer not null references associados(id) on delete cascade,
+  criado_por text not null,
+  expira timestamptz not null,
+  usado_em timestamptz
+);
+create index if not exists associados_convites_assoc on associados_convites (associado_id);
+create table if not exists associados_sessoes (
+  token_hash text primary key,
+  associado_id integer not null references associados(id) on delete cascade,
+  expira timestamptz not null
+);
+-- Benefícios e orientações que o associado lê na área dele; a secretaria escreve e publica.
+create table if not exists area_conteudos (
+  id integer generated always as identity primary key,
+  secao text not null check (secao in ('beneficio','orientacao')),
+  categoria text not null,
+  titulo text not null,
+  resumo text not null,
+  para_quem text,
+  passos jsonb not null default '[]'::jsonb,
+  documentos jsonb not null default '[]'::jsonb,
+  contatos text,
+  links jsonb not null default '[]'::jsonb,
+  aceita_pedido boolean not null default false,
+  rotulo_pedido text,
+  so_com_direitos boolean not null default true,
+  conferir text,
+  ordem integer not null default 100,
+  publicado boolean not null default false,
+  atualizado_por text not null,
+  atualizado_em timestamptz not null default now()
+);
+create table if not exists area_arquivos (
+  id integer generated always as identity primary key,
+  conteudo_id integer not null references area_conteudos(id) on delete cascade,
+  nome text not null,
+  tipo text not null,
+  tamanho integer not null,
+  dados bytea not null,
+  enviado_por text not null,
+  criado_em timestamptz not null default now()
+);
+create index if not exists area_arquivos_conteudo on area_arquivos (conteudo_id);
+-- Pedidos do associado (autorização do Sesc, agendamento, cadastro em convênio ou outro assunto).
+create table if not exists associados_pedidos (
+  id integer generated always as identity primary key,
+  associado_id integer not null references associados(id) on delete cascade,
+  conteudo_id integer references area_conteudos(id) on delete set null,
+  assunto text not null,
+  texto text,
+  status text not null default 'aberto' check (status in ('aberto','andamento','atendido','recusado')),
+  resposta text,
+  respondido_por text,
+  respondido_em timestamptz,
+  criado_em timestamptz not null default now()
+);
+create index if not exists associados_pedidos_status on associados_pedidos (status, id);
+create index if not exists associados_pedidos_assoc on associados_pedidos (associado_id, id desc);
+create table if not exists associados_pedidos_arquivos (
+  id integer generated always as identity primary key,
+  pedido_id integer not null references associados_pedidos(id) on delete cascade,
+  nome text not null,
+  tipo text not null,
+  tamanho integer not null,
+  dados bytea not null,
+  enviado_por text not null,
+  criado_em timestamptz not null default now()
+);
+create index if not exists associados_pedidos_arquivos_pedido on associados_pedidos_arquivos (pedido_id);
+${SQL_CONTEUDO_INICIAL}
+-- Novo módulo nos acessos. Passagem: quem era gestor de Eventos (e cuidava da lista de associados) vira gestor de Associados.
+alter table acessos drop constraint if exists acessos_modulo_check;
+alter table acessos add constraint acessos_modulo_check check (modulo in ('eventos','comunicacao','membros','associados'));
+insert into acessos (usuario_id, modulo, perfil, concedido_por)
+  select usuario_id, 'associados', 'gestor', 'Passagem para o módulo Associados'
+  from acessos where modulo = 'eventos' and perfil = 'gestor' and not exists (select 1 from config where chave = 'associados_v1')
+  on conflict do nothing;
+insert into config (chave, valor) values ('associados_v1', '1') on conflict (chave) do nothing;
 `;
 
 let consultar; // (sql, params) => linhas

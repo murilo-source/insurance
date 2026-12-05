@@ -36,7 +36,7 @@ def janela(img, w, l, t, r=0, h=None):
 def fone(img, w, l, t, r=0, barra=True):
     pad = f' style="height:auto;padding-top:{round(w*.115)}px;background:#002e5d"' if barra else ''
     return f'<div class="fone" style="--w:{w}px;--r:{r}deg;left:{l}px;top:{t}px"><div class="ilha"></div><div class="tela" style="background:#f2f4f8"><img src="{img}"{pad}></div></div>'
-TOTAL = 15
+TOTAL = 18
 NOTA = '<div class="nota">Telas reais do portal. Nomes e dados fictícios.</div>'
 def num(n): return f'<div class="num">{n:02d} / {TOTAL}</div>'
 def marca(escuro): return f'<img class="marca-canto" src="../img/marca-{"branca" if escuro else "azul"}.png" alt="">'
@@ -53,26 +53,66 @@ S.append(f'''<section class="s escuro capa">
   <div class="texto">
     <div class="kicker">Portal do Sincor-GO</div>
     <h1 style="font-size:100px">Um só portal.<br>Cada um no seu.<br><em>Ajuda a um toque.</em></h1>
-    <p>Eventos, comunicação, Comitê de Ética, acessos e suporte do Sindicato, no computador ou no celular.</p>
+    <p>Associados, eventos, comunicação, Comitê de Ética, acessos e suporte do Sindicato, no computador ou no celular.</p>
   </div>
-  {fone('img/m-ajuda.jpg', 322, 1100, 250, -9)}
+  {fone('img/m-area-inicio.jpg', 322, 1100, 250, -9)}
   {fone('img/m-chamado-novo.jpg', 322, 1535, 270, 9)}
   {fone('img/m-portal.jpg', 376, 1292, 152, 0)}
 </section>''')
 # 2 visão geral
 S.append(f'''<section class="s papel">
   {marca(False)}
-  {coluna('O portal', 'Cinco frentes, <em>uma entrada</em>.', [
+  {coluna('O portal', 'Seis frentes, <em>uma entrada</em>.', [
+    ('pessoa','Associados','Quadro, contribuições, benefícios e área do associado'),
     ('cal','Eventos','Inscrição, portaria, sorteios, votações e resultados'),
     ('chat','Comunicação','E-mail, WhatsApp e publicações do site'),
     ('balanca','Comitê de Ética','Processos, reuniões e atas, com sigilo'),
-    ('pessoa','Membros e acessos','Quem entra, em qual módulo e até quando'),
+    ('cadeado','Membros e acessos','Quem entra, em qual módulo e até quando'),
     ('boia','Ajuda e suporte','Instruções e chamado com a foto da tela')])}
-  {janela('img/portal.jpg', 1000, 800, 200)}
-  <div class="legenda-tela" style="left:800px;top:880px;width:1000px">Cada pessoa vê só os módulos liberados para ela.</div>
+  {janela('img/portal.jpg', 960, 820, 150)}
+  <div class="legenda-tela" style="left:820px;top:906px;width:960px">Cada pessoa vê só os módulos liberados para ela.</div>
   {NOTA}{num(2)}
 </section>''')
-# 3 eventos início
+# 3 associados: gestão
+S.append(f'''<section class="s escuro">
+  {marca(True)}
+  {coluna('Associados', 'O quadro <em>em dia</em>.', [
+    ('pessoa','Uma ficha por associado','Dados, documentos, situação e histórico'),
+    ('graf','Adimplência à vista','Recebido no mês e no ano; quem está em atraso'),
+    ('escudo','Ativo, suspenso ou desligado','Sempre com o motivo e quem mudou'),
+    ('doc','Da filiação ao quadro','A filiação aprovada vira associado, com os documentos')])}
+  {janela('img/assoc-painel.jpg', 880, 790, 180)}
+  {janela('img/assoc-ficha.jpg', 700, 1130, 470, 1.6)}
+  {NOTA}{num(3)}
+</section>''')
+# 4 contribuições
+S.append(f'''<section class="s papel">
+  {marca(False)}
+  {coluna('Contribuições', 'Lançar, receber <em>e lembrar</em>.', [
+    ('mais','Lote do mês','Confere quem entra antes de lançar, sem duplicar'),
+    ('envio','Baixa com o meio de pagamento','Pix, boleto ou outro, com a data'),
+    ('chat','Lembrete pelo WhatsApp','Mensagem pronta para quem atrasou'),
+    ('cadeado','Benefícios acompanham','Pausam após a tolerância definida pela Diretoria')])}
+  {janela('img/assoc-lote.jpg', 880, 790, 150)}
+  {janela('img/assoc-atraso.jpg', 580, 1240, 606, 1.6)}
+  {NOTA}{num(4)}
+</section>''')
+# 5 área do associado
+fones_a = [('img/m-area-inicio.jpg','Carteirinha com QR','Quem confere vê se está em dia'),
+           ('img/m-area-beneficio.jpg','Benefícios e orientações','Quem tem direito, passo a passo e contatos'),
+           ('img/m-area-contrib.jpg','Contribuições','Como pagar e o que está em aberto'),
+           ('img/m-area-pedidos.jpg','Pedidos','Autorizações e respostas do Sindicato')]
+corpo_a = ''
+for i,(img,b,s_) in enumerate(fones_a):
+    corpo_a += fone(img, 270, 187 + i*425, 300, 0)
+    corpo_a += f'<div class="etapa-f" style="left:{110+i*425}px;width:425px;top:890px"><b>{b}</b><span>{s_}</span></div>'
+S.append(f'''<section class="s escuro">
+  {marca(True)}
+  {topo('Área do associado', 'O Sindicato <em>no bolso do corretor</em>.', 'Entrada com CPF ou CNPJ e a senha criada pelo link enviado pelo Sindicato.')}
+  {corpo_a}
+  {NOTA}{num(5)}
+</section>''')
+# 6 eventos início
 S.append(f'''<section class="s papel">
   {marca(False)}
   {coluna('Eventos', 'Abriu o portal, <em>já sabe o que fazer</em>.', [
@@ -82,7 +122,7 @@ S.append(f'''<section class="s papel">
     ('doc','Ingresso nominal','Para convidados e parceiros')])}
   {janela('img/../../img/inicio.jpg', 900, 790, 190)}
   {fone('../img/inscricao.jpg', 280, 1570, 400, 4, False)}
-  {NOTA}{num(3)}
+  {NOTA}{num(6)}
 </section>''')
 # 4 dia do evento
 S.append(f'''<section class="s escuro">
@@ -93,7 +133,7 @@ S.append(f'''<section class="s escuro">
   {fone('../img/cedula.jpg', 280, 1520, 320, 4)}
   <div class="rotulo" style="left:1157px;top:966px"><b>Portaria</b></div>
   <div class="rotulo" style="left:1497px;top:966px"><b>Voto secreto</b></div>
-  {NOTA}{num(4)}
+  {NOTA}{num(7)}
 </section>''')
 # 5 depois
 S.append(f'''<section class="s papel">
@@ -104,7 +144,7 @@ S.append(f'''<section class="s papel">
     ('doc','Relatório em PDF','Pronto para a Diretoria e os parceiros')])}
   {janela('../img/resultados.jpg', 900, 790, 190)}
   <div class="folha" style="--w:330px;--r:3deg;left:1480px;top:450px"><img src="../img/relatorio-1.jpg"></div>
-  {NOTA}{num(5)}
+  {NOTA}{num(8)}
 </section>''')
 # 6 comunicação
 S.append(f'''<section class="s escuro">
@@ -116,7 +156,7 @@ S.append(f'''<section class="s escuro">
     ('olho','Registro de cada envio','Quem recebeu e quando')])}
   {janela('../img/regua.jpg', 960, 790, 190)}
   {fone('../img/email.jpg', 270, 1600, 400, 4, False)}
-  {NOTA}{num(6)}
+  {NOTA}{num(9)}
 </section>''')
 # 7 publicações
 S.append(f'''<section class="s papel">
@@ -128,7 +168,7 @@ S.append(f'''<section class="s papel">
     ('envio','No site na hora','Aparecem as 12 mais recentes')])}
   {janela('img/publicacoes.jpg', 900, 790, 190)}
   {fone('img/m-publicacao.jpg', 280, 1570, 400, 4)}
-  {NOTA}{num(7)}
+  {NOTA}{num(10)}
 </section>''')
 # 8 comitê
 S.append(f'''<section class="s escuro">
@@ -140,7 +180,7 @@ S.append(f'''<section class="s escuro">
     ('cadeado','Sigilo','Impedido não vê; os autos ficam na sede')])}
   {janela('../comite/img/painel.jpg', 900, 790, 190)}
   <div class="pagina" style="left:1500px;top:440px;--r:3deg"><img src="../comite/img/doc-ata.png"></div>
-  {NOTA}{num(8)}
+  {NOTA}{num(11)}
 </section>''')
 # 9 membros
 S.append(f'''<section class="s papel">
@@ -152,7 +192,7 @@ S.append(f'''<section class="s papel">
     ('escudo','Retirar o acesso','Na ficha, a qualquer hora')])}
   {janela('img/membros.jpg', 880, 790, 180)}
   {janela('img/ficha.jpg', 700, 1130, 470, 1.6)}
-  {NOTA}{num(9)}
+  {NOTA}{num(12)}
 </section>''')
 # 10 perfis
 def card(titulo, k, linhas):
@@ -163,11 +203,12 @@ S.append(f'''<section class="s escuro">
   {topo('Perfis', 'Na medida <em>de cada função</em>.', 'Uma pessoa pode ter um perfil diferente em cada módulo.')}
   <div class="perfis">
     {card('Eventos','cal',[('Gestor','Tudo do módulo, com a lista completa e as exportações'),('Organizador','Eventos, programação, parceiros e sorteios; lista sem CPF'),('Financeiro','Custos, patrocínios e prestação de contas'),('Portaria','Entrada e visitas à sede, com a lista mascarada')])}
+    {card('Associados','pessoa',[('Gestor','Tudo do módulo, inclusive os ajustes'),('Secretaria','Cadastro, documentos, acesso à área, benefícios e pedidos'),('Financeiro','Lança contribuições, dá baixa e acompanha a adimplência'),('Consulta','Só vê')])}
     {card('Comunicação','chat',[('Completa','Site, e-mails e WhatsApp'),('Publicador','Escreve, aprova e publica no site'),('Editor','Escreve; publica depois da aprovação')])}
     {card('Comitê de Ética','balanca',[('Funções do Regimento','Presidente, vice, secretário, conselheiros, suplentes e jurídico'),('Sigilo','Cada função vê o que o Regimento permite')])}
-    {card('Membros e acessos','pessoa',[('Administrador','Libera e retira acessos de qualquer pessoa'),('Só da casa','Terceiros nunca cuidam de acessos')])}
+    {card('Membros e acessos','cadeado',[('Administrador','Libera e retira acessos de qualquer pessoa'),('Só da casa','Terceiros nunca cuidam de acessos')])}
   </div>
-  {num(10)}
+  {num(13)}
 </section>''')
 # 11 convite
 S.append(f'''<section class="s papel">
@@ -180,7 +221,7 @@ S.append(f'''<section class="s papel">
     <div><i>4</i><b>Registro</b><span>Cada liberação fica com data e autor</span></div>
   </div>
   {janela('img/registro.jpg', 1100, 410, 560, 0, 400)}
-  {NOTA}{num(11)}
+  {NOTA}{num(14)}
 </section>''')
 # 12 ajuda
 S.append(f'''<section class="s escuro">
@@ -192,7 +233,7 @@ S.append(f'''<section class="s escuro">
     ('boia','Atalho para o suporte','Abrir chamado direto da ajuda')])}
   {janela('img/ajuda.jpg', 900, 790, 190)}
   {fone('img/m-ajuda.jpg', 280, 1570, 400, 4)}
-  {NOTA}{num(12)}
+  {NOTA}{num(15)}
 </section>''')
 # 13 suporte abrir
 fones = [('img/m-chamado-novo.jpg','1 · Conta o que houve','Resumo, tipo e quanto atrapalha'),
@@ -207,7 +248,7 @@ S.append(f'''<section class="s papel">
   {marca(False)}
   {topo('Suporte', 'Deu problema? <em>Um toque e a foto vai junto.</em>', 'O botão redondo fica em todas as telas e fotografa a página na hora.')}
   {corpo}
-  {NOTA}{num(13)}
+  {NOTA}{num(16)}
 </section>''')
 # 14 fila e prazos
 S.append(f'''<section class="s escuro">
@@ -223,7 +264,7 @@ S.append(f'''<section class="s escuro">
     <div><b>Baixa</b><span>Sem pressa</span><em>24 h</em></div>
     <p>Dias úteis, das 8h às 18h. Quem abriu vê os seus chamados e recebe o aviso no portal a cada resposta.</p>
   </div>
-  {NOTA}{num(14)}
+  {NOTA}{num(17)}
 </section>''')
 # 15 fim
 S.append(f'''<section class="s fim">
@@ -232,7 +273,7 @@ S.append(f'''<section class="s fim">
   <h1>Sindicato organizado<em>serve melhor o corretor.</em></h1>
   {quarenta}
   <div class="pilares">
-    <div><b>Organização</b><span>Eventos, comunicação e Comitê no mesmo lugar.</span></div>
+    <div><b>Organização</b><span>Associados, eventos, comunicação e Comitê no mesmo lugar.</span></div>
     <div><b>Segurança</b><span>Cada pessoa com o seu acesso, tudo registrado.</span></div>
     <div><b>Apoio</b><span>Instruções no portal e suporte com prazo.</span></div>
   </div>
@@ -244,8 +285,10 @@ extra = '''
 .janela { max-height: none; }
 .legenda-tela { position: absolute; text-align: center; font-size: 19px; color: var(--suave); }
 .escuro .rotulo b { color: #fff; }
-.perfis { position: absolute; left: 110px; right: 110px; top: 390px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 26px; }
-.perfil { border-radius: 30px; padding: 34px 34px 30px; min-height: 560px; background: linear-gradient(160deg, rgba(255, 255, 255, .11), rgba(255, 255, 255, .025)); border: 1.5px solid rgba(255, 255, 255, .15); }
+.escuro .etapa-f b { color: var(--ouro-2); }
+.escuro .etapa-f span { color: var(--nevoa); }
+.perfis { position: absolute; left: 90px; right: 90px; top: 370px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 20px; }
+.perfil { border-radius: 30px; padding: 30px 26px 26px; min-height: 600px; background: linear-gradient(160deg, rgba(255, 255, 255, .11), rgba(255, 255, 255, .025)); border: 1.5px solid rgba(255, 255, 255, .15); }
 .perfil h3 { font-size: 29px; font-weight: 700; margin-top: 22px; color: var(--ouro-2); }
 .perfil ul { list-style: none; margin-top: 8px; }
 .perfil li { margin-top: 22px; }

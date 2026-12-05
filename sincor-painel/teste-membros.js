@@ -49,10 +49,10 @@ async function nova(chave, dados, { termo } = {}) {
 }
 const dar = (chave, modulo, perfil) => pedir(`/api/membros/pessoas/${pessoas[chave].id}/acessos/${modulo}`, { method: 'PUT', body: { perfil }, cookie: adm });
 
-test('o primeiro administrador nasce com os três módulos', async () => {
+test('o primeiro administrador nasce com os quatro módulos', async () => {
   adm = await entrar('gestor@teste.test', 'senha-de-teste-123');
   const eu = (await pedir('/api/eu', { cookie: adm })).corpo;
-  assert.deepEqual(eu.acessos, { eventos: 'gestor', comunicacao: 'completo', membros: 'administrador' });
+  assert.deepEqual(eu.acessos, { eventos: 'gestor', associados: 'gestor', comunicacao: 'completo', membros: 'administrador' });
   assert.equal(eu.termo_pendente, false);
 });
 

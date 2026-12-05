@@ -1,5 +1,5 @@
 // Apresentação completa do painel: sobe o portal em memória e fotografa portal, Membros e acessos,
-// Publicações, Ajuda e Suporte com pessoas fictícias. O chamado é aberto pela tela, com a foto automática.
+// Publicações, Associados (gestão e área do associado), Ajuda e Suporte com pessoas fictícias. O chamado é aberto pela tela, com a foto automática.
 // Nada é enviado e o banco de verdade não é tocado.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -31,12 +31,14 @@ async function chamar(cookie, caminho, body, method) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`${caminho}: ${j.erro || r.status}`);
   const set = r.headers.get('set-cookie');
-  return set?.startsWith('sessao=') ? { ...j, cookie: set.split(';')[0] } : j;
+  return set?.startsWith('sessao') ? { ...j, cookie: set.split(';')[0] } : j;
 }
 
 // ---------- Pessoas fictícias ----------
 const c = { adm: (await chamar(null, '/api/login', { email: 'admin@exemplo.test', senha: SENHA })).cookie };
 await q("update usuarios set nome = 'Marina Alves' where email = 'admin@exemplo.test'");
+// Marina também apoia o Comitê, para o portal mostrar os quatro módulos.
+await q("insert into comite_membros (usuario_id, nome, funcao, apoio) select id, 'Marina Alves', 'suplente', true from usuarios where email = 'admin@exemplo.test'");
 const ids = {};
 async function pessoa(k, nome, vinculo, acessos, extra = {}) {
   const r = await chamar(c.adm, '/api/membros/pessoas', { nome, email: `${k}@exemplo.test`, vinculo, ...extra });
@@ -66,7 +68,7 @@ void pub;
 
 // ---------- Chamados de suporte ----------
 const ctx = (rota, titulo, janela = '390 × 844') => ({
-  rota, titulo, portal: { versao: '0.15.0' }, navegador: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
+  rota, titulo, portal: { versao: '0.16.0' }, navegador: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
   tela: { janela, densidade: 3, toque: true, app: true }, horario: new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
   erros_recentes: [], falhas_de_rede: [], trilha_de_telas: [{ quando: '09:58:10', rota: '#/eventos' }, { quando: '10:02:31', rota }],
 });
@@ -78,6 +80,51 @@ await chamar(c.adm, `/api/suporte/chamados/${ideia.id}`, { status: 'em_andamento
 const acesso = await chamar(c.pedro, '/api/suporte/chamados', { titulo: 'Não acho a prestação de contas do evento', descricao: 'Entrei em Eventos e não vi o botão do PDF.', tipo: 'acesso', prioridade: 'alta', contexto: ctx('#/evento/1', 'Encontro de Corretores 2026') });
 await chamar(c.adm, `/api/suporte/chamados/${acesso.id}/mensagens`, { texto: 'Fica na aba Custos e patrocínio, no fim da página. Consegue ver por lá?' });
 await chamar(c.adm, `/api/suporte/chamados/${acesso.id}`, { status: 'aguardando' }, 'PATCH');
+// ---------- Associados: quadro, um ano de mensalidades, atrasos e a área do associado ----------
+const cpf = (n) => { const d = String(n).padStart(9, '0').split('').map(Number); for (const t of [10, 11]) { let s = 0; d.forEach((x, i) => { s += x * (t - i); }); d.push((s * 10) % 11 % 10); } return d.join(''); };
+const cnpj = (n) => { const d = (String(n).padStart(8, '0') + '0001').split('').map(Number); for (const p of [[5,4,3,2,9,8,7,6,5,4,3,2],[6,5,4,3,2,9,8,7,6,5,4,3,2]]) { const r = d.reduce((a, x, i) => a + x * p[i], 0) % 11; d.push(r < 2 ? 0 : 11 - r); } return d.join(''); };
+const mesDe = (k) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + k); return d.toISOString().slice(0, 7); };
+await chamar(c.adm, '/api/associados/ajustes', { pausa_dias: 30, como_pagar: 'Pix ou boleto na secretaria.\nDepois, envie o comprovante por aqui.', padrao: { descricao: 'Mensalidade', valor: '80', dia: 10 } }, 'PUT');
+const quadro = [
+  [cpf(123456781), 'Helena Duarte Campos', 'Goiânia', '62999990101'], [cpf(223456782), 'Otávio Prado Reis', 'Anápolis', '62999990102'],
+  [cnpj(11222333), 'Horizonte Corretora de Seguros Ltda', 'Goiânia', '62999990103'], [cpf(323456783), 'Larissa Nunes Faria', 'Rio Verde', '62999990104'],
+  [cpf(423456784), 'Renato Siqueira Melo', 'Aparecida de Goiânia', '62999990105'], [cnpj(44555666), 'Proteção Total Corretora de Seguros', 'Catalão', '62999990106'],
+  [cpf(523456785), 'Sílvia Moura Batista', 'Goiânia', '62999990107'], [cpf(623456786), 'Tiago Rezende Lopes', 'Jataí', '62999990108'],
+  [cpf(723456787), 'Vanessa Queiroz Lima', 'Itumbiara', '62999990109'], [cpf(823456788), 'Wagner Fonseca Dias', 'Goiânia', '62999990110'],
+];
+const assoc = [];
+for (const [i, [documento, nome, cidade, telefone]] of quadro.entries()) {
+  assoc.push((await chamar(c.adm, '/api/associados', { documento, nome, cidade, telefone, susep: String(100300 + i), email: `assoc${i}@exemplo.test` })).id);
+}
+for (let k = -11; k <= 1; k++) {
+  const comp = mesDe(k);
+  await chamar(c.adm, '/api/contribuicoes/lote', { competencia: comp, descricao: 'Mensalidade', vencimento: `${comp}-10`, valor: '80,00', publico: 'todos', confirmar: true });
+}
+const hojeTxt = new Date().toISOString().slice(0, 10);
+// Otávio deve os dois últimos meses (benefícios pausados); Renato, só o último (ainda na tolerância).
+const atrasos = { [assoc[1]]: 2, [assoc[4]]: 1 };
+const vencidas = (await chamar(c.adm, '/api/contribuicoes?filtro=todas')).linhas.filter((x) => x.vencimento <= hojeTxt).sort((a, b) => b.vencimento.localeCompare(a.vencimento));
+const pulou = {};
+for (const x of vencidas) {
+  if ((pulou[x.associado_id] || 0) < (atrasos[x.associado_id] || 0)) { pulou[x.associado_id] = (pulou[x.associado_id] || 0) + 1; continue; }
+  await chamar(c.adm, `/api/contribuicoes/${x.id}/baixa`, { pago_em: x.vencimento, valor_pago: x.valor, meio: x.associado_id % 3 ? 'pix' : 'boleto' });
+}
+await chamar(c.adm, `/api/associados/ficha/${assoc[6]}/situacao`, { status: 'suspenso', motivo: 'Afastamento temporário, a pedido' });
+await chamar(c.adm, `/api/associados/ficha/${assoc[7]}/situacao`, { status: 'desligado', motivo: 'Encerrou a atividade' });
+// Helena e a Horizonte entram na área; Helena tem um pedido respondido e outro aberto.
+const entrar = async (i) => {
+  const conv = await chamar(c.adm, `/api/associados/ficha/${assoc[i]}/convite`, {});
+  await chamar(null, `/api/area/convite/${conv.link.split('#/convite/')[1]}`, { senha: SENHA });
+  return (await chamar(null, '/api/area/entrar', { documento: quadro[i][0], senha: SENHA })).cookie;
+};
+c.helena = await entrar(0);
+await entrar(2);
+const conteudos = (await chamar(c.helena, '/api/area/conteudos')).conteudos;
+const sesc = conteudos.find((x) => x.titulo === 'Sesc Goiás');
+const juridica = conteudos.find((x) => x.titulo === 'Assessoria jurídica');
+const p1 = await chamar(c.helena, '/api/area/pedidos', { conteudo_id: juridica.id, texto: 'Preciso de orientação sobre um contrato de locação da corretora.' });
+await chamar(c.adm, `/api/associados-pedidos/${p1.id}/responder`, { status: 'atendido', resposta: 'Agendado com a assessoria jurídica. A advogada liga para você amanhã de manhã.' });
+await chamar(c.helena, '/api/area/pedidos', { conteudo_id: sesc.id, texto: 'Autorização para mim e minha filha de 15 anos.' });
 console.log('dados prontos');
 
 // ---------- Chrome ----------
@@ -96,6 +143,8 @@ try {
   const js = async (expression) => { const r = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(`${r.exceptionDetails.exception?.description} em ${expression}`); return r.result.value; };
   await cdp('Runtime.enable'); await cdp('Network.enable'); await cdp('Page.enable');
   const como = async (k) => { await cdp('Network.clearBrowserCookies'); await cdp('Network.setCookie', { name: 'sessao', value: c[k].split('=')[1], url: base }); };
+  const comoAssociado = async (k) => { await cdp('Network.clearBrowserCookies'); await cdp('Network.setCookie', { name: 'sessao_assoc', value: c[k].split('=')[1], url: base }); };
+  const abrirArea = async (rota, ms = 2600) => { await cdp('Page.navigate', { url: 'about:blank' }); await cdp('Page.navigate', { url: `${base}/associado#/${rota}` }); await esperar(ms); await limpar(); };
   const tela = (modo) => cdp('Emulation.setDeviceMetricsOverride', modo === 'celular' ? { width: 390, height: 844, deviceScaleFactor: 3, mobile: true } : { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
   const limpar = () => js(`document.querySelector('#versao')?.remove(); document.querySelector('#avisos-aparelho')?.remove(); document.fonts.ready.then(() => true)`);
   const abrir = async (rota, ms = 2600) => { await cdp('Page.navigate', { url: 'about:blank' }); await cdp('Page.navigate', { url: `${base}/admin#/${rota}` }); await esperar(ms); await limpar(); };
@@ -141,6 +190,30 @@ try {
   await como('adm');
   await abrir('suporte'); await foto('fila');
   await abrir(`chamado/${urgente.id}`); await foto('chamado');
+  // Associados: a gestão no computador e a área do associado no celular.
+  await tela('computador');
+  await como('adm');
+  // Janela mais alta só nesta foto: mostra os cinco módulos e os botões Ajuda e Suporte inteiros.
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1060, deviceScaleFactor: 2, mobile: false });
+  await abrir('portal', 3200); await foto('portal');
+  await tela('computador');
+  await abrir('assoc-painel', 3000); await foto('assoc-painel');
+  await abrir('associados'); await foto('assoc-quadro');
+  await abrir(`associado/${assoc[1]}`); await foto('assoc-ficha');
+  await abrir('contribuicoes'); await foto('assoc-atraso');
+  await abrir('contribuicoes?filtro=todas');
+  await js(`document.querySelector('#lote').click()`); await esperar(800);
+  await js(`(() => { const f = document.querySelector('[name=publico]').form; f.competencia.value = '${mesDe(2)}'; f.vencimento.value = '${mesDe(2)}-10'; f.requestSubmit(); })()`);
+  await esperar(900); await foto('assoc-lote');
+  await tela('celular');
+  await comoAssociado('helena');
+  await abrirArea('inicio', 3200); await foto('m-area-inicio');
+  await abrirArea('beneficios');
+  await js(`(() => { const d = [...document.querySelectorAll('details.area-item')].find((x) => x.textContent.includes('Sesc Goiás')); d.open = true; scrollTo(0, d.getBoundingClientRect().top + scrollY - 90); })()`);
+  await esperar(500); await foto('m-area-beneficio');
+  await abrirArea('contribuicoes'); await foto('m-area-contrib');
+  await abrirArea('pedidos'); await foto('m-area-pedidos');
+  await cdp('Page.navigate', { url: `${base}/carteira/${(await q(`select carteira from associados where id = ${assoc[0]}`))[0].carteira}` }); await esperar(2600); await limpar(); await foto('m-carteira');
   ws.close();
 } finally {
   chrome.kill(); servidor.close();

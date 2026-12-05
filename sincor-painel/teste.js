@@ -53,11 +53,11 @@ test('importa associados de CSV, com CPF sem zeros e linha inválida', async () 
   assert.equal(previa.json.gravado, false);
   assert.equal(previa.json.validos, 3);
   assert.equal(previa.json.ignoradas, 1);
-  assert.equal((await api('/api/associados')).json.ativos, 0);
+  assert.equal((await api('/api/associados')).json.total, 0);
   const r = await api('/api/associados/importar?arquivo=lista.csv&confirmar=1&substituir=1', { raw: Buffer.from(csv) });
   assert.equal(r.json.gravado, true);
   const lista = (await api('/api/associados')).json;
-  assert.equal(lista.ativos, 3);
+  assert.equal(lista.total, 3);
   assert.ok(lista.linhas.some((a) => a.documento === '00000000191'));
 });
 

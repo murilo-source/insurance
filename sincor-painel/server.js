@@ -20,6 +20,7 @@ import { rotasExclusao } from './exclusoes.js';
 import { rotasPosEvento } from './pos-evento.js';
 import { rotasComite, comiteDoUsuario, semearComite } from './comite.js';
 import { rotasSuporte } from './suporte.js';
+import { rotasAssociados } from './associados.js';
 import { rotasMembros, concederPadrao, termoPendente, hojeLocal, anotarAcesso } from './membros.js';
 import { hashSenha, senhaConfere } from './senhas.js';
 import { chavesAvisos, guardarAssinatura, avisarUsuario, avisarAdministradores, avisarParticipantes, avisarParticipacao } from './avisos.js';
@@ -34,12 +35,13 @@ const RAIZ = path.dirname(fileURLToPath(import.meta.url));
 const PUBLICO = path.join(RAIZ, 'public');
 const PRODUCAO = MODO_FUNCAO || process.env.NODE_ENV === 'production';
 
-// Verdadeiro quando o CPF do participante ou o CNPJ da empresa dele está na lista ativa de associados.
-const ASSOC = `exists(select 1 from associados a where a.ativo and (a.documento = p.cpf or a.documento = p.cnpj))`;
+// Verdadeiro quando o CPF do participante ou o CNPJ da empresa dele é de associado com direitos
+// (no quadro, ativo e, se a Diretoria definiu a pausa, sem contribuição atrasada além da tolerância).
+const ASSOC = `exists(select 1 from associados a where (a.documento = p.cpf or a.documento = p.cnpj) and associado_com_direitos(a.id))`;
 
 // Campos calculados que acompanham cada participante nas consultas.
 const CAMPOS = `${ASSOC} as associado_hoje,
-  exists(select 1 from associados a where a.ativo and a.documento = p.associacao_doc) as associacao_ativa,
+  exists(select 1 from associados a where a.documento = p.associacao_doc and associado_com_direitos(a.id)) as associacao_ativa,
   (select a.nome from associados a where a.documento = p.associacao_doc) as associacao_nome`;
 
 // Colunas da lista de participantes. A selfie fica de fora (só vai "tem_foto"):
@@ -635,8 +637,8 @@ async function usoDaCota(ev, doc, ignorarId = 0) {
 async function vinculoAssociado(ev, corpo, titular, ignorarId = 0) {
   const doc = soDigitos(corpo?.associacao);
   if (!cpfValido(doc) && !cnpjValido(doc)) throw new Erro(422, 'Informe o CPF ou CNPJ da associação usada na compra.');
-  const [assoc] = await q('select nome from associados where ativo and documento = $1', [doc]);
-  if (!assoc) throw new Erro(422, 'Este CPF/CNPJ não está na lista de associados. Emita como "Não associado (preço cheio)".');
+  const [assoc] = await q('select nome from associados where documento = $1 and associado_com_direitos(id)', [doc]);
+  if (!assoc) throw new Erro(422, 'Este CPF/CNPJ não é de associado com direitos (fora do quadro, suspenso ou com contribuição atrasada). Emita como "Não associado (preço cheio)".');
   const usados = await usoDaCota(ev, doc, ignorarId);
   if (usados.length >= ev.cota_associado) {
     throw new Erro(422, `A cota de ${assoc.nome} já foi usada: ${usados.length} de ${ev.cota_associado} ingressos neste evento.`);
@@ -656,7 +658,7 @@ async function vinculoAssociado(ev, corpo, titular, ignorarId = 0) {
 app.get('/api/eventos/:id/cota', admin, async (req, res) => {
   const ev = await eventoPorId(req.params.id);
   const doc = soDigitos(req.query.doc);
-  const [assoc] = await q('select nome from associados where ativo and documento = $1', [doc]);
+  const [assoc] = await q('select nome from associados where documento = $1 and associado_com_direitos(id)', [doc]);
   const usados = assoc ? await usoDaCota(ev, doc, Number(req.query.ignorar) || 0) : [];
   res.json({
     associado: Boolean(assoc), nome: assoc?.nome ?? null, cota: ev.cota_associado,
@@ -874,68 +876,6 @@ app.post('/api/eventos/:id/sorteios', organiza, async (req, res) => {
 // Ganhador não estava na sala: fica registrado e continua fora dos próximos sorteios.
 app.post('/api/sorteios/:id/ausente', organiza, async (req, res) => {
   await q('update sorteios set ausente = true where id = $1', [Number(req.params.id) || 0]);
-  res.json({ ok: true });
-});
-
-// ---------- Associados ----------
-app.get('/api/associados', admin, async (req, res) => {
-  const busca = texto(req.query.busca, 80);
-  const digitos = soDigitos(busca);
-  const [cont] = await q('select (count(*) filter (where ativo))::int as ativos, count(*)::int as total from associados');
-  const linhas = await q(
-    `select * from associados where ativo and ($1 = '' or nome ilike '%' || $1 || '%' or ($2 <> '' and documento like '%' || $2 || '%'))
-     order by nome limit 300`,
-    [busca, digitos],
-  );
-  res.json({ ...cont, linhas });
-});
-
-async function gravarAssociados(lista, substituir) {
-  await tx(async (t) => {
-    if (substituir) await t.q('update associados set ativo = false, atualizado_em = now() where ativo');
-    for (let i = 0; i < lista.length; i += 500) {
-      const lote = lista.slice(i, i + 500);
-      await t.q(
-        `insert into associados (documento, nome, tipo)
-         select * from unnest($1::text[], $2::text[], $3::text[])
-         on conflict (documento) do update set nome = excluded.nome, tipo = excluded.tipo, ativo = true, atualizado_em = now()`,
-        [lote.map((a) => a.documento), lote.map((a) => a.nome), lote.map((a) => a.tipo)],
-      );
-    }
-  });
-}
-
-app.post('/api/associados', admin, async (req, res) => {
-  const documento = soDigitos(req.body?.documento);
-  if (!cpfValido(documento) && !cnpjValido(documento)) throw new Erro(422, 'Informe um CPF ou CNPJ válido.');
-  const nome = texto(req.body?.nome, 200);
-  if (nome.length < 3) throw new Erro(422, 'Informe o nome.');
-  await gravarAssociados([{ documento, nome, tipo: req.body?.tipo === 'parceiro' ? 'parceiro' : 'corretor' }], false);
-  res.json({ ok: true });
-});
-
-app.post('/api/associados/importar', admin, express.raw({ type: 'application/octet-stream', limit: '15mb' }), async (req, res) => {
-  if (!Buffer.isBuffer(req.body) || !req.body.length) throw new Erro(422, 'Arquivo vazio.');
-  let lido;
-  try {
-    lido = await lerAssociados(req.body, String(req.query.arquivo ?? ''));
-  } catch {
-    throw new Erro(422, 'Não consegui ler a planilha. Use um arquivo .xlsx ou .csv.');
-  }
-  if (!lido.associados.length) throw new Erro(422, 'Nenhum CPF ou CNPJ válido encontrado na planilha.');
-  const substituir = req.query.substituir === '1';
-  if (req.query.confirmar === '1') await gravarAssociados(lido.associados, substituir);
-  res.json({
-    gravado: req.query.confirmar === '1',
-    validos: lido.associados.length,
-    ignoradas: lido.ignoradas,
-    linhas: lido.total,
-    amostra: lido.associados.slice(0, 5),
-  });
-});
-
-app.delete('/api/associados/:id', admin, async (req, res) => {
-  await q('update associados set ativo = false, atualizado_em = now() where id = $1', [Number(req.params.id) || 0]);
   res.json({ ok: true });
 });
 
@@ -1425,6 +1365,9 @@ rotasMembros(app, { qualquer, acessosAdm, limite, abrirSessao });
 // ---------- Suporte ----------
 rotasSuporte(app, { qualquer, limite });
 
+// ---------- Associados e área do associado ----------
+rotasAssociados(app, { logado, tem, limite, urlBase, producao: PRODUCAO });
+
 // ---------- WhatsApp ----------
 // Mensagem pronta para a equipe copiar ou abrir no WhatsApp (funciona mesmo sem o envio automático).
 app.get('/api/participantes/:id/mensagem', equipe, async (req, res) => {
@@ -1550,6 +1493,9 @@ app.get('/v/:slug', comPrevia('votar.html', async ({ slug }) => {
 }));
 app.get('/admin/entrada/:id', pagina('entrada.html'));
 app.get('/admin', pagina('admin.html'));
+// Área do associado (login próprio) e conferência pública da carteirinha.
+app.get('/associado', comPrevia('associado.html', async () => ({ titulo: 'Área do associado | Sincor-GO', descricao: 'Benefícios, orientações, contribuições e pedidos do associado ao SINCOR-GO.' })));
+app.get('/carteira/:codigo', comPrevia('carteira.html', async () => ({ titulo: 'Carteirinha do associado | Sincor-GO', descricao: 'Conferência da carteirinha de associado ao SINCOR-GO.' })));
 app.get('/admin/portaria/:id', pagina('portaria.html'));
 app.get('/admin/sorteio/:id', pagina('sorteio.html'));
 // Leitores de PDF, Word e Excel do portal: saem do próprio servidor (pasta vendor, com as licenças).

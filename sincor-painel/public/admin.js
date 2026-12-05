@@ -11,6 +11,9 @@ import {
 } from '/comite.js';
 import { telaAjuda } from '/ajuda.js';
 import { prepararSuporte, mostrarBotaoSuporte, telaSuporte, telaChamado, GLIFO_SUPORTE } from '/suporte.js';
+import {
+  prepararAssociados, telaPainelAssociados, telaListaAssociados, telaFichaAssociado, telaContribuicoes, telaPedidosAssociados, telaPedidoAssociado, telaBeneficios, telaAjustesAssociados,
+} from '/associados.js';
 import { prepararMembros, telaPessoasAcesso, telaPessoaAcesso, telaRegistroAcessos, telaConvite, telaTermo } from '/membros.js';
 registrarApp();
 
@@ -29,6 +32,7 @@ const comunicacaoCompleta = () => acesso('comunicacao') === 'completo';
 const perfil = () => ({
   eventos: acesso('eventos'), gestor: gestor(), organiza: organiza(), portaria: acesso('eventos') === 'portaria',
   comunicacao: Boolean(acesso('comunicacao')), comunicacaoCompleta: comunicacaoCompleta(), publicador: ['completo', 'publicador'].includes(acesso('comunicacao')), membros: acesso('membros') === 'administrador',
+  associados: acesso('associados'),
   comite: Boolean(eu.comite), secretaria: Boolean(eu.comite?.secretaria), gereComite: Boolean(eu.comite?.gere_membros), montar: eu.montar_comite,
 });
 const erroHtml = (e) => `<div class="aviso erro">${esc(e.message)}</div>`;
@@ -130,6 +134,8 @@ function telaPortal() {
   }[p.eventos];
   const modulos = [
     EVENTOS && { id: 'eventos', href: EVENTOS[0], icone: GLIFO.eventos, nome: 'Eventos', texto: EVENTOS[1] },
+    p.associados && { id: 'associados', href: '#/assoc-painel', icone: GLIFO.associados, nome: 'Associados',
+      texto: { gestor: 'Quadro, contribuições, benefícios e pedidos', secretaria: 'Quadro, benefícios e pedidos', financeiro: 'Contribuições e adimplência', consulta: 'Quadro e situação' }[p.associados] },
     p.comunicacao && { id: 'comunicacao', href: p.comunicacaoCompleta ? '#/comunicacao' : '#/publicacoes', icone: GLIFO.comunicacao, nome: 'Comunicação',
       texto: p.comunicacaoCompleta ? 'E-mails, WhatsApp e publicações do site' : 'Publicações do site' },
     p.comite && { id: 'comite', href: '#/comite', icone: GLIFO.comite, nome: 'Comitê de Ética', texto: 'Processos, demandas, agenda, atas e documentos' },
@@ -160,6 +166,15 @@ function telaPortal() {
     em.hidden = false;
   }).catch(() => {});
   // Avisa no cartão o que está esperando a pessoa.
+  if (p.associados) {
+    api('/api/associados/painel').then((n) => {
+      const aviso = $('[data-modulo="associados"] em');
+      if (!aviso) return;
+      const partes = [n.pedidos && `${n.pedidos} ${n.pedidos === 1 ? 'pedido' : 'pedidos'}`, n.em_atraso && `${n.em_atraso} em atraso`, n.filiacoes && `${n.filiacoes} ${n.filiacoes === 1 ? 'filiação aprovada' : 'filiações aprovadas'} para cadastrar`].filter(Boolean);
+      aviso.textContent = partes.join(' · ');
+      aviso.hidden = !partes.length;
+    }).catch(() => {});
+  }
   if (p.comite) {
     api('/api/comite/painel').then(({ numeros: n }) => {
       const aviso = $('[data-modulo="comite"] em');
@@ -990,88 +1005,6 @@ function formRepasse(p, ev, aoMudar) {
   });
 }
 
-// ---------- Associados ----------
-async function telaAssociados() {
-  tela.innerHTML = `
-    <h1>Associados</h1>
-    <p class="suave">É esta lista que define quem entra no sorteio exclusivo e quem pode ter ingresso de associado. Vale o CPF do corretor ou o CNPJ da empresa.</p>
-    <div class="numeros" style="margin-bottom:16px"><div class="numero"><b id="n-ativos">…</b><span>associados ativos</span></div></div>
-    <div class="cartao">
-      <h2>Importar planilha</h2>
-      <p class="suave pequeno">Arquivo .xlsx ou .csv com uma coluna de CPF ou CNPJ e uma de nome. Uma coluna "Tipo" com "Parceiro" marca os parceiros.</p>
-      <input type="file" id="arquivo" accept=".xlsx,.csv,.txt">
-      <label class="marcar" style="margin-top:12px"><input type="checkbox" id="substituir" checked>
-        <span>Esta planilha é a lista completa: quem não estiver nela deixa de ser associado.</span></label>
-      <div id="previa"></div>
-    </div>
-    <div class="cartao">
-      <h2>Incluir um associado</h2>
-      <form id="f-assoc" class="linha" style="align-items:flex-end">
-        <label style="flex:2;min-width:180px;margin:0">Nome <input type="text" name="nome" required></label>
-        <label style="flex:1;min-width:160px;margin:0">CPF ou CNPJ <input type="text" name="documento" inputmode="numeric" data-mascara="doc" data-preenche="nome" required></label>
-        <label style="margin:0">Tipo <select name="tipo"><option value="corretor">Corretor</option><option value="parceiro">Parceiro</option></select></label>
-        <button class="botao" type="submit">Incluir</button>
-      </form>
-    </div>
-    <input type="search" id="busca" placeholder="Buscar por nome, CPF ou CNPJ">
-    <div class="cartao rolagem" style="padding:6px 10px;margin-top:12px"><table>
-      <thead><tr><th>Nome</th><th>Documento</th><th>Tipo</th><th></th></tr></thead><tbody id="linhas"></tbody>
-    </table></div>`;
-  mascaras(tela);
-  const carregar = async () => {
-    const r = await api(`/api/associados?busca=${encodeURIComponent($('#busca').value)}`);
-    $('#n-ativos').textContent = r.ativos;
-    $('#linhas').innerHTML = r.linhas.length
-      ? r.linhas.map((a) => `<tr><td>${esc(a.nome)}</td><td>${esc(fmtDoc(a.documento))}</td><td>${a.tipo === 'parceiro' ? 'Parceiro' : 'Corretor'}</td>
-          <td style="text-align:right"><button class="botao perigo mini" data-remover="${a.id}" data-nome="${esc(a.nome)}">Remover</button></td></tr>`).join('')
-        + (r.ativos > r.linhas.length ? `<tr><td colspan="4" class="suave">Mostrando ${r.linhas.length} de ${r.ativos}. Use a busca.</td></tr>` : '')
-      : '<tr><td colspan="4" class="suave">Nenhum associado encontrado.</td></tr>';
-  };
-  let espera;
-  $('#busca').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(carregar, 250); });
-  $('#linhas').addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-remover]');
-    if (!b || !confirm(`Remover ${b.dataset.nome} da lista de associados?`)) return;
-    await api(`/api/associados/${b.dataset.remover}`, { method: 'DELETE' });
-    carregar();
-  });
-  aoEnviar($('#f-assoc'), async (d) => {
-    await api('/api/associados', { body: d });
-    $('#f-assoc').reset();
-    carregar();
-  });
-
-  const enviar = (confirmar) => {
-    const f = $('#arquivo').files[0];
-    const qs = new URLSearchParams({ arquivo: f.name, substituir: $('#substituir').checked ? '1' : '0', confirmar: confirmar ? '1' : '0' });
-    return api(`/api/associados/importar?${qs}`, { raw: f });
-  };
-  $('#arquivo').addEventListener('change', async () => {
-    const previa = $('#previa');
-    if (!$('#arquivo').files[0]) return;
-    try {
-      const r = await enviar(false);
-      previa.innerHTML = `
-        <div class="aviso ${r.ignoradas ? 'atencao' : 'ok'}">
-          Encontrei <b>${r.validos}</b> documentos válidos em ${r.linhas} linhas.
-          ${r.ignoradas ? `${r.ignoradas} linha(s) sem CPF/CNPJ válido serão ignoradas.` : ''}
-        </div>
-        <p class="pequeno suave">Exemplos lidos: ${r.amostra.map((a) => `${esc(a.nome)} (${esc(fmtDoc(a.documento))})`).join('; ')}</p>
-        <button class="botao" id="confirmar">Gravar lista de associados</button>`;
-      $('#confirmar').addEventListener('click', async (e) => {
-        e.target.disabled = true;
-        try {
-          const g = await enviar(true);
-          previa.innerHTML = `<div class="aviso ok">Lista gravada: ${g.validos} associados.</div>`;
-          $('#arquivo').value = '';
-          carregar();
-        } catch (err) { previa.innerHTML = erroHtml(err); }
-      });
-    } catch (e) { previa.innerHTML = erroHtml(e); }
-  });
-  await carregar();
-}
-
 // ---------- Votações ----------
 const SELO_STATUS = { rascunho: '<span class="selo">Rascunho</span>', aberta: '<span class="selo verde">Aberta</span>', encerrada: '<span class="selo vermelho">Encerrada</span>' };
 
@@ -1577,10 +1510,11 @@ async function telaExclusoes() {
 
 // ---------- Navegação ----------
 // Telas que acendem o item de outra no menu.
-const PAI = { chamado: 'suporte', membro: 'membros', evento: 'eventos', votacao: 'votacoes', pessoas: 'resultados', processo: 'processos', demanda: 'demandas', reuniao: 'agenda', ata: 'atas' };
+const PAI = { associado: 'associados', 'assoc-pedido': 'assoc-pedidos', chamado: 'suporte', membro: 'membros', evento: 'eventos', votacao: 'votacoes', pessoas: 'resultados', processo: 'processos', demanda: 'demandas', reuniao: 'agenda', ata: 'atas' };
 const DO_COMUNICACAO = ['comunicacao', 'filiacao', 'whatsapp', 'publicacoes'];
 const DO_COMITE = ['comite', 'processos', 'processo', 'demandas', 'demanda', 'agenda', 'reuniao', 'atas', 'ata', 'cadastros', 'cadastro', 'comite-documentos', 'comite-membros'];
 const DO_MEMBROS = ['membros', 'membro', 'membros-comite', 'membros-registro'];
+const DE_ASSOCIADOS = ['assoc-painel', 'associados', 'associado', 'contribuicoes', 'assoc-pedidos', 'assoc-pedido', 'beneficios', 'assoc-ajustes', 'assoc-mais'];
 // Ajuda e suporte: de todo mundo que entra no portal.
 const DA_AJUDA = ['ajuda', 'suporte', 'chamado'];
 // Telas de Eventos que cada perfil abre (o gestor abre todas).
@@ -1593,12 +1527,16 @@ const DE_EVENTOS = {
 async function rota() {
   if (janela.open) janela.close();
   mostrarBotaoSuporte(true);
-  const [, secao, id, ...resto] = location.hash.split('/');
+  // O que vem depois de "?" são filtros da tela (ex.: #/associados?filtro=atraso).
+  const [, secao, id, ...resto] = location.hash.split('?')[0].split('/');
   const telas = {
     portal: telaPortal, 'comite-mais': () => { tela.innerHTML = paginaMais(); },
     inicio: () => telaInicio(tela, eu).then(() => cartaoAvisos().catch(() => {})),
     eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id),
-    associados: telaAssociados, parceiros: telaParceiros, comunicacao: () => telaComunicacao(tela, id, ...resto), filiacao: () => telaComunicacao(tela, 'filiacao'), whatsapp: telaWhatsApp, publicacoes: () => telaPublicacoes(tela),
+    'assoc-painel': telaPainelAssociados, associados: telaListaAssociados, associado: () => telaFichaAssociado(id), contribuicoes: telaContribuicoes,
+    'assoc-pedidos': telaPedidosAssociados, 'assoc-pedido': () => telaPedidoAssociado(id), beneficios: telaBeneficios, 'assoc-ajustes': telaAjustesAssociados,
+    'assoc-mais': () => { tela.innerHTML = paginaMais(); },
+    parceiros: telaParceiros, comunicacao: () => telaComunicacao(tela, id, ...resto), filiacao: () => telaComunicacao(tela, 'filiacao'), whatsapp: telaWhatsApp, publicacoes: () => telaPublicacoes(tela),
     resultados: () => { mostrarPessoas(gestor()); return telaResultados(tela, id); }, pessoas: () => telaPessoas(tela), exclusoes: telaExclusoes, mais: () => { tela.innerHTML = paginaMais(); },
     visitas: () => telaVisitas(tela, gestor()),
     comite: telaComite, processos: telaProcessos, processo: () => telaProcesso(id), demandas: telaDemandas, demanda: () => telaDemanda(id),
@@ -1615,15 +1553,16 @@ async function rota() {
     if (DO_COMUNICACAO.includes(x)) return x === 'publicacoes' ? p.comunicacao : p.comunicacaoCompleta;
     if (doComite(x)) return p.comite;
     if (DO_MEMBROS.includes(x)) return x === 'membros-comite' ? p.gereComite || p.montar : p.membros;
+    if (DE_ASSOCIADOS.includes(x)) return x === 'assoc-ajustes' ? p.associados === 'gestor' : Boolean(p.associados);
     return p.gestor || Boolean(DE_EVENTOS[p.eventos]?.includes(x));
   };
   const atual = telas[secao] && pode(secao) ? secao : 'portal';
   if (atual !== 'portal') {
     // Dentro de um módulo, o menu lateral é só dele.
-    const modulo = DA_AJUDA.includes(atual) ? 'ajuda' : doComite(atual) ? 'comite' : DO_COMUNICACAO.includes(atual) ? 'comunicacao' : DO_MEMBROS.includes(atual) ? 'membros' : 'eventos';
+    const modulo = DA_AJUDA.includes(atual) ? 'ajuda' : doComite(atual) ? 'comite' : DO_COMUNICACAO.includes(atual) ? 'comunicacao' : DO_MEMBROS.includes(atual) ? 'membros' : DE_ASSOCIADOS.includes(atual) ? 'associados' : 'eventos';
     document.body.classList.remove('entrada');
     $('#topo').hidden = false;
-    $('#modulo-nome').textContent = { comite: 'Comitê de Ética', comunicacao: 'Comunicação', membros: 'Membros e acessos', ajuda: 'Ajuda e suporte' }[modulo] || 'Eventos';
+    $('#modulo-nome').textContent = { comite: 'Comitê de Ética', comunicacao: 'Comunicação', membros: 'Membros e acessos', associados: 'Associados', ajuda: 'Ajuda e suporte' }[modulo] || 'Eventos';
     montarMenu($('#menu'), p, modulo);
     marcarMenu($('#menu'), atual === 'comunicacao' && id === 'filiacao' ? 'filiacao' : PAI[atual] || atual);
     tela.classList.toggle('comite', modulo === 'comite');
@@ -1658,6 +1597,7 @@ async function iniciar() {
 }
 prepararComite({ tela, janela, abrirJanela, aoEnviar, cartaoAvisos });
 prepararMembros({ tela, janela, abrirJanela, aoEnviar });
+prepararAssociados({ tela, janela, abrirJanela, aoEnviar, perfil: () => acesso('associados') });
 prepararSuporte({ eu: () => eu });
 async function sair() {
   const assinatura = await assinaturaAtual().catch(() => null);

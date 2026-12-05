@@ -32,6 +32,11 @@ export const GLIFO = {
   exclusoes: glifo('<path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 12.500h9l1-12.500"/><path d="M10.500 11v5M13.500 11v5"/>'),
   ajuda: glifo('<circle cx="12" cy="12" r="8.500"/><path d="M9.600 9.300a2.500 2.500 0 0 1 4.800.9c0 1.700-2.400 2.200-2.400 3.600"/><path d="M12 16.800v.2"/>'),
   suporte: glifo('<circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="3.500"/><path d="M6 6l3.500 3.500M18 6l-3.500 3.500M6 18l3.500-3.500M18 18l-3.500-3.500"/>'),
+  'assoc-painel': glifo('<path d="M4 15.500a8 8 0 1 1 16 0"/><path d="M12 15.500l3.500-4.500"/><circle cx="12" cy="15.500" r="1.300"/><path d="M4 19.500h16"/>'),
+  contribuicoes: glifo('<rect x="3" y="6" width="18" height="12.500" rx="2.500"/><path d="M3 10h18"/><path d="M7 14.500h4"/><circle cx="16.500" cy="14.500" r="1.200"/>'),
+  'assoc-pedidos': glifo('<path d="M4 13l2.500-7.500h11L20 13v5.500a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M4 13h5l1 2.500h4L15 13h5"/>'),
+  beneficios: glifo('<rect x="3.500" y="9" width="17" height="11" rx="1.500"/><path d="M2.500 9h19v-.5A1.500 1.500 0 0 0 20 7H4a1.500 1.500 0 0 0-1.500 1.500z"/><path d="M12 7v13"/><path d="M12 7c-1.800-3.300-5.500-3.300-5.500-1 0 1 1 1 5.500 1zM12 7c1.800-3.300 5.500-3.300 5.500-1 0 1-1 1-5.500 1z"/>'),
+  'assoc-ajustes': glifo('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
   mais: glifo('<circle cx="5.500" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="18.500" cy="12" r="1.500"/>'),
 };
 
@@ -39,7 +44,7 @@ export const GLIFO = {
 export const GRUPOS = [
   { titulo: 'Dia a dia', itens: [['inicio', 'Início', true], ['eventos', 'Eventos', true], ['visitas', 'Visitas'], ['votacoes', 'Votações']] },
   { titulo: 'Acompanhamento', itens: [['resultados', 'Resultados', true]] },
-  { titulo: 'Cadastros', itens: [['associados', 'Associados'], ['parceiros', 'Parceiros'], ['exclusoes', 'Exclusões']] },
+  { titulo: 'Cadastros', itens: [['parceiros', 'Parceiros'], ['exclusoes', 'Exclusões']] },
   { titulo: 'Em teste', itens: [['facial', 'Teste facial']] },
 ];
 // Cada perfil de Eventos vê só o que usa.
@@ -63,12 +68,23 @@ const COMITE = [
   { titulo: 'Cadastros', itens: [['comite-documentos', 'Documentos'], ['comite-membros', 'Membros']] },
 ];
 
+// Associados: quadro, contribuições e pedidos no dia a dia; benefícios da área; ajustes só do gestor.
+const ASSOCIADOS = [
+  { titulo: 'Dia a dia', itens: [['assoc-painel', 'Painel', true], ['associados', 'Quadro', true], ['contribuicoes', 'Contribuições', true], ['assoc-pedidos', 'Pedidos', true]] },
+  { titulo: 'Área do associado', itens: [['beneficios', 'Benefícios']] },
+  { titulo: 'Gestão', itens: [['assoc-ajustes', 'Ajustes']] },
+];
+
 // Ajuda e suporte: iguais para todos.
 const AJUDA = [{ titulo: 'Ajuda e suporte', itens: [['ajuda', 'Instruções', true], ['suporte', 'Chamados', true]] }];
 
 // perfil: o que eu tenho em cada módulo (montado em admin.js a partir de /api/eu).
 export function gruposDe(p, modulo = 'eventos') {
   if (modulo === 'ajuda') return AJUDA;
+  if (modulo === 'associados') {
+    if (!p.associados) return [];
+    return ASSOCIADOS.map((g) => ({ ...g, itens: g.itens.filter(([t]) => t !== 'assoc-ajustes' || p.associados === 'gestor') })).filter((g) => g.itens.length);
+  }
   if (modulo === 'comunicacao') return p.comunicacaoCompleta ? COMUNICACAO : p.comunicacao ? SO_PUBLICACOES : [];
   if (modulo === 'membros') {
     return MEMBROS.map((g) => ({ ...g, itens: g.itens.filter(([t]) => (t === 'membros-comite' ? p.gereComite || p.montar : p.membros)) }))
@@ -80,7 +96,7 @@ export function gruposDe(p, modulo = 'eventos') {
   return [];
 }
 let atuais = GRUPOS;
-const TELA_MAIS = { eventos: 'mais', comite: 'comite-mais' };
+const TELA_MAIS = { eventos: 'mais', comite: 'comite-mais', associados: 'assoc-mais' };
 
 const endereco = (tela) => (tela === 'facial' ? '/admin/facial' : `/admin#/${tela}`);
 const link = ([tela, nome, naBarra], classe = '') =>

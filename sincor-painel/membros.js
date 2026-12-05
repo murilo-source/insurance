@@ -8,7 +8,7 @@ import { diaEm } from './datas.js';
 import { hashSenha } from './senhas.js';
 import { FUNCOES } from './comite-regras.js';
 
-export const MODULOS = { eventos: 'Eventos', comunicacao: 'Comunicação', membros: 'Membros e acessos' };
+export const MODULOS = { eventos: 'Eventos', associados: 'Associados', comunicacao: 'Comunicação', membros: 'Membros e acessos' };
 // Na ordem de quem pode mais para quem pode menos.
 export const PERFIS = {
   eventos: {
@@ -16,6 +16,12 @@ export const PERFIS = {
     organizador: ['Organizador', 'Cria e edita eventos, programação, materiais, parceiros e sorteios; lista sem CPF'],
     financeiro: ['Financeiro', 'Custos, patrocínios e prestação de contas'],
     portaria: ['Portaria', 'Check-in e visitas à sede, com a lista mascarada'],
+  },
+  associados: {
+    gestor: ['Gestor', 'Tudo do módulo: cadastro, situação, contribuições, benefícios, pedidos e ajustes'],
+    secretaria: ['Secretaria', 'Cadastro, documentos, acesso à área, benefícios e pedidos; vê as contribuições sem lançar'],
+    financeiro: ['Financeiro', 'Lança e dá baixa nas contribuições e acompanha a adimplência'],
+    consulta: ['Consulta', 'Vê a lista e a situação de cada associado, sem mudar nada'],
   },
   comunicacao: {
     completo: ['Completa', 'Site, e-mails e WhatsApp'],
@@ -29,8 +35,8 @@ export const PERFIS = {
 export const VINCULOS = {
   diretoria: 'Diretoria', funcionario: 'Funcionário', comite: 'Comitê de Ética', voluntario: 'Voluntário', terceiro: 'Terceiro (agência, fornecedor)',
 };
-// Quem é de fora nunca cuida de acessos (e o Comitê já é fechado aos membros dele).
-const FECHADO_A_TERCEIROS = new Set(['membros']);
+// Quem é de fora nunca cuida de acessos nem vê os dados dos associados (e o Comitê já é fechado aos membros dele).
+const FECHADO_A_TERCEIROS = new Set(['membros', 'associados']);
 const PRAZO_CONVITE_DIAS = 7;
 
 export const TERMO_SIGILO = [
@@ -49,7 +55,7 @@ export const termoPendente = (u) => u.vinculo === 'terceiro' && !u.termo_aceito_
 // Quem nasce pelo caminho antigo (primeiro administrador, tela Equipe) ganha os perfis equivalentes.
 export async function concederPadrao(db, usuarioId, papel, por, { comunicacao = false } = {}) {
   const dar = [];
-  if (papel === 'admin') dar.push(['eventos', 'gestor'], ['comunicacao', 'completo'], ['membros', 'administrador']);
+  if (papel === 'admin') dar.push(['eventos', 'gestor'], ['associados', 'gestor'], ['comunicacao', 'completo'], ['membros', 'administrador']);
   if (papel === 'portaria') dar.push(['eventos', 'portaria']);
   if (comunicacao && papel !== 'admin') dar.push(['comunicacao', 'completo']);
   for (const [modulo, perfil] of dar) {
@@ -159,7 +165,7 @@ export function rotasMembros(app, { qualquer, acessosAdm, limite, abrirSessao })
     if (vinculo === 'terceiro') {
       if (!valido) throw new Erro(422, 'Para terceiros, informe até quando vale o acesso.');
       if (!organizacao) throw new Erro(422, 'Informe a empresa do terceiro.');
-      if (Object.keys(p.acessos).some((m) => FECHADO_A_TERCEIROS.has(m))) throw new Erro(422, 'Retire antes o acesso a Membros e acessos: terceiros não cuidam de acessos.');
+      if (Object.keys(p.acessos).some((m) => FECHADO_A_TERCEIROS.has(m))) throw new Erro(422, 'Retire antes os acessos a Membros e acessos e a Associados: terceiros não recebem esses módulos.');
     }
     await tx(async (db) => {
       await db.q('update usuarios set nome = $2, vinculo = $3, organizacao = $4, valido_ate = $5 where id = $1', [p.id, nome, vinculo, organizacao, valido]);

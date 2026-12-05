@@ -107,9 +107,73 @@ const SECOES = [
       ['Resultados do ano', (p) => p.organiza, [
         'Em <b>Resultados</b>, escolha o ano e toque em <b>Gerar relatório em PDF</b>.',
       ]],
-      ['Associados e parceiros', (p) => p.organiza, [
-        'Parceiros: <b>Novo parceiro</b> com nome, cores e logo.',
-        'Associados (gestor): <b>Importar planilha</b> ou <b>Incluir um associado</b>.',
+      ['Parceiros', (p) => p.organiza, [
+        'Em <b>Parceiros</b>, <b>Novo parceiro</b> com nome, cores e logo.',
+      ]],
+      ['Preço de associado e sorteio de associados', (p) => p.organiza, [
+        'Vale quem está no quadro de <b>Associados</b>, ativo e com os benefícios liberados.',
+        'Suspenso ou com os benefícios pausados por atraso paga o preço cheio e fica fora do sorteio exclusivo.',
+      ]],
+    ],
+  },
+  {
+    id: 'associados', nome: 'Associados', icone: 'associados', ve: (p) => Boolean(p.associados),
+    topicos: [
+      ['Ver como está o quadro', todos, [
+        'O <b>Painel</b> mostra ativos, em atraso, suspensos e quantos usam a área do associado.',
+        'Toque em um número para abrir a lista já filtrada.',
+        'O gráfico mostra o que foi recebido mês a mês; ao lado, os pedidos esperando resposta.',
+      ]],
+      ['Cadastrar um associado', (p) => ['gestor', 'secretaria'].includes(p.associados), [
+        'Em <b>Quadro</b>, toque em <b>Novo associado</b> e digite o CPF ou CNPJ (o CNPJ puxa a razão social).',
+        'Preencha SUSEP, contato, cidade e a data de filiação. Toque em <b>Cadastrar</b>.',
+        'Filiação aprovada pelo Comitê aparece no <b>Painel</b>: <b>Cadastrar como associado</b> traz os dados e os documentos.',
+      ]],
+      ['Importar a planilha do quadro', (p) => ['gestor', 'secretaria'].includes(p.associados), [
+        'Em <b>Quadro</b>, <b>Importar planilha</b> (.xlsx ou .csv com CPF/CNPJ e nome).',
+        'Confira a prévia: quantos são novos e, se marcar "quadro completo", quantos serão desligados.',
+        'Toque em <b>Gravar no quadro</b>.',
+      ], 'Marque "quadro completo" só quando a planilha tiver todo mundo: quem ficar de fora é desligado.'],
+      ['Suspender, desligar ou reativar', (p) => ['gestor', 'secretaria'].includes(p.associados), [
+        'Na ficha, toque em <b>Suspender ou desligar</b> (ou <b>Mudar situação</b>).',
+        'Escolha a situação e escreva o motivo. Fica no registro da ficha.',
+        'Suspenso continua no quadro sem benefícios; desligado sai do quadro e perde o acesso à área.',
+      ]],
+      ['Lançar contribuições', (p) => ['gestor', 'financeiro'].includes(p.associados), [
+        'Um associado: na ficha, <b>Lançar</b>, com descrição, competência, vencimento e valor.',
+        'Todo o quadro: em <b>Contribuições</b>, <b>Lançar em lote</b>. Toque em <b>Conferir</b> para ver quantos entram e o total, depois em <b>Lançar</b>.',
+        'Quem já tem a mesma contribuição na competência fica de fora: não há lançamento em dobro.',
+      ]],
+      ['Dar baixa, estornar ou cancelar', (p) => ['gestor', 'financeiro'].includes(p.associados), [
+        'Em <b>Contribuições</b> ou na ficha, <b>Dar baixa</b>: data, valor pago e como foi pago.',
+        '<b>Estornar</b> desfaz uma baixa feita por engano; <b>Cancelar</b> tira uma contribuição em aberto. Os dois pedem o motivo.',
+        '<b>Lembrar</b> abre o WhatsApp com a mensagem pronta para quem está em atraso.',
+        '<b>Baixar planilha</b> leva a lista que está na tela para o Excel.',
+      ]],
+      ['Adimplência e pausa dos benefícios', todos, [
+        'Em atraso é a contribuição em aberto com vencimento passado.',
+        'A pausa automática dos benefícios só vale depois que a Diretoria define os dias de tolerância em <b>Ajustes</b>.',
+        'Com a pausa ligada, quem passa da tolerância perde os benefícios e o preço de associado; volta sozinho quando a baixa é dada.',
+      ]],
+      ['Convidar o associado para a área dele', (p) => ['gestor', 'secretaria'].includes(p.associados), [
+        'Na ficha, toque em <b>Convidar para a área</b>.',
+        'Envie a mensagem pelo WhatsApp ou copie. O link vale 7 dias e uma vez só.',
+        'O associado cria a senha e passa a entrar em <b>/associado</b> com o CPF ou CNPJ.',
+        'Esqueceu a senha? Na ficha, <b>Nova senha da área</b> gera outro link.',
+      ]],
+      ['Responder pedidos', (p) => ['gestor', 'secretaria'].includes(p.associados), [
+        'Em <b>Pedidos</b>, abra o pedido: mostra o associado, o benefício e os arquivos.',
+        'Escolha <b>Atendido</b>, <b>Em andamento</b> ou <b>Recusado</b> e escreva a resposta. Ela aparece na área do associado.',
+      ], 'Ative os avisos no celular para saber na hora quando chega um pedido.'],
+      ['Benefícios e orientações da área', (p) => ['gestor', 'secretaria'].includes(p.associados), [
+        'Em <b>Benefícios</b>, toque em <b>Editar</b> ou <b>Novo</b>.',
+        'Escreva o que é, quem tem direito, o passo a passo (um por linha), documentos, contatos e links.',
+        'Marque se o associado pode pedir por ali e se é só para quem está em dia.',
+        'Salve e anexe os PDFs. Só aparece na área o que estiver marcado como <b>Publicado</b>.',
+      ], 'Os itens com "Conferir" vieram do site atual e têm pontos para o sindicato confirmar.'],
+      ['Ajustes da Diretoria', (p) => p.associados === 'gestor', [
+        'Em <b>Ajustes</b>: dias de tolerância da pausa, o texto de <b>Como pagar</b> e a contribuição padrão.',
+        'O registro geral mostra tudo o que foi feito no módulo.',
       ]],
     ],
   },
