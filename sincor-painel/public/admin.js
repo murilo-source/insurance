@@ -1,7 +1,7 @@
 import { api, esc, $, fmtCpf, fmtDoc, fmtTel, fmtQuando, fmtHora, mascaras, dadosForm, contraste, registrarApp, temAvisos, iphoneSemAvisos, assinaturaAtual, ativarAvisos } from '/comum.js';
 import { telaComunicacao, cabecalhoComunicacao, previaDeEmail } from '/comunicacao.js';
 import { telaPublicacoes } from '/publicacoes.js';
-import { telaInicio, telaResultados, telaPessoas } from '/resultados.js';
+import { telaInicio, telaResultados, telaPessoas, mostrarPessoas } from '/resultados.js';
 import { abaProgramacao, abaAvaliacoes, abaFinanceiro } from '/evento-extras.js';
 import { telaVisitas } from '/visitas.js';
 import { montarMenu, marcarMenu, paginaMais, GLIFO } from '/menu.js';
@@ -9,6 +9,9 @@ import {
   prepararComite, telaComite, telaProcessos, telaProcesso, telaDemandas, telaDemanda, telaAgenda, telaReuniao, telaAtas, telaAta, telaCadastros, telaCadastro, telaMembros, telaDocumentos,
   CAMPOS_SENHA, salvarSenha,
 } from '/comite.js';
+import { telaAjuda } from '/ajuda.js';
+import { prepararSuporte, mostrarBotaoSuporte, telaSuporte, telaChamado, GLIFO_SUPORTE } from '/suporte.js';
+import { prepararMembros, telaPessoasAcesso, telaPessoaAcesso, telaRegistroAcessos, telaConvite, telaTermo } from '/membros.js';
 registrarApp();
 
 const tela = $('#tela');
@@ -16,8 +19,18 @@ const janela = $('#janela');
 const dentro = $('#janela-dentro');
 let eu = null;
 
-const ehAdmin = () => eu?.papel === 'admin';
-const perfil = () => ({ admin: ehAdmin(), portaria: eu.papel === 'portaria', comite: Boolean(eu.comite), secretaria: Boolean(eu.comite?.secretaria), montar: eu.montar_comite, comunicacao: Boolean(eu.comunicacao) });
+// O que a pessoa tem em cada módulo (Membros e acessos). O servidor trava; aqui só se mostra ou esconde.
+const acesso = (m) => eu?.acessos?.[m] || null;
+const gestor = () => acesso('eventos') === 'gestor';
+const organiza = () => ['gestor', 'organizador'].includes(acesso('eventos'));
+const financas = () => ['gestor', 'financeiro'].includes(acesso('eventos'));
+const atende = () => ['gestor', 'organizador', 'portaria'].includes(acesso('eventos'));
+const comunicacaoCompleta = () => acesso('comunicacao') === 'completo';
+const perfil = () => ({
+  eventos: acesso('eventos'), gestor: gestor(), organiza: organiza(), portaria: acesso('eventos') === 'portaria',
+  comunicacao: Boolean(acesso('comunicacao')), comunicacaoCompleta: comunicacaoCompleta(), publicador: ['completo', 'publicador'].includes(acesso('comunicacao')), membros: acesso('membros') === 'administrador',
+  comite: Boolean(eu.comite), secretaria: Boolean(eu.comite?.secretaria), gereComite: Boolean(eu.comite?.gere_membros), montar: eu.montar_comite,
+});
 const erroHtml = (e) => `<div class="aviso erro">${esc(e.message)}</div>`;
 
 function abrirJanela(html) {
@@ -51,6 +64,7 @@ const OLHO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 const SETA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
 
 function telaLogin() {
+  mostrarBotaoSuporte(false);
   $('#topo').hidden = true;
   $('#menu').innerHTML = '';
   tela.classList.remove('comite');
@@ -91,6 +105,7 @@ function telaLogin() {
 
 // Primeiro acesso com senha entregue por outra pessoa: antes de tudo, criar a própria.
 function telaTrocarSenha() {
+  mostrarBotaoSuporte(false);
   $('#topo').hidden = true;
   $('#menu').innerHTML = '';
   document.body.classList.remove('entrada');
@@ -107,13 +122,19 @@ function telaTrocarSenha() {
 // Cada um vê só os módulos a que tem acesso.
 function telaPortal() {
   const p = perfil();
+  const EVENTOS = {
+    gestor: ['#/inicio', 'Inscrições, portaria, sorteios, votações e resultados'],
+    organizador: ['#/inicio', 'Eventos, programação, sorteios e resultados'],
+    financeiro: ['#/eventos', 'Custos, patrocínio e prestação de contas'],
+    portaria: ['#/eventos', 'Portaria e visitas à sede'],
+  }[p.eventos];
   const modulos = [
-    (p.admin || p.portaria) && { id: 'eventos', href: p.admin ? '#/inicio' : '#/eventos', icone: GLIFO.eventos, nome: 'Eventos',
-      texto: p.admin ? 'Inscrições, portaria, sorteios, votações e resultados' : 'Portaria e visitas à sede' },
-    p.comunicacao && { id: 'comunicacao', href: '#/comunicacao', icone: GLIFO.comunicacao, nome: 'Comunicação',
-      texto: 'E-mails, WhatsApp e publicações do site' },
-    (p.comite || p.montar) && { id: 'comite', href: p.comite ? '#/comite' : '#/comite-membros', icone: GLIFO.comite, nome: 'Comitê de Ética',
-      texto: p.comite ? 'Processos, demandas, agenda, atas e documentos' : 'Liberar o acesso dos membros' },
+    EVENTOS && { id: 'eventos', href: EVENTOS[0], icone: GLIFO.eventos, nome: 'Eventos', texto: EVENTOS[1] },
+    p.comunicacao && { id: 'comunicacao', href: p.comunicacaoCompleta ? '#/comunicacao' : '#/publicacoes', icone: GLIFO.comunicacao, nome: 'Comunicação',
+      texto: p.comunicacaoCompleta ? 'E-mails, WhatsApp e publicações do site' : 'Publicações do site' },
+    p.comite && { id: 'comite', href: '#/comite', icone: GLIFO.comite, nome: 'Comitê de Ética', texto: 'Processos, demandas, agenda, atas e documentos' },
+    (p.membros || p.gereComite || p.montar) && { id: 'membros', href: p.membros ? '#/membros' : '#/membros-comite', icone: GLIFO.membros, nome: 'Membros e acessos',
+      texto: p.membros ? 'Pessoas, módulos e perfis' : 'Composição do Comitê' },
   ].filter(Boolean);
   $('#topo').hidden = true;
   $('#menu').innerHTML = '';
@@ -126,9 +147,18 @@ function telaPortal() {
       <h1>Olá, ${esc(eu.nome.split(' ')[0])}</h1>
       ${modulos.length ? `<div class="modulos">${modulos.map((m) => `<a class="modulo" href="${m.href}" data-modulo="${m.id}">${m.icone}<b>${m.nome}</b><span>${m.texto}</span><em hidden></em></a>`).join('')}</div>`
         : '<p class="portal-aviso">O seu usuário ainda não tem acesso a nenhum módulo. Procure o Sincor-GO.</p>'}
+      <div class="portal-ajuda"><a href="#/ajuda">${GLIFO.ajuda}Ajuda</a><a href="#/suporte" id="portal-suporte">${GLIFO_SUPORTE}Suporte<em hidden></em></a></div>
       <button type="button" class="portal-sair" id="sair-portal">Sair</button>
     </div>`;
   $('#sair-portal').addEventListener('click', sair);
+  // Quem atende o suporte vê no portal quantos chamados esperam; os demais, quantos esperam a sua resposta.
+  api('/api/suporte/resumo').then((r) => {
+    const n = r.atende ? r.abertos : r.aguardando;
+    const em = $('#portal-suporte em');
+    if (!em || !n) return;
+    em.textContent = r.atende ? `${n} em aberto${r.atrasados ? ` · ${r.atrasados} atrasado${r.atrasados > 1 ? 's' : ''}` : ''}` : `${n} esperando você`;
+    em.hidden = false;
+  }).catch(() => {});
   // Avisa no cartão o que está esperando a pessoa.
   if (p.comite) {
     api('/api/comite/painel').then(({ numeros: n }) => {
@@ -157,7 +187,7 @@ async function cartaoAvisos() {
   lugar.innerHTML = `
     <div class="cartao linha entre">
       <div style="flex:1;min-width:200px"><b>Avisos neste aparelho</b>
-        <div class="pequeno suave" id="avisos-estado">${ativo ? 'Ativados.' : ehAdmin() ? 'Receba um alerta quando um voto for contestado.' : 'Ative para receber alertas do painel.'}</div></div>
+        <div class="pequeno suave" id="avisos-estado">${ativo ? 'Ativados.' : gestor() ? 'Receba um alerta quando um voto for contestado.' : 'Ative para receber alertas do painel.'}</div></div>
       <button class="botao ${ativo ? 'claro' : ''} mini" id="avisos-botao">${ativo ? 'Enviar teste' : 'Ativar avisos'}</button>
     </div>`;
   $('#avisos-botao').addEventListener('click', async (e) => {
@@ -238,7 +268,7 @@ async function telaEventos() {
   tela.innerHTML = `
     <div class="linha entre" style="margin-bottom:16px">
       <h1 style="margin:0">Eventos</h1>
-      ${ehAdmin() ? '<button class="botao" id="novo">Novo evento</button>' : ''}
+      ${organiza() ? '<button class="botao" id="novo">Novo evento</button>' : ''}
     </div>
     <div id="avisos-aparelho"></div>
     ${eventos.length ? '' : '<div class="cartao suave">Nenhum evento ainda. Crie o primeiro.</div>'}
@@ -315,10 +345,10 @@ async function telaEvento(id) {
         <div class="suave">${esc([fmtQuando(ev.quando), ev.local].filter(Boolean).join(' · '))} ${seloTipo(ev.tipo)}</div>
       </div>
       <div class="linha">
-        <a class="botao" href="/admin/portaria/${ev.id}" target="_blank" rel="noopener">Abrir portaria</a>
-        ${ehAdmin() ? '<button type="button" class="botao claro" id="editar-evento">Editar evento</button>' : ''}
-        ${ev.tipo === 'aberto' ? `<a class="botao claro" href="/admin/entrada/${ev.id}" target="_blank" rel="noopener">QR de presença na entrada</a>` : ''}
-        ${ehAdmin() ? `<a class="botao claro" href="/admin/sorteio/${ev.id}" target="_blank" rel="noopener">Abrir sorteio no telão</a>` : ''}
+        ${atende() ? `<a class="botao" href="/admin/portaria/${ev.id}" target="_blank" rel="noopener">Abrir portaria</a>` : ''}
+        ${organiza() ? '<button type="button" class="botao claro" id="editar-evento">Editar evento</button>' : ''}
+        ${ev.tipo === 'aberto' && atende() ? `<a class="botao claro" href="/admin/entrada/${ev.id}" target="_blank" rel="noopener">QR de presença na entrada</a>` : ''}
+        ${organiza() ? `<a class="botao claro" href="/admin/sorteio/${ev.id}" target="_blank" rel="noopener">Abrir sorteio no telão</a>` : ''}
       </div>
     </div>
     <div class="numeros" style="margin:16px 0">
@@ -335,14 +365,14 @@ async function telaEvento(id) {
             <code class="link">${esc(link)}</code>
             <div class="linha" style="margin-top:10px">
               <button class="botao claro mini" id="copiar">Copiar link</button>
-              ${ehAdmin() ? `<button class="botao claro mini" id="alternar">${ev.inscricoes_abertas ? 'Encerrar inscrições' : 'Reabrir inscrições'}</button>` : ''}
+              ${organiza() ? `<button class="botao claro mini" id="alternar">${ev.inscricoes_abertas ? 'Encerrar inscrições' : 'Reabrir inscrições'}</button>` : ''}
               <span class="selo ${ev.inscricoes_abertas ? 'verde' : 'vermelho'}">${ev.inscricoes_abertas ? 'Inscrições abertas' : 'Inscrições encerradas'}</span>
             </div>
           </div>
           <img src="/api/qr?texto=${encodeURIComponent(link)}" alt="QR Code do link de inscrição" width="120" height="120">
         </div>
       </div>` : ''}
-    ${ehAdmin() ? `
+    ${organiza() ? `
       <div class="cartao linha" style="align-items:flex-end">
         <label style="flex:1;min-width:220px;margin:0">Parceiro do evento (logo e cores)
           <select id="parceiro">${opcoesParceiro(parceiros, ev.parceiro_id)}</select>
@@ -354,16 +384,17 @@ async function telaEvento(id) {
           <button class="botao claro" id="salvar-cota">Salvar cota</button>` : ''}
         <a class="pequeno" href="#/parceiros">Cadastrar parceiros</a>
       </div>` : ''}
-    ${ehAdmin() ? cartaoLembrete(ev) : ''}
-    ${ehAdmin() ? '<div id="comunicacao"></div>' : ''}
+    ${organiza() ? cartaoLembrete(ev) : ''}
+    ${comunicacaoCompleta() ? '<div id="comunicacao"></div>' : ''}
     <div class="abas">
       <button data-aba="lista" class="ativo">${ev.tipo === 'ingresso' ? 'Ingressos' : 'Inscritos'}</button>
-      ${ev.tipo === 'ingresso' && ehAdmin() ? '<button data-aba="venda">Emitir ingresso</button>' : ''}
+      ${ev.tipo === 'ingresso' && gestor() ? '<button data-aba="venda">Emitir ingresso</button>' : ''}
       <button data-aba="programa">Programação</button>
-      ${ehAdmin() ? '<button data-aba="pos">Depois do evento</button><button data-aba="avaliacoes">Avaliações</button><button data-aba="financeiro">Custos e patrocínio</button>' : ''}
+      ${organiza() ? '<button data-aba="pos">Depois do evento</button><button data-aba="avaliacoes">Avaliações</button>' : ''}
+      ${financas() ? '<button data-aba="financeiro">Custos e patrocínio</button>' : ''}
     </div>
     <div id="aba"></div>
-    ${ehAdmin() ? zonaDeExclusao('evento') : ''}`;
+    ${gestor() ? zonaDeExclusao('evento') : ''}`;
   $('#excluir')?.addEventListener('click', () => formExcluir('eventos', ev.id, 'evento', '#/eventos'));
 
   $('#copiar')?.addEventListener('click', async (e) => {
@@ -395,9 +426,17 @@ async function telaEvento(id) {
   }
   const abas = {
     lista: () => abaLista(ev), venda: () => abaVenda(ev), pos: () => abaPosEvento(ev),
-    // A portaria vê a programação; só o administrador altera.
-    programa: () => (ehAdmin() ? abaProgramacao($('#aba'), ev) : programacaoSimples(ev)),
-    avaliacoes: () => abaAvaliacoes($('#aba'), ev), financeiro: () => abaFinanceiro($('#aba'), ev),
+    // A portaria e o financeiro veem a programação; quem organiza altera.
+    programa: () => (organiza() ? abaProgramacao($('#aba'), ev) : programacaoSimples(ev)),
+    avaliacoes: () => abaAvaliacoes($('#aba'), ev),
+    financeiro: async () => {
+      await abaFinanceiro($('#aba'), ev);
+      // Quem só cuida das finanças não abre "Depois do evento": a prestação de contas vem para cá.
+      if (!organiza()) {
+        $('#aba').insertAdjacentHTML('beforeend', `<div class="cartao"><h2>Prestação de contas</h2>
+          <a class="botao" href="/api/eventos/${ev.id}/prestacao-contas.pdf" target="_blank" rel="noopener">Gerar PDF</a></div>`);
+      }
+    },
   };
   for (const b of tela.querySelectorAll('.abas button')) {
     b.addEventListener('click', () => {
@@ -405,7 +444,7 @@ async function telaEvento(id) {
       abas[b.dataset.aba]();
     });
   }
-  if (ehAdmin()) cartaoComunicacao(ev);
+  if (comunicacaoCompleta()) cartaoComunicacao(ev);
   abaLista(ev);
 }
 
@@ -559,14 +598,14 @@ async function abaPosEvento(ev) {
   const aEnviar = d.a_enviar + d.erros;
   // Evento grande no servidor em nuvem: os certificados saem em partes.
   const partes = d.certificados_por_parte && presentes > d.certificados_por_parte ? Math.ceil(presentes / d.certificados_por_parte) : 0;
-  aba.innerHTML = `
+  aba.innerHTML = `${financas() ? `
     <div class="cartao">
       <h2>Prestação de contas</h2>
       <p class="suave">Um PDF com a lista de presença (nome e CPF)${partes ? ' e a avaliação' : ', a avaliação e os certificados'}.</p>
       ${partes ? '' : '<label class="marcar"><input type="checkbox" id="com-certificados"><span>Anexar os certificados</span></label>'}
       <button class="botao" type="button" data-pdf="prestacao-contas.pdf" ${presentes ? '' : 'disabled'}>Gerar PDF</button>
       ${presentes ? '' : '<p class="pequeno suave" style="margin-bottom:0">Disponível depois da primeira presença confirmada.</p>'}
-    </div>
+    </div>` : ''}
     <div class="cartao">
       <h2>Documentos da apresentação</h2>
       <p class="suave">O que for anexado aqui segue no e-mail de agradecimento.</p>
@@ -617,7 +656,7 @@ async function abaPosEvento(ev) {
         <div class="linha">
           <button class="botao claro" type="submit">Salvar</button>
           <button class="botao claro" type="button" id="ver-agradecimento">Ver como o e-mail fica</button>
-          <button class="botao" type="button" id="enviar-agradecimento" ${d.ligado && aEnviar ? '' : 'disabled'}>Enviar para ${aEnviar} presente(s)</button>
+          ${gestor() ? `<button class="botao" type="button" id="enviar-agradecimento" ${d.ligado && aEnviar ? '' : 'disabled'}>Enviar para ${aEnviar} presente(s)</button>` : ''}
         </div>
         <p class="pequeno suave" style="margin-bottom:0">${d.ligado ? 'Vai só para quem confirmou presença; cada pessoa recebe uma vez.' : 'O envio de e-mail ainda não está configurado no servidor.'}${d.presentes_sem_email ? ` ${d.presentes_sem_email} presente(s) sem e-mail.` : ''}</p>
       </div>
@@ -671,7 +710,7 @@ async function abaPosEvento(ev) {
     if (!confirm('Remover este arquivo?')) return;
     try { await salvar(); await api(`/api/materiais/${b.dataset.tirar}`, { method: 'DELETE' }); await abaPosEvento(ev); } catch (x) { erro(x); }
   }));
-  $('#enviar-agradecimento').addEventListener('click', async () => {
+  $('#enviar-agradecimento')?.addEventListener('click', async () => {
     if (!confirm(`Enviar o agradecimento para ${aEnviar} presente(s)? Confira os documentos e a mensagem antes.`)) return;
     try { await salvar(); await api(`/api/eventos/${ev.id}/agradecimento/enviar`, { method: 'POST' }); await abaPosEvento(ev); } catch (x) { erro(x); }
   });
@@ -694,8 +733,8 @@ async function abaLista(ev) {
   aba.innerHTML = `
     <div class="linha" style="margin-bottom:12px">
       <input type="search" id="busca" placeholder="Buscar por nome, empresa ou CPF" style="flex:1;min-width:220px;margin:0">
-      ${ehAdmin() ? `<a class="botao claro" href="/api/eventos/${ev.id}/lista-presenca.pdf" target="_blank" rel="noopener">Lista para assinar</a>
-      <a class="botao claro" href="/api/eventos/${ev.id}/exportar.csv">Baixar planilha</a>` : ''}
+      ${organiza() ? `<a class="botao claro" href="/api/eventos/${ev.id}/lista-presenca.pdf" target="_blank" rel="noopener">Lista para assinar</a>
+      ${gestor() ? `<a class="botao claro" href="/api/eventos/${ev.id}/exportar.csv">Baixar planilha</a>` : ''}` : ''}
     </div>
     <div class="cartao rolagem" style="padding:6px 10px"><table>
       <thead><tr><th>Nome</th><th>CPF</th><th>Empresa</th><th>${ev.tipo === 'ingresso' ? 'Ingresso' : 'Associado'}</th>${ev.tipo === 'ingresso' ? '<th>Cota de</th><th>Selfie</th>' : ''}<th>Presença</th><th>WhatsApp</th></tr></thead>
@@ -879,18 +918,18 @@ async function fichaParticipante(id, ev, aoMudar) {
         <a class="botao mini" id="abrir-whats" target="_blank" rel="noopener">Abrir no WhatsApp</a>
         ${acao('Copiar mensagem', 'mensagem')}
         ${acao('Copiar link', 'copiar')}
-        ${ehAdmin() && p.email ? acao('Reenviar e-mail', 'email') : ''}
-        ${ehAdmin() && p.checkin_em ? `<a class="botao claro mini" href="/api/participantes/${p.id}/certificado" target="_blank" rel="noopener">Certificado em PDF</a>` : ''}
+        ${gestor() && p.email ? acao('Reenviar e-mail', 'email') : ''}
+        ${organiza() && p.checkin_em ? `<a class="botao claro mini" href="/api/participantes/${p.id}/certificado" target="_blank" rel="noopener">Certificado em PDF</a>` : ''}
       </div>` : ''}
     <div id="ficha-erro"></div>
     <div class="linha" style="margin-top:18px;border-top:1px solid var(--borda);padding-top:14px">
-      ${p.status === 'ativo' && !p.checkin_em ? acao('Confirmar presença', 'checkin', '') : ''}
-      ${ehAdmin() && p.checkin_em ? acao('Desfazer presença', 'desfazer-checkin') : ''}
-      ${ehAdmin() ? acao(p.perfil === 'parceiro' ? 'Mudar para corretor' : 'Mudar para seguradora/parceiro', 'perfil') : ''}
-      ${ehAdmin() && ingresso && p.status === 'ativo' && !p.checkin_em ? acao('Repassar para outra pessoa', 'transferir') : ''}
-      ${ehAdmin() && ingresso && p.foto ? acao('Pedir nova selfie', 'resetar-foto') : ''}
-      ${p.status === 'espera' ? acao('Dar a vaga', 'dar-vaga', '') : ''}
-      ${ehAdmin() && p.status !== 'cancelado' ? acao('Cancelar', 'cancelar', 'perigo') : ''}
+      ${atende() && p.status === 'ativo' && !p.checkin_em ? acao('Confirmar presença', 'checkin', '') : ''}
+      ${gestor() && p.checkin_em ? acao('Desfazer presença', 'desfazer-checkin') : ''}
+      ${gestor() ? acao(p.perfil === 'parceiro' ? 'Mudar para corretor' : 'Mudar para seguradora/parceiro', 'perfil') : ''}
+      ${gestor() && ingresso && p.status === 'ativo' && !p.checkin_em ? acao('Repassar para outra pessoa', 'transferir') : ''}
+      ${gestor() && ingresso && p.foto ? acao('Pedir nova selfie', 'resetar-foto') : ''}
+      ${atende() && p.status === 'espera' ? acao('Dar a vaga', 'dar-vaga', '') : ''}
+      ${gestor() && p.status !== 'cancelado' ? acao('Cancelar', 'cancelar', 'perigo') : ''}
       <button class="botao claro mini" style="margin-left:auto" onclick="this.closest('dialog').close()">Fechar</button>
     </div>`);
 
@@ -1526,84 +1565,65 @@ async function telaWhatsApp() {
   });
 }
 
-// ---------- Equipe ----------
-async function telaEquipe() {
-  const lista = await api('/api/equipe');
-  tela.innerHTML = `
-    <h1>Equipe</h1>
-    <p class="suave">"Portaria" lê QR Code e confirma presença. "Administrador" também cria eventos, emite ingressos, sorteia e cuida dos associados.</p>
-    <div class="cartao rolagem" style="padding:6px 10px"><table>
-      <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Comunicação</th><th></th></tr></thead>
-      <tbody>${lista.map((u) => `<tr><td>${esc(u.nome)}</td><td>${esc(u.email)}</td><td>${{ admin: 'Administrador', portaria: 'Portaria', comite: 'Comitê de Ética' }[u.papel]}</td>
-        <td>${u.papel === 'admin' ? '<span class="suave pequeno">sempre</span>' : `<label class="interruptor" title="Libera o módulo Comunicação (e-mails, WhatsApp e publicações no site) para este usuário"><input type="checkbox" data-comunicacao="${u.id}" ${u.comunicacao ? 'checked' : ''}><span class="trilho"></span></label>`}</td>
-        <td style="text-align:right">${u.id === eu.id ? '<span class="suave pequeno">você</span>' : `<button class="botao claro mini" data-id="${u.id}" data-ativo="${u.ativo}">${u.ativo ? 'Desativar' : 'Reativar'}</button>`}</td></tr>`).join('')}</tbody>
-    </table></div>
-    <form class="cartao" id="f-equipe">
-      <h2>Novo usuário</h2>
-      <div class="grade">
-        <label>Nome <input type="text" name="nome" required></label>
-        <label>E-mail <input type="email" name="email" required></label>
-        <label>Senha (mínimo 8 caracteres) <input type="text" name="senha" minlength="8" required></label>
-        <label>Perfil <select name="papel"><option value="portaria">Portaria</option><option value="admin">Administrador</option></select></label>
-      </div>
-      <div class="aviso erro aviso-form" hidden></div>
-      <button class="botao" type="submit">Criar usuário</button>
-    </form>`;
-  tela.querySelectorAll('[data-comunicacao]').forEach((c) => c.addEventListener('change', async () => {
-    try { await api(`/api/equipe/${c.dataset.comunicacao}/comunicacao`, { body: { ativo: c.checked } }); } catch (e) { c.checked = !c.checked; alert(e.message); }
-  }));
-  tela.querySelectorAll('[data-id]').forEach((b) => b.addEventListener('click', async () => {
-    await api(`/api/equipe/${b.dataset.id}/ativo`, { body: { ativo: b.dataset.ativo !== 'true' } });
-    telaEquipe();
-  }));
-  aoEnviar($('#f-equipe'), async (d) => {
-    await api('/api/equipe', { body: d });
-    telaEquipe();
-  });
+// ---------- Exclusões ----------
+// Pessoas e acessos agora ficam em Membros e acessos; aqui fica o histórico do que foi apagado.
+async function telaExclusoes() {
   const excluidos = await api('/api/exclusoes');
-  if (excluidos.length && location.hash === '#/equipe') {
-    tela.insertAdjacentHTML('beforeend', `
-      <div class="cartao"><h2>Exclusões</h2><ul class="lista-simples">${excluidos.map((x) => `
-        <li><span><b>${esc(x.tipo)}: ${esc(x.nome)}</b><br><span class="pequeno suave">${esc(x.conteudo || '')}</span></span>
-          <span class="pequeno suave">${esc(x.excluido_por)} · ${esc(fmtHora(x.criado_em))}</span></li>`).join('')}</ul></div>`);
-  }
+  tela.innerHTML = `<h1>Exclusões</h1>
+    ${excluidos.length ? `<div class="cartao"><ul class="lista-simples">${excluidos.map((x) => `
+      <li><span><b>${esc(x.tipo)}: ${esc(x.nome)}</b><br><span class="pequeno suave">${esc(x.conteudo || '')}</span></span>
+        <span class="pequeno suave">${esc(x.excluido_por)} · ${esc(fmtHora(x.criado_em))}</span></li>`).join('')}</ul></div>` : '<p class="suave">Nada foi excluído.</p>'}`;
 }
 
 // ---------- Navegação ----------
 // Telas que acendem o item de outra no menu.
-const PAI = { evento: 'eventos', votacao: 'votacoes', pessoas: 'resultados', processo: 'processos', demanda: 'demandas', reuniao: 'agenda', ata: 'atas' };
+const PAI = { chamado: 'suporte', membro: 'membros', evento: 'eventos', votacao: 'votacoes', pessoas: 'resultados', processo: 'processos', demanda: 'demandas', reuniao: 'agenda', ata: 'atas' };
 const DO_COMUNICACAO = ['comunicacao', 'filiacao', 'whatsapp', 'publicacoes'];
 const DO_COMITE = ['comite', 'processos', 'processo', 'demandas', 'demanda', 'agenda', 'reuniao', 'atas', 'ata', 'cadastros', 'cadastro', 'comite-documentos', 'comite-membros'];
+const DO_MEMBROS = ['membros', 'membro', 'membros-comite', 'membros-registro'];
+// Ajuda e suporte: de todo mundo que entra no portal.
+const DA_AJUDA = ['ajuda', 'suporte', 'chamado'];
+// Telas de Eventos que cada perfil abre (o gestor abre todas).
+const DE_EVENTOS = {
+  organizador: ['inicio', 'eventos', 'evento', 'visitas', 'resultados', 'parceiros', 'mais'],
+  financeiro: ['eventos', 'evento'],
+  portaria: ['eventos', 'evento', 'visitas'],
+};
 
 async function rota() {
   if (janela.open) janela.close();
+  mostrarBotaoSuporte(true);
   const [, secao, id, ...resto] = location.hash.split('/');
   const telas = {
     portal: telaPortal, 'comite-mais': () => { tela.innerHTML = paginaMais(); },
     inicio: () => telaInicio(tela, eu).then(() => cartaoAvisos().catch(() => {})),
     eventos: telaEventos, evento: () => telaEvento(id), votacoes: telaVotacoes, votacao: () => telaVotacao(id),
     associados: telaAssociados, parceiros: telaParceiros, comunicacao: () => telaComunicacao(tela, id, ...resto), filiacao: () => telaComunicacao(tela, 'filiacao'), whatsapp: telaWhatsApp, publicacoes: () => telaPublicacoes(tela),
-    resultados: () => telaResultados(tela, id), pessoas: () => telaPessoas(tela), equipe: telaEquipe, mais: () => { tela.innerHTML = paginaMais(); },
-    visitas: () => telaVisitas(tela, ehAdmin()),
+    resultados: () => { mostrarPessoas(gestor()); return telaResultados(tela, id); }, pessoas: () => telaPessoas(tela), exclusoes: telaExclusoes, mais: () => { tela.innerHTML = paginaMais(); },
+    visitas: () => telaVisitas(tela, gestor()),
     comite: telaComite, processos: telaProcessos, processo: () => telaProcesso(id), demandas: telaDemandas, demanda: () => telaDemanda(id),
     agenda: telaAgenda, reuniao: () => telaReuniao(id), atas: telaAtas, ata: () => telaAta(id), cadastros: telaCadastros, cadastro: () => telaCadastro(id),
     'comite-documentos': telaDocumentos, 'comite-membros': () => telaMembros(atualizarEu),
+    membros: telaPessoasAcesso, membro: () => telaPessoaAcesso(id), 'membros-registro': telaRegistroAcessos,
+    'membros-comite': () => telaMembros(atualizarEu, { gestao: true }),
+    ajuda: () => telaAjuda(tela, perfil()), suporte: () => telaSuporte(tela, id), chamado: () => telaChamado(tela, id),
   };
   const p = perfil();
   const doComite = (x) => x === 'comite-mais' || DO_COMITE.includes(x);
   const pode = (x) => {
-    if (x === 'portal') return true;
-    if (DO_COMUNICACAO.includes(x)) return p.comunicacao;
-    if (doComite(x)) return p.comite || (p.montar && x === 'comite-membros');
-    return p.admin || (p.portaria && ['eventos', 'evento', 'visitas'].includes(x));
+    if (x === 'portal' || DA_AJUDA.includes(x)) return true;
+    if (DO_COMUNICACAO.includes(x)) return x === 'publicacoes' ? p.comunicacao : p.comunicacaoCompleta;
+    if (doComite(x)) return p.comite;
+    if (DO_MEMBROS.includes(x)) return x === 'membros-comite' ? p.gereComite || p.montar : p.membros;
+    return p.gestor || Boolean(DE_EVENTOS[p.eventos]?.includes(x));
   };
   const atual = telas[secao] && pode(secao) ? secao : 'portal';
   if (atual !== 'portal') {
     // Dentro de um módulo, o menu lateral é só dele.
-    const modulo = doComite(atual) ? 'comite' : DO_COMUNICACAO.includes(atual) ? 'comunicacao' : 'eventos';
+    const modulo = DA_AJUDA.includes(atual) ? 'ajuda' : doComite(atual) ? 'comite' : DO_COMUNICACAO.includes(atual) ? 'comunicacao' : DO_MEMBROS.includes(atual) ? 'membros' : 'eventos';
     document.body.classList.remove('entrada');
     $('#topo').hidden = false;
-    $('#modulo-nome').textContent = { comite: 'Comitê de Ética', comunicacao: 'Comunicação' }[modulo] || 'Eventos';
+    $('#modulo-nome').textContent = { comite: 'Comitê de Ética', comunicacao: 'Comunicação', membros: 'Membros e acessos', ajuda: 'Ajuda e suporte' }[modulo] || 'Eventos';
     montarMenu($('#menu'), p, modulo);
     marcarMenu($('#menu'), atual === 'comunicacao' && id === 'filiacao' ? 'filiacao' : PAI[atual] || atual);
     tela.classList.toggle('comite', modulo === 'comite');
@@ -1622,16 +1642,23 @@ async function atualizarEu() {
   await rota();
 }
 async function iniciar() {
+  mostrarBotaoSuporte(false);
+  // Link de primeiro acesso (ou de nova senha): vale antes de qualquer login.
+  const convite = location.hash.match(/^#\/convite\/([\w-]+)/);
+  if (convite) return telaConvite(convite[1], iniciar);
   try {
     eu = await api('/api/eu');
   } catch {
     return telaLogin();
   }
   if (eu.trocar_senha) return telaTrocarSenha();
+  if (eu.termo_pendente) return telaTermo(iniciar, sair);
   $('#quem').textContent = eu.nome;
   rota();
 }
 prepararComite({ tela, janela, abrirJanela, aoEnviar, cartaoAvisos });
+prepararMembros({ tela, janela, abrirJanela, aoEnviar });
+prepararSuporte({ eu: () => eu });
 async function sair() {
   const assinatura = await assinaturaAtual().catch(() => null);
   if (assinatura) await api('/api/avisos/sair', { body: { endpoint: assinatura.endpoint } }).catch(() => {});
@@ -1641,5 +1668,8 @@ async function sair() {
   telaLogin();
 }
 $('#sair').addEventListener('click', sair);
-window.addEventListener('hashchange', () => { if (eu && !eu.trocar_senha) rota(); });
+window.addEventListener('hashchange', () => {
+  if (/^#\/convite\//.test(location.hash)) iniciar();
+  else if (eu && !eu.trocar_senha && !eu.termo_pendente) rota();
+});
 iniciar();

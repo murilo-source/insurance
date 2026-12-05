@@ -242,7 +242,7 @@ $('#salvar').addEventListener('click', () => window.print());
 
 (async () => {
   const eu = await api('/api/eu').catch(() => null);
-  if (eu?.papel !== 'admin') { location.href = '/admin'; return; }
+  if (!['gestor', 'organizador'].includes(eu?.acessos?.eventos)) { location.href = '/admin'; return; }
   const parceiros = await api('/api/parceiros').catch(() => []);
   logos = new Map(parceiros.map((p) => [p.nome, p.logo]));
   exemplo = Boolean((await api('/api/versao').catch(() => null))?.exemplo);

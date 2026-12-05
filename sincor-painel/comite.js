@@ -18,6 +18,7 @@ import { ligarCadastro } from './cadastro-corretor.js';
 import { autentiqueLigado, modoTeste } from './autentique.js';
 import { consultarCnpj } from './cnpj.js';
 import { COMPOSICAO } from './comite-composicao.js';
+import { novoConvite, senhaInutil, anotarAcesso } from './membros.js';
 import {
   FUNCOES, VAGAS, TITULARES, PRESIDE, SECRETARIA, PRAZOS, QUORUM, FALTAS_SEGUIDAS, FASES, PENALIDADES, ATOS,
   faseDepois, vencimento, situacaoDoPrazo, proximoDoRodizio, apurar, faltasSeguidas, resumoDaAta, minutaDaAta, dataCurta,
@@ -94,8 +95,8 @@ export async function semearComite() {
 export async function comiteDoUsuario(u) {
   const [m] = await q('select id, funcao, apoio from comite_membros where usuario_id = $1 and ativo', [u.id]);
   return {
-    comite: m ? { membro_id: m.id, funcao: m.funcao, apoio: m.apoio, funcao_nome: FUNCOES[m.funcao], secretaria: secretaria(m) } : null,
-    montar_comite: !m && u.papel === 'admin' && (await semComando()),
+    comite: m ? { membro_id: m.id, funcao: m.funcao, apoio: m.apoio, funcao_nome: FUNCOES[m.funcao], secretaria: secretaria(m), gere_membros: preside(m) || secretaria(m) } : null,
+    montar_comite: !m && u.acessos?.membros === 'administrador' && (await semComando()),
   };
 }
 
@@ -279,7 +280,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
   // ---------- Membros ----------
   const quemCuidaDosMembros = [logado, async (req, res, next) => {
     const [m] = await q(`${MEMBRO} where m.usuario_id = $1 and m.ativo`, [req.usuario.id]);
-    const montando = req.usuario.papel === 'admin' && (await semComando());
+    const montando = req.usuario.acessos?.membros === 'administrador' && (await semComando());
     if (!m && !montando) throw new Erro(403, 'Área restrita aos membros do Comitê de Ética.');
     req.membro = m || null;
     req.montando = montando;
@@ -309,20 +310,26 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
   };
 
   // Liga um membro a um usuário do portal (o que já existe com o e-mail, ou um novo) e grava junto.
+  // Sem senha provisória, a conta nova nasce com um link de uso único para a pessoa criar a dela.
   async function vincular(req, { nome, email, senha }, gravar) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Erro(422, 'E-mail inválido.');
     const [existente] = await q('select id from usuarios where email = $1', [email]);
     if (existente && (await q('select 1 as ok from comite_membros where usuario_id = $1', [existente.id])).length) throw new Erro(409, 'Este e-mail já é de um membro do Comitê.');
-    if (!existente && senha.length < 8) throw new Erro(422, 'A senha provisória precisa de pelo menos 8 caracteres.');
-    await tx(async (db) => {
+    if (!existente && senha && senha.length < 8) throw new Erro(422, 'A senha provisória precisa de pelo menos 8 caracteres.');
+    return tx(async (db) => {
       let id = existente?.id;
+      let link = null;
       if (!id) {
-        [{ id }] = await db.q(`insert into usuarios (nome, email, senha, papel, trocar_senha) values ($1,$2,$3,'comite',true) returning id`, [nome, email, hashSenha(senha)]);
+        [{ id }] = await db.q(`insert into usuarios (nome, email, senha, papel, trocar_senha, vinculo) values ($1,$2,$3,'comite',true,'comite') returning id`,
+          [nome, email, senha ? hashSenha(senha) : senhaInutil()]);
+        if (!senha) link = await novoConvite(db, id, req.usuario.nome);
+        await anotarAcesso(db, req.usuario, { id, nome }, 'cadastrou pelo Comitê de Ética');
       } else if (id !== req.usuario.id) {
         // A senha dessa conta pode ter sido criada por outra pessoa: para assinar, o dono cria uma só dele.
         await db.q('update usuarios set trocar_senha = true where id = $1', [id]);
       }
       await gravar(db, id);
+      return { link };
     });
   }
 
@@ -335,14 +342,15 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     await conferirVaga(funcao);
     if ((await membros()).some((m) => chaveNome(m.nome) === chaveNome(nome))) throw new Erro(409, 'Esta pessoa já está na lista do Comitê.');
     exigirPleno(funcao, req.body?.pleno);
+    let link = null;
     if (email) {
-      await vincular(req, { nome, email, senha: String(req.body?.senha ?? '') },
-        (db, id) => db.q('insert into comite_membros (usuario_id, nome, funcao) values ($1,$2,$3)', [id, nome, funcao]));
+      ({ link } = await vincular(req, { nome, email, senha: String(req.body?.senha ?? '') },
+        (db, id) => db.q('insert into comite_membros (usuario_id, nome, funcao) values ($1,$2,$3)', [id, nome, funcao])));
     } else {
       await q('insert into comite_membros (nome, funcao) values ($1,$2)', [nome, funcao]);
     }
     await anotar(req, 'incluiu membro', `${nome} · ${FUNCOES[funcao]}`);
-    res.json({ ok: true });
+    res.json({ ok: true, link });
   });
 
   app.post('/api/comite/membros/:id/acesso', quemCuidaDosMembros, async (req, res) => {
@@ -350,10 +358,10 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     const [m] = await q(`${MEMBRO} where m.id = $1 and m.ativo`, [idDe(req.params.id)]);
     if (!m) throw new Erro(404, 'Membro não encontrado.');
     if (m.usuario_id) throw new Erro(409, 'Este membro já tem acesso.');
-    await vincular(req, { nome: m.nome, email: texto(req.body?.email, 160).toLowerCase(), senha: String(req.body?.senha ?? '') },
+    const { link } = await vincular(req, { nome: m.nome, email: texto(req.body?.email, 160).toLowerCase(), senha: String(req.body?.senha ?? '') },
       (db, id) => db.q('update comite_membros set usuario_id = $2 where id = $1', [m.id, id]));
     await anotar(req, 'liberou o acesso', `${m.nome} · ${FUNCOES[m.funcao]}`);
-    res.json({ ok: true });
+    res.json({ ok: true, link });
   });
 
   app.post('/api/comite/membros/:id', quemCuidaDosMembros, async (req, res) => {
@@ -367,7 +375,7 @@ export function rotasComite(app, { logado, limite, senhaConfere, hashSenha }) {
     if (funcao !== m.funcao) exigirPleno(funcao, req.body?.pleno);
     await q('update comite_membros set funcao = $2, ativo = $3 where id = $1', [m.id, funcao, ativo]);
     // Quem é só do Comitê e saiu não tem mais o que acessar.
-    if (!ativo) await q(`delete from sessoes where usuario_id = $1 and exists(select 1 from usuarios where id = $1 and papel = 'comite')`, [m.usuario_id]);
+    if (!ativo) await q(`delete from sessoes where usuario_id = $1 and not exists(select 1 from acessos where usuario_id = $1)`, [m.usuario_id]);
     await anotar(req, ativo ? 'alterou membro' : 'desligou membro', `${m.nome} · ${FUNCOES[funcao]}`);
     res.json({ ok: true });
   });

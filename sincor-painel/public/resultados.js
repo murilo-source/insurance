@@ -63,9 +63,12 @@ export async function telaInicio(tela, eu) {
 }
 
 // ---------- Resultados ----------
+// O banco de pessoas (com contatos) é só do gestor de Eventos; quem organiza vê os números.
+let verPessoas = true;
+export const mostrarPessoas = (sim) => { verPessoas = sim; };
 const abas = (atual) => `
   <h1 style="margin-bottom:0">Resultados</h1>
-  <nav class="abas abas-links"><a href="#/resultados" class="${atual === 'ano' ? 'ativo' : ''}">Números do ano</a><a href="#/pessoas" class="${atual === 'pessoas' ? 'ativo' : ''}">Pessoas</a></nav>`;
+  ${verPessoas ? `<nav class="abas abas-links"><a href="#/resultados" class="${atual === 'ano' ? 'ativo' : ''}">Números do ano</a><a href="#/pessoas" class="${atual === 'pessoas' ? 'ativo' : ''}">Pessoas</a></nav>` : ''}`;
 
 // Uma série só: presenças por mês, com o valor escrito em cima de cada coluna.
 function grafico(meses) {

@@ -26,6 +26,12 @@ export const GLIFO = {
   whatsapp: glifo('<path d="M4 20l1.200-4A8 8 0 1 1 8.300 18.900z"/><path d="M9.200 9.200c.3 2.700 2.900 5.300 5.600 5.600l1.100-1.300-2-1-.9.6c-.8-.4-1.600-1.200-2-2l.6-.9-1-2z"/>'),
   'comite-membros': glifo('<circle cx="9" cy="9" r="3.500"/><path d="M2.500 19.500c.8-3.200 3.300-4.800 6.500-4.800s5.700 1.600 6.500 4.800"/><path d="M17 8v6M14 11h6"/>'),
   publicacoes: glifo('<rect x="3.500" y="4.500" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.700"/><path d="M5 17.500l4.500-4.200 3 2.700 3-3 4 4"/>'),
+  membros: glifo('<circle cx="9" cy="8.500" r="3.200"/><path d="M3 19.500c.8-3.300 3.200-5 6-5s5.200 1.700 6 5"/><rect x="15" y="9.500" width="6" height="5" rx="1.200"/><path d="M16.300 9.500V8a1.700 1.700 0 0 1 3.400 0v1.500"/>'),
+  'membros-comite': glifo('<path d="M12 4v16M7 20h10M5 7h14"/><path d="M5 7l-2.500 6a2.700 2.700 0 0 0 5 0zM19 7l-2.500 6a2.700 2.700 0 0 0 5 0z"/>'),
+  'membros-registro': glifo('<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'),
+  exclusoes: glifo('<path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 12.500h9l1-12.500"/><path d="M10.500 11v5M13.500 11v5"/>'),
+  ajuda: glifo('<circle cx="12" cy="12" r="8.500"/><path d="M9.600 9.300a2.500 2.500 0 0 1 4.800.9c0 1.700-2.400 2.200-2.400 3.600"/><path d="M12 16.800v.2"/>'),
+  suporte: glifo('<circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="3.500"/><path d="M6 6l3.500 3.500M18 6l-3.500 3.500M6 18l3.500-3.500M18 18l-3.500-3.500"/>'),
   mais: glifo('<circle cx="5.500" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="18.500" cy="12" r="1.500"/>'),
 };
 
@@ -33,28 +39,45 @@ export const GLIFO = {
 export const GRUPOS = [
   { titulo: 'Dia a dia', itens: [['inicio', 'Início', true], ['eventos', 'Eventos', true], ['visitas', 'Visitas'], ['votacoes', 'Votações']] },
   { titulo: 'Acompanhamento', itens: [['resultados', 'Resultados', true]] },
-  { titulo: 'Cadastros', itens: [['associados', 'Associados'], ['parceiros', 'Parceiros'], ['equipe', 'Equipe']] },
+  { titulo: 'Cadastros', itens: [['associados', 'Associados'], ['parceiros', 'Parceiros'], ['exclusoes', 'Exclusões']] },
   { titulo: 'Em teste', itens: [['facial', 'Teste facial']] },
 ];
-// A portaria vê só o que usa.
+// Cada perfil de Eventos vê só o que usa.
 const PORTARIA = [{ titulo: 'Dia a dia', itens: [['eventos', 'Eventos', true], ['visitas', 'Visitas', true]] }];
-// Terceiro módulo: e-mails e WhatsApp dos dois lados (eventos e Comitê). Quem entra é o administrador ou quem ele marcou na Equipe.
+const ORGANIZADOR = [
+  { titulo: 'Dia a dia', itens: [['inicio', 'Início', true], ['eventos', 'Eventos', true], ['visitas', 'Visitas', true]] },
+  { titulo: 'Acompanhamento', itens: [['resultados', 'Resultados', true]] },
+  { titulo: 'Cadastros', itens: [['parceiros', 'Parceiros']] },
+];
+const FINANCEIRO = [{ titulo: 'Dia a dia', itens: [['eventos', 'Eventos', true]] }];
+// E-mails e WhatsApp dos dois lados (eventos e Comitê). Editor e publicador só cuidam das publicações do site.
 const COMUNICACAO = [
   { titulo: 'Mensagens', itens: [['comunicacao', 'E-mails', true], ['filiacao', 'Filiação', true], ['whatsapp', 'WhatsApp', true]] },
   { titulo: 'Site', itens: [['publicacoes', 'Publicações', true]] },
 ];
+const SO_PUBLICACOES = [{ titulo: 'Site', itens: [['publicacoes', 'Publicações', true]] }];
+// Membros e acessos: pessoas e módulos; a composição do Comitê é de quem preside ou secretaria.
+const MEMBROS = [{ titulo: 'Acessos', itens: [['membros', 'Pessoas', true], ['membros-comite', 'Comitê', true], ['membros-registro', 'Registro', true]] }];
 const COMITE = [
   { titulo: 'Dia a dia', itens: [['comite', 'Painel', true], ['processos', 'Processos', true], ['demandas', 'Demandas'], ['agenda', 'Agenda', true], ['atas', 'Atas', true]] },
   { titulo: 'Cadastros', itens: [['comite-documentos', 'Documentos'], ['comite-membros', 'Membros']] },
 ];
 
-// perfil: { admin, portaria, comite, montar }. "montar" é o administrador antes de os dirigentes terem acesso.
-export function gruposDe({ admin, portaria, comite, montar, secretaria, comunicacao }, modulo = 'eventos') {
-  if (modulo === 'comunicacao') return comunicacao ? COMUNICACAO : [];
-  if (modulo !== 'comite') return admin ? GRUPOS : portaria ? PORTARIA : [];
+// Ajuda e suporte: iguais para todos.
+const AJUDA = [{ titulo: 'Ajuda e suporte', itens: [['ajuda', 'Instruções', true], ['suporte', 'Chamados', true]] }];
+
+// perfil: o que eu tenho em cada módulo (montado em admin.js a partir de /api/eu).
+export function gruposDe(p, modulo = 'eventos') {
+  if (modulo === 'ajuda') return AJUDA;
+  if (modulo === 'comunicacao') return p.comunicacaoCompleta ? COMUNICACAO : p.comunicacao ? SO_PUBLICACOES : [];
+  if (modulo === 'membros') {
+    return MEMBROS.map((g) => ({ ...g, itens: g.itens.filter(([t]) => (t === 'membros-comite' ? p.gereComite || p.montar : p.membros)) }))
+      .filter((g) => g.itens.length);
+  }
+  if (modulo !== 'comite') return { gestor: GRUPOS, organizador: ORGANIZADOR, financeiro: FINANCEIRO, portaria: PORTARIA }[p.eventos] || [];
   // Os cadastros de corretor (pedidos ainda sem decisão) são da secretaria.
-  if (comite) return secretaria ? COMITE.map((g) => (g.titulo === 'Dia a dia' ? { ...g, itens: [...g.itens, ['cadastros', 'Admissões']] } : g)) : COMITE;
-  return montar ? [{ titulo: 'Cadastros', itens: [['comite-membros', 'Membros', true]] }] : [];
+  if (p.comite) return p.secretaria ? COMITE.map((g) => (g.titulo === 'Dia a dia' ? { ...g, itens: [...g.itens, ['cadastros', 'Admissões']] } : g)) : COMITE;
+  return [];
 }
 let atuais = GRUPOS;
 const TELA_MAIS = { eventos: 'mais', comite: 'comite-mais' };

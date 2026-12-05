@@ -220,7 +220,8 @@ async function pendencias(eventos) {
   return lista.slice(0, 12);
 }
 
-export function rotasResultados(app, { admin, associado }) {
+// admin: gestor ou organizador (números); gestor: a lista de pessoas, que tem dados pessoais.
+export function rotasResultados(app, { admin, gestor = admin, associado }) {
   app.get('/api/inicio', admin, async (req, res) => {
     const todos = await eventosDe('', associado);
     const proximos = todos.filter((e) => e.quando && !e.realizado)
@@ -237,7 +238,7 @@ export function rotasResultados(app, { admin, associado }) {
   });
 
   const consulta = (req) => ({ ano: /^\d{4}$/.test(req.query.ano) ? req.query.ano : '', busca: req.query.busca });
-  app.get('/api/pessoas', admin, async (req, res) => {
+  app.get('/api/pessoas', gestor, async (req, res) => {
     const pagina = Math.max(0, Math.trunc(Number(req.query.pagina)) || 0);
     const itens = await pessoasDe(consulta(req), associado, POR_PAGINA, pagina * POR_PAGINA);
     const total = itens[0]?.total ?? 0;
@@ -246,7 +247,7 @@ export function rotasResultados(app, { admin, associado }) {
       itens: itens.map(({ total: _t, cpf, ...p }) => ({ ...p, cpf: mascararCpf(cpf) })),
     });
   });
-  app.get('/api/pessoas.csv', admin, async (req, res) => {
+  app.get('/api/pessoas.csv', gestor, async (req, res) => {
     const linhas = await pessoasDe(consulta(req), associado, 50_000);
     const cab = ['Nome', 'CPF', 'Perfil', 'Corretora ou empresa', 'Celular', 'E-mail', 'Associado', 'Inscrições', 'Presenças', 'Horas de palestra', 'Última presença', 'Eventos em que esteve'];
     const corpo = linhas.map((p) =>

@@ -436,7 +436,7 @@ window.addEventListener('pagehide', desligarCamera);
 
 (async () => {
   const eu = await api('/api/eu').catch(() => null);
-  if (eu?.papel !== 'admin') { location.href = '/admin'; return; }
+  if (eu?.acessos?.eventos !== 'gestor') { location.href = '/admin'; return; }
   montarMenu($('#menu'), { admin: true }, 'eventos');
   marcarMenu($('#menu'), 'facial');
   $('#usuario').textContent = eu.nome;

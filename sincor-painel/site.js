@@ -31,7 +31,15 @@ function entregarFoto(res, dados, cache) {
   res.send(Buffer.from(imagem[2], 'base64'));
 }
 
-export function rotasSite(app, { comunicacao }) {
+// escreve: qualquer perfil da Comunicação; publica: quem põe no site (publicador e completo).
+// O editor (agência) só mexe no que ainda não está no site e manda para aprovação.
+export function rotasSite(app, { escreve, publica }) {
+  const podePublicar = (u) => ['completo', 'publicador'].includes(u.acessos?.comunicacao);
+  const soRascunho = async (req, id) => {
+    if (podePublicar(req.usuario)) return;
+    const [p] = await q('select publicada_em from site_publicacoes where id = $1', [id]);
+    if (p?.publicada_em) throw new Erro(403, 'Esta publicação já está no site. Só quem publica pode alterá-la.');
+  };
   agendar('instagram', 30 * 60_000, sincronizarInstagram, { aoSubirMs: 20_000 });
 
   // ---------- O que o site lê (público, só leitura) ----------
@@ -72,60 +80,67 @@ export function rotasSite(app, { comunicacao }) {
   });
 
   // ---------- Tela Comunicação > Publicações ----------
-  app.get('/api/publicacoes', comunicacao, async (req, res) => {
+  app.get('/api/publicacoes', escreve, async (req, res) => {
     const itens = await q(
-      `select id, titulo, texto, publicada_em, atualizado_em, autor_nome, foto is not null as tem_foto
+      `select id, titulo, texto, publicada_em, atualizado_em, autor_nome, para_aprovar, foto is not null as tem_foto
        from site_publicacoes order by publicada_em is not null, coalesce(publicada_em, criado_em) desc, id desc`);
     res.json({
       itens: itens.map((p) => ({ ...p, foto: p.tem_foto ? `/api/publicacoes/${p.id}/foto?v=${versao(p.atualizado_em)}` : null })),
       no_site: NO_SITE,
       site: process.env.URL_SITE || '',
       instagram: await situacaoDoInstagram(),
+      pode_publicar: podePublicar(req.usuario),
     });
   });
 
-  app.get('/api/publicacoes/:id/foto', comunicacao, async (req, res) => {
+  app.get('/api/publicacoes/:id/foto', escreve, async (req, res) => {
     const [p] = await q('select foto from site_publicacoes where id = $1', [Number(req.params.id) || 0]);
     entregarFoto(res, p?.foto, 'no-store');
   });
 
-  app.post('/api/publicacoes', comunicacao, async (req, res) => {
+  app.post('/api/publicacoes', escreve, async (req, res) => {
     const d = conferir(req.body || {});
+    const publicar = req.body.publicar === true && podePublicar(req.usuario);
     const [p] = await q(
-      `insert into site_publicacoes (titulo, texto, foto, publicada_em, autor_nome)
-       values ($1, $2, $3, case when $4::boolean then now() end, $5) returning id`,
-      [d.titulo, d.texto, d.foto || null, req.body.publicar === true, req.usuario.nome]);
+      `insert into site_publicacoes (titulo, texto, foto, publicada_em, autor_nome, para_aprovar)
+       values ($1, $2, $3, case when $4::boolean then now() end, $5, $6) returning id`,
+      [d.titulo, d.texto, d.foto || null, publicar, req.usuario.nome, !podePublicar(req.usuario) && req.body.aprovar !== false]);
     res.json({ id: p.id });
   });
 
   // Foto: sem mandar nada, fica a que estava; "tirar_foto" remove.
-  app.put('/api/publicacoes/:id', comunicacao, async (req, res) => {
+  app.put('/api/publicacoes/:id', escreve, async (req, res) => {
+    await soRascunho(req, Number(req.params.id) || 0);
     const d = conferir(req.body || {});
     const [p] = await q(
       `update site_publicacoes set titulo = $2, texto = $3,
-         foto = case when $5::boolean then null else coalesce($4, foto) end, atualizado_em = now()
+         foto = case when $5::boolean then null else coalesce($4, foto) end, atualizado_em = now(),
+         para_aprovar = coalesce($6::boolean, para_aprovar)
        where id = $1 returning id`,
-      [Number(req.params.id) || 0, d.titulo, d.texto, d.foto || null, req.body.tirar_foto === true && !d.foto]);
+      [Number(req.params.id) || 0, d.titulo, d.texto, d.foto || null, req.body.tirar_foto === true && !d.foto,
+        podePublicar(req.usuario) ? null : req.body.aprovar !== false]);
     if (!p) throw new Erro(404, 'Publicação não encontrada.');
     res.json({ id: p.id });
   });
 
-  app.post('/api/publicacoes/:id/no-site', comunicacao, async (req, res) => {
+  app.post('/api/publicacoes/:id/no-site', publica, async (req, res) => {
     const [p] = await q(
-      `update site_publicacoes set publicada_em = case when $2::boolean then coalesce(publicada_em, now()) end, atualizado_em = now()
+      `update site_publicacoes set publicada_em = case when $2::boolean then coalesce(publicada_em, now()) end, atualizado_em = now(),
+         para_aprovar = case when $2::boolean then false else para_aprovar end
        where id = $1 returning id, publicada_em`,
       [Number(req.params.id) || 0, req.body?.ativo === true]);
     if (!p) throw new Erro(404, 'Publicação não encontrada.');
     res.json(p);
   });
 
-  app.delete('/api/publicacoes/:id', comunicacao, async (req, res) => {
+  app.delete('/api/publicacoes/:id', escreve, async (req, res) => {
+    await soRascunho(req, Number(req.params.id) || 0);
     const [p] = await q('delete from site_publicacoes where id = $1 returning id', [Number(req.params.id) || 0]);
     if (!p) throw new Erro(404, 'Publicação não encontrada.');
     res.json({ ok: true });
   });
 
-  app.post('/api/publicacoes/instagram', comunicacao, async (req, res) => {
+  app.post('/api/publicacoes/instagram', publica, async (req, res) => {
     if (!instagramLigado()) throw new Erro(422, 'O Instagram ainda não foi ligado a este portal.');
     const r = await sincronizarInstagram();
     if (r.erro) throw new Erro(502, r.erro);

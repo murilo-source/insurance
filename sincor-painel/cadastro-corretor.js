@@ -440,7 +440,7 @@ export function ligarCadastro(app, { membro, arquivo, limite, anotar, ativos, se
       pacote: Boolean(c.pacote_hash), pacote_hash: c.pacote_hash, levado_por: c.levado_por, demanda: d ? { id: d.id, numero: d.numero } : null,
       pendencia: c.pendencia ? { texto: c.pendencia, slots: json(c.pendencia_slots, []), em: c.pendencia_em, resolvida_em: c.pendencia_resolvida_em, aberta: pendenciaAberta(c) } : null,
       aprovacao: { favoravel: d?.parecer === 'favoravel' && d?.situacao === 'concluida', avisada_em: c.aprovacao_avisada_em },
-      emails: { editar: req.usuario?.papel === 'admin' || Boolean(req.usuario?.comunicacao), ligado: emailLigado(), pendencia_ativo: await emailAtivo('pendencia'), aprovado_ativo: await emailAtivo('aprovado'), lembrete_ativo: await emailAtivo('lembrete'), enviados: await emailsDe(c.id) },
+      emails: { editar: req.usuario?.acessos?.comunicacao === 'completo', ligado: emailLigado(), pendencia_ativo: await emailAtivo('pendencia'), aprovado_ativo: await emailAtivo('aprovado'), lembrete_ativo: await emailAtivo('lembrete'), enviados: await emailsDe(c.id) },
       documentos: await documentosDe(c),
       modelos_provisorios: { proposta: !MODELOS_OFICIAIS.proposta, vida: !MODELOS_OFICIAIS.vida },
       autentique: {

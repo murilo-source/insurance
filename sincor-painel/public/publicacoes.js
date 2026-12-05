@@ -42,12 +42,18 @@ function cartaoInstagram(i) {
 }
 
 export async function telaPublicacoes(tela) {
-  const { itens, instagram, no_site: noSite, site } = await api('/api/publicacoes');
+  const { itens, instagram, no_site: noSite, site, pode_publicar: publica } = await api('/api/publicacoes');
   const publicadas = itens.filter((p) => p.publicada_em);
+  const esperando = itens.filter((p) => !p.publicada_em && p.para_aprovar).length;
+  // Editor: escreve e manda para aprovação; o que já está no site é de quem publica.
+  const mexe = (p) => publica || !p.publicada_em;
+  const situacao = (p) => (p.publicada_em ? [aparecem.has(p.id) ? 'verde' : '', aparecem.has(p.id) ? 'No site' : 'Publicada, fora das mais recentes']
+    : p.para_aprovar ? ['ouro', 'Aguardando aprovação'] : ['', 'Rascunho']);
   const aparecem = new Set(publicadas.slice(0, noSite).map((p) => p.id));
   tela.innerHTML = `
     <h1>Publicações do site</h1>
-    <p class="suave">O que for publicado aqui aparece no site do sindicato, para qualquer visitante. Aparecem as ${noSite} mais recentes.${site ? ` <a href="${esc(site)}" target="_blank" rel="noopener">Abrir o site</a>` : ''}</p>
+    <p class="suave">Aparecem no site as ${noSite} mais recentes.${site ? ` <a href="${esc(site)}" target="_blank" rel="noopener">Abrir o site</a>` : ''}</p>
+    ${publica && esperando ? `<div class="aviso atencao">${esperando === 1 ? '1 publicação aguarda' : `${esperando} publicações aguardam`} aprovação.</div>` : ''}
     <form class="cartao" id="f-publicacao" novalidate>
       <h2 id="titulo-form">Nova publicação</h2>
       <label>Título <input type="text" name="titulo" maxlength="140" required></label>
@@ -60,7 +66,7 @@ export async function telaPublicacoes(tela) {
       </div>
       <div class="aviso erro aviso-form" hidden></div>
       <div class="linha">
-        <button class="botao" type="submit" data-publicar="1">Publicar no site</button>
+        ${publica ? '<button class="botao" type="submit" data-publicar="1">Publicar no site</button>' : '<button class="botao" type="submit" data-aprovar="1" id="aprovar">Enviar para aprovação</button>'}
         <button class="botao claro" type="submit" data-publicar="" id="rascunho">Salvar rascunho</button>
         <button class="botao claro" type="button" id="cancelar" hidden>Cancelar edição</button>
       </div>
@@ -70,19 +76,19 @@ export async function telaPublicacoes(tela) {
         <div class="linha" style="align-items:flex-start">
           ${p.foto ? `<img src="${esc(p.foto)}" alt="" style="width:96px;height:96px;object-fit:cover;border-radius:12px">` : ''}
           <div style="flex:1;min-width:0">
-            <span class="selo ${p.publicada_em ? 'verde' : 'ouro'}">${p.publicada_em ? (aparecem.has(p.id) ? 'No site' : 'Publicada, fora das mais recentes') : 'Rascunho'}</span>
+            <span class="selo ${situacao(p)[0]}">${situacao(p)[1]}</span>
             <h3 style="margin:8px 0 4px;overflow-wrap:anywhere">${esc(p.titulo)}</h3>
             <div class="pequeno suave">${p.publicada_em ? `Publicada em ${quando(p.publicada_em)}` : 'Ainda não publicada'} · ${esc(p.autor_nome)}</div>
           </div>
         </div>
         <p class="pequeno" style="white-space:pre-line;overflow-wrap:anywhere">${esc(p.texto.length > 220 ? `${p.texto.slice(0, 220)}…` : p.texto)}</p>
-        <div class="linha">
+        ${mexe(p) ? `<div class="linha">
           <button type="button" class="botao claro mini" data-editar="${p.id}">Editar</button>
-          <button type="button" class="botao claro mini" data-no-site="${p.id}" data-ativo="${p.publicada_em ? '' : '1'}">${p.publicada_em ? 'Tirar do site' : 'Publicar no site'}</button>
+          ${publica ? `<button type="button" class="botao ${p.para_aprovar && !p.publicada_em ? '' : 'claro'} mini" data-no-site="${p.id}" data-ativo="${p.publicada_em ? '' : '1'}">${p.publicada_em ? 'Tirar do site' : 'Publicar no site'}</button>` : ''}
           <button type="button" class="botao perigo mini" data-excluir="${p.id}">Excluir</button>
-        </div>
+        </div>` : ''}
       </article>`).join('') : '<p class="suave">Nenhuma publicação ainda.</p>'}
-    ${cartaoInstagram(instagram)}`;
+    ${publica ? cartaoInstagram(instagram) : ''}`;
 
   const form = $('#f-publicacao');
   const aviso = form.querySelector('.aviso-form');
@@ -116,11 +122,12 @@ export async function telaPublicacoes(tela) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     avisar('');
-    const publicar = Boolean(e.submitter?.dataset.publicar);
+    const publicar = publica && Boolean(e.submitter?.dataset.publicar);
+    const aprovar = Boolean(e.submitter?.dataset.aprovar);
     const botoes = form.querySelectorAll('button');
     botoes.forEach((b) => { b.disabled = true; });
     try {
-      const corpo = { titulo: form.titulo.value, texto: form.texto.value, foto: fotoNova, tirar_foto: tirar, publicar };
+      const corpo = { titulo: form.titulo.value, texto: form.texto.value, foto: fotoNova, tirar_foto: tirar, publicar, aprovar };
       if (editando) {
         await api(`/api/publicacoes/${editando.id}`, { method: 'PUT', body: corpo });
         // Rascunho aberto para editar: o botão de publicar salva e põe no ar.
@@ -139,7 +146,8 @@ export async function telaPublicacoes(tela) {
     form.titulo.value = editando.titulo; form.texto.value = editando.texto; $('#foto').value = '';
     $('#titulo-form').textContent = 'Editar publicação';
     // Quem está no ar continua no ar: aqui só se salva. Tirar do site é no botão do cartão.
-    form.querySelector('[data-publicar="1"]').hidden = Boolean(editando.publicada_em);
+    const principal = form.querySelector('[data-publicar="1"], [data-aprovar="1"]');
+    if (principal) principal.hidden = Boolean(editando.publicada_em);
     $('#rascunho').textContent = editando.publicada_em ? 'Salvar alterações' : 'Salvar rascunho';
     $('#cancelar').hidden = false;
     avisar('');

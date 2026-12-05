@@ -1,6 +1,7 @@
 // Telas do Comitê de Ética. O servidor decide o que cada membro vê; aqui só se mostra.
 import { api, esc, $, fmtHora, fmtTel, fmtDoc, fmtContato, dadosForm } from '/comum.js';
 import { abrirVisor, podeAbrir } from '/visor.js';
+import { janelaLink } from '/membros.js';
 
 let ui; // { tela, abrirJanela, aoEnviar, janela, cartaoAvisos }
 
@@ -1017,58 +1018,44 @@ export async function telaAta(id) {
 }
 
 // ---------- Membros ----------
-export async function telaMembros(aoMudar) {
-  const [d, s] = await Promise.all([api('/api/comite/membros'), estadoSede(true)]);
+// No Comitê a composição é só para consulta; quem cuida dela faz isso em Membros e acessos (gestao).
+export async function telaMembros(aoMudar, { gestao = false } = {}) {
+  const d = await api('/api/comite/membros');
+  const gerir = gestao && d.pode_gerir;
   const ativos = d.membros.filter((m) => m.ativo);
   const inativos = d.membros.filter((m) => !m.ativo);
   const semAcesso = ativos.filter((m) => !m.acesso).length;
   const dirigenteSemAcesso = ativos.some((m) => ['presidente', 'secretario'].includes(m.funcao) && !m.acesso);
-  const linha = (m) => `<li><span><b>${esc(m.nome)}</b>${m.eu ? ' <span class="selo">você</span>' : ''}${m.apoio ? ' <span class="selo azul">Apoio</span>' : ''}${m.ativo && !m.acesso ? ' <span class="selo ouro">Sem acesso</span>' : ''}<br>
+  const linha = (m) => `<li><span><b>${esc(m.nome)}</b>${m.eu ? ' <span class="selo">você</span>' : ''}${m.apoio ? ' <span class="selo azul">Apoio</span>' : ''}${gerir && m.ativo && !m.acesso ? ' <span class="selo ouro">Sem acesso</span>' : ''}<br>
     <span class="pequeno suave">${esc([m.funcao_nome, m.email || m.contato_email, m.telefone && fmtTel(m.telefone)].filter(Boolean).join(' · '))}</span></span>
-    ${d.pode_gerir ? `<span class="linha">${m.ativo && !m.acesso ? `<button type="button" class="botao mini" data-acesso="${m.id}">Liberar acesso</button>` : ''}
+    ${gerir ? `<span class="linha">${m.ativo && !m.acesso ? `<button type="button" class="botao mini" data-acesso="${m.id}">Liberar acesso</button>` : ''}
       <button type="button" class="botao claro mini" data-contato="${m.id}">Contato</button>
       ${d.pode_apoio && m.ativo ? `<button type="button" class="botao claro mini" data-apoio="${m.id}" data-tem="${m.apoio}">${m.apoio ? 'Retirar apoio' : 'Dar apoio'}</button>` : ''}
       ${m.eu ? '' : `<button type="button" class="botao claro mini" data-editar="${m.id}">Mudar função</button>
       <button type="button" class="botao claro mini" data-ligar="${m.id}" data-ativo="${m.ativo}">${m.ativo ? 'Desligar' : 'Reativar'}</button>`}</span>` : ''}</li>`;
   const campoPleno = '<label class="marcar" id="campo-pleno" hidden><input type="checkbox" name="pleno"> É corretor habilitado em todos os ramos (art. 8º, parágrafo único)</label>';
   ui.tela.innerHTML = `
-    <h1>Membros do Comitê</h1>
-    <p class="suave">Seis efetivos (Presidente, Vice, Secretário e três conselheiros) e seis suplentes.${d.pode_gerir && semAcesso ? ` ${plural(semAcesso, 'membro ainda não entra', 'membros ainda não entram')} no portal.` : ''}</p>
-    ${d.montando && dirigenteSemAcesso ? '<div class="aviso atencao">Libere o Presidente e o Secretário por último: depois que um deles tiver acesso, só o Comitê cuida dos membros.</div>' : ''}
+    <div class="linha entre"><h1>${gestao ? 'Comitê de Ética' : 'Membros do Comitê'}</h1>${!gestao && d.pode_gerir ? '<a class="botao claro" href="#/membros-comite">Gerir em Membros e acessos</a>' : ''}</div>
+    <p class="suave">Seis efetivos e seis suplentes.${gerir && semAcesso ? ` ${plural(semAcesso, 'membro ainda não entra', 'membros ainda não entram')} no portal.` : ''}</p>
+    ${gerir && d.montando && dirigenteSemAcesso ? '<div class="aviso atencao">Libere o Presidente e o Secretário por último: depois que um deles tiver acesso, só o Comitê cuida dos membros.</div>' : ''}
     ${ativos.length ? `<ul class="lista-simples cartao">${ativos.map(linha).join('')}</ul>` : vazio('Nenhum membro ativo.')}
     ${inativos.length ? `<h2>Desligados</h2><ul class="lista-simples cartao">${inativos.map(linha).join('')}</ul>` : ''}
-    ${d.pode_gerir ? `<details class="cartao" id="outro-membro"><summary><b>Incluir outra pessoa</b></summary><form id="f-membro" style="margin-top:12px">
+    ${gerir ? `<details class="cartao" id="outro-membro"><summary><b>Incluir outra pessoa</b></summary><form id="f-membro" style="margin-top:12px">
       <div class="grade">
         <label>Nome <input type="text" name="nome" required maxlength="120"></label>
         <label>Função <select name="funcao" required><option value="">Escolha</option>${opcoes(Object.entries(d.funcoes))}</select></label>
         <label>E-mail <span class="opcional">(libera o acesso)</span><input type="email" name="email" maxlength="160"></label>
-        <label>Senha provisória <input type="text" name="senha" minlength="8" autocomplete="off"></label>
       </div>${campoPleno}
-      <div class="aviso erro aviso-form" hidden></div><button class="botao" type="submit">Incluir</button></form></details>` : ''}
-    ${s.pode_gerir ? cartaoSede(s) : ''}`;
+      <div class="aviso erro aviso-form" hidden></div><button class="botao" type="submit">Incluir</button></form></details>` : ''}`;
+  if (!gerir) return;
   const depois = async () => { await aoMudar(); };
-  ligar('[data-sede-ligar]', (b) => {
-    const ativo = b.dataset.sedeLigar === '1';
-    formulario(ativo ? 'Documentos só na sede' : 'Liberar os documentos fora da sede', ativo
-      ? '<p>Peças, atas, notificações e documentos de filiação passam a abrir só nos computadores autorizados, no leitor do portal, com marca d\'água e sem baixar nem imprimir.</p>'
-      : '<p>Os documentos voltam a abrir em qualquer aparelho dos membros e podem ser baixados. Fica registrado.</p>',
-    'Confirmar', async () => { await api('/api/comite/sede', { body: { ativo } }); await depois(); }, { perigo: !ativo });
-  });
-  ligar('[data-sede-autorizar]', () => {
-    formulario('Autorizar este computador', `<label>Nome do computador <input type="text" name="nome" required minlength="3" maxlength="60" placeholder="Ex.: Sala do Comitê"></label>
-      <p class="pequeno suave">Vale para este navegador, neste computador. Faça isso na sede.</p>`,
-    'Autorizar', async (v) => { await api('/api/comite/sede/autorizar', { body: v }); await depois(); });
-  });
-  ligar('[data-sede-revogar]', (b) => {
-    formulario('Retirar a autorização', `<p>${esc(b.dataset.nome)} deixa de abrir os documentos do Comitê.</p>`,
-      'Retirar', async () => { await api(`/api/comite/sede/aparelhos/${b.dataset.sedeRevogar}/revogar`, { method: 'POST' }); await depois(); }, { perigo: true });
-  });
   const form = $('#f-membro');
   if (form) {
     form.funcao.addEventListener('change', () => { $('#campo-pleno').hidden = form.funcao.value !== 'presidente'; });
     ui.aoEnviar(form, async (v) => {
-      await api('/api/comite/membros', { body: v });
+      const r = await api('/api/comite/membros', { body: v });
       await depois();
+      if (r.link) janelaLink(ui, r.link, v.nome);
     });
   }
   const doBotao = (b, chave) => d.membros.find((x) => String(x.id) === b.dataset[chave]);
@@ -1076,9 +1063,12 @@ export async function telaMembros(aoMudar) {
     const m = doBotao(b, 'acesso');
     formulario(`Liberar acesso de ${m.nome}`, `
       <label>E-mail <input type="email" name="email" required maxlength="160" autocomplete="off"></label>
-      <label>Senha provisória (mínimo 8 caracteres) <input type="text" name="senha" minlength="8" autocomplete="off"></label>
-      <p class="pequeno suave">A pessoa cria a própria senha no primeiro acesso. Se o e-mail já tem usuário no portal, a senha provisória não é usada, e a pessoa troca a atual no próximo acesso.</p>`,
-    'Liberar acesso', async (v) => { await api(`/api/comite/membros/${m.id}/acesso`, { body: v }); await depois(); });
+      <p class="pequeno suave">Sai um link para a pessoa criar a própria senha. Se o e-mail já tem usuário no portal, o Comitê entra no acesso que ela já tem.</p>`,
+    'Liberar acesso', async (v) => {
+      const r = await api(`/api/comite/membros/${m.id}/acesso`, { body: v });
+      await depois();
+      if (r.link) janelaLink(ui, r.link, m.nome);
+    });
   });
   ligar('[data-contato]', (b) => {
     const m = doBotao(b, 'contato');
@@ -1121,12 +1111,30 @@ function cartaoSede(s) {
 
 // ---------- Arquivo geral ----------
 export async function telaDocumentos() {
-  const d = await api('/api/comite/arquivo');
+  const [d, s] = await Promise.all([api('/api/comite/arquivo'), estadoSede(true)]);
   ui.tela.innerHTML = `
     <h1>Documentos</h1>
     <p class="suave">Regimento, ofícios, modelos e o que for do Comitê. <b>Todos os membros veem.</b> Peça de um caso vai dentro do processo, da demanda ou da ata.</p>
-    ${blocoDocumentos(d.documentos, d.pode_anexar, 'Enviar documento', { geral: true })}`;
+    ${blocoDocumentos(d.documentos, d.pode_anexar, 'Enviar documento', { geral: true })}
+    ${s.pode_gerir ? cartaoSede(s) : ''}`;
   ligarEnvio('geral=1', telaDocumentos);
+  const depois = telaDocumentos;
+  ligar('[data-sede-ligar]', (b) => {
+    const ativo = b.dataset.sedeLigar === '1';
+    formulario(ativo ? 'Documentos só na sede' : 'Liberar os documentos fora da sede', ativo
+      ? '<p>Peças, atas, notificações e documentos de filiação passam a abrir só nos computadores autorizados, no leitor do portal, com marca d\'água e sem baixar nem imprimir.</p>'
+      : '<p>Os documentos voltam a abrir em qualquer aparelho dos membros e podem ser baixados. Fica registrado.</p>',
+    'Confirmar', async () => { await api('/api/comite/sede', { body: { ativo } }); await depois(); }, { perigo: !ativo });
+  });
+  ligar('[data-sede-autorizar]', () => {
+    formulario('Autorizar este computador', `<label>Nome do computador <input type="text" name="nome" required minlength="3" maxlength="60" placeholder="Ex.: Sala do Comitê"></label>
+      <p class="pequeno suave">Vale para este navegador, neste computador. Faça isso na sede.</p>`,
+    'Autorizar', async (v) => { await api('/api/comite/sede/autorizar', { body: v }); await depois(); });
+  });
+  ligar('[data-sede-revogar]', (b) => {
+    formulario('Retirar a autorização', `<p>${esc(b.dataset.nome)} deixa de abrir os documentos do Comitê.</p>`,
+      'Retirar', async () => { await api(`/api/comite/sede/aparelhos/${b.dataset.sedeRevogar}/revogar`, { method: 'POST' }); await depois(); }, { perigo: true });
+  });
   ligar('[data-retirar-doc]', (b) => formulario('Retirar do arquivo', '<p>O documento sai do arquivo geral. A retirada fica registrada.</p>', 'Retirar', async () => {
     await api(`/api/comite/arquivo/${b.dataset.retirarDoc}`, { method: 'DELETE' });
     await telaDocumentos();

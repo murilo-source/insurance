@@ -1,0 +1,150 @@
+// Apresentação completa do painel: sobe o portal em memória e fotografa portal, Membros e acessos,
+// Publicações, Ajuda e Suporte com pessoas fictícias. O chamado é aberto pela tela, com a foto automática.
+// Nada é enviado e o banco de verdade não é tocado.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const raiz = fileURLToPath(new URL('../../..', import.meta.url)).replace(/\/$/, '');
+const aqui = fileURLToPath(new URL('.', import.meta.url));
+const PORTA = 3004;
+const CDP = 9336;
+const base = `http://127.0.0.1:${PORTA}`;
+const SENHA = 'senha-so-desta-captura';
+Object.assign(process.env, {
+  DADOS: 'memoria', ADMIN_EMAIL: 'admin@exemplo.test', ADMIN_SENHA: SENHA, PORT: String(PORTA),
+  EMAIL_AUTOMATICO: '0', WHATS_AUTOMATICO: '0', GOOGLE_AGENDA_URL: '', GOOGLE_AGENDA_CHAVE: '',
+});
+process.chdir(raiz);
+const { subir } = await import(`${raiz}/server.js`);
+const { q } = await import(`${raiz}/db.js`);
+const servidor = await subir(PORTA);
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let aparelho = 0;
+async function chamar(cookie, caminho, body, method) {
+  const r = await fetch(base + caminho, {
+    method: method || (body ? 'POST' : 'GET'),
+    headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}), 'X-Forwarded-For': `10.1.0.${++aparelho % 250}` },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`${caminho}: ${j.erro || r.status}`);
+  const set = r.headers.get('set-cookie');
+  return set?.startsWith('sessao=') ? { ...j, cookie: set.split(';')[0] } : j;
+}
+
+// ---------- Pessoas fictícias ----------
+const c = { adm: (await chamar(null, '/api/login', { email: 'admin@exemplo.test', senha: SENHA })).cookie };
+await q("update usuarios set nome = 'Marina Alves' where email = 'admin@exemplo.test'");
+const ids = {};
+async function pessoa(k, nome, vinculo, acessos, extra = {}) {
+  const r = await chamar(c.adm, '/api/membros/pessoas', { nome, email: `${k}@exemplo.test`, vinculo, ...extra });
+  const token = r.link.split('#/convite/')[1];
+  c[k] = (await chamar(null, `/api/acesso/convite/${token}`, { senha: SENHA, termo: vinculo === 'terceiro' })).cookie;
+  for (const [modulo, perfil] of acessos) await chamar(c.adm, `/api/membros/pessoas/${r.id}/acessos/${modulo}`, { perfil }, 'PUT');
+  ids[k] = r.id;
+}
+const daqui = (dias) => new Date(Date.now() + dias * 864e5).toISOString().slice(0, 10);
+await pessoa('rita', 'Rita Albuquerque', 'funcionario', [['eventos', 'organizador']]);
+await pessoa('joana', 'Joana Teles', 'funcionario', [['eventos', 'portaria']]);
+await pessoa('pedro', 'Pedro Lacerda', 'diretoria', [['eventos', 'financeiro']]);
+await pessoa('lucia', 'Lúcia Fontes Rocha', 'funcionario', [['comunicacao', 'publicador'], ['eventos', 'organizador']]);
+await pessoa('caio', 'Caio Menezes', 'terceiro', [['comunicacao', 'editor']], { organizacao: 'Agência Ponto Criativo', valido_ate: daqui(120) });
+await pessoa('bruno', 'Bruno Carvalho', 'voluntario', [['eventos', 'portaria']]);
+// Convite ainda não usado, para a lista mostrar quem não entrou.
+await chamar(c.adm, '/api/membros/pessoas', { nome: 'Eduarda Teles', email: 'eduarda@exemplo.test', vinculo: 'funcionario' });
+
+// ---------- Um evento, para a portaria ter o que abrir ----------
+await chamar(c.adm, '/api/eventos', { nome: 'Encontro de Corretores 2026', quando: `${daqui(5)}T08:30`, tipo: 'aberto', local: 'Auditório do Sincor-GO, Goiânia', carga_horaria: '3', vagas: 120 });
+
+// ---------- Publicações: uma no site, uma esperando aprovação ----------
+const pub = await chamar(c.lucia, '/api/publicacoes', { titulo: 'Sincor-GO abre as inscrições do Encontro de Corretores', texto: 'Uma manhã para falar de mercado, vendas e do que vem em 2027. Vagas limitadas.', publicar: true });
+await chamar(c.caio, '/api/publicacoes', { titulo: 'Dicas para renovar o seguro do carro sem susto', texto: 'Antes de renovar, confira as coberturas, o bônus e os dados do condutor. O corretor ajuda a comparar.', aprovar: true });
+await chamar(c.caio, '/api/publicacoes', { titulo: 'Cinco perguntas sobre seguro de vida', texto: 'Rascunho em revisão pela agência.', aprovar: false });
+void pub;
+
+// ---------- Chamados de suporte ----------
+const ctx = (rota, titulo, janela = '390 × 844') => ({
+  rota, titulo, portal: { versao: '0.15.0' }, navegador: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
+  tela: { janela, densidade: 3, toque: true, app: true }, horario: new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
+  erros_recentes: [], falhas_de_rede: [], trilha_de_telas: [{ quando: '09:58:10', rota: '#/eventos' }, { quando: '10:02:31', rota }],
+});
+const duvida = await chamar(c.caio, '/api/suporte/chamados', { titulo: 'Onde coloco a imagem da publicação?', descricao: 'Escrevi o texto da semana e não achei o campo da foto.', tipo: 'duvida', prioridade: 'normal', contexto: ctx('#/publicacoes', 'Publicações do site', '1440 × 900') });
+await chamar(c.adm, `/api/suporte/chamados/${duvida.id}/mensagens`, { texto: 'Logo abaixo do texto fica o campo Foto. Toque nele e escolha a imagem.' });
+await chamar(c.adm, `/api/suporte/chamados/${duvida.id}`, { status: 'resolvido', texto: 'Respondido. Se precisar, escreva aqui de novo.' }, 'PATCH');
+const ideia = await chamar(c.rita, '/api/suporte/chamados', { titulo: 'Sugestão: filtrar inscritos por cidade', descricao: 'Ajudaria a montar a lista dos corretores do interior.', tipo: 'melhoria', prioridade: 'baixa', contexto: ctx('#/evento/1', 'Encontro de Corretores 2026', '1440 × 900') });
+await chamar(c.adm, `/api/suporte/chamados/${ideia.id}`, { status: 'em_andamento', responsavel_id: (await q("select id from usuarios where email = 'admin@exemplo.test'"))[0].id }, 'PATCH');
+const acesso = await chamar(c.pedro, '/api/suporte/chamados', { titulo: 'Não acho a prestação de contas do evento', descricao: 'Entrei em Eventos e não vi o botão do PDF.', tipo: 'acesso', prioridade: 'alta', contexto: ctx('#/evento/1', 'Encontro de Corretores 2026') });
+await chamar(c.adm, `/api/suporte/chamados/${acesso.id}/mensagens`, { texto: 'Fica na aba Custos e patrocínio, no fim da página. Consegue ver por lá?' });
+await chamar(c.adm, `/api/suporte/chamados/${acesso.id}`, { status: 'aguardando' }, 'PATCH');
+console.log('dados prontos');
+
+// ---------- Chrome ----------
+fs.mkdirSync(`${aqui}telas`, { recursive: true });
+fs.mkdirSync(`${aqui}img`, { recursive: true });
+const perfil = fs.mkdtempSync(`${aqui}chrome-`);
+const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--disable-gpu', '--hide-scrollbars', `--remote-debugging-port=${CDP}`, `--user-data-dir=${perfil}`, 'about:blank'], { stdio: 'ignore' });
+try {
+  let alvo;
+  for (let i = 0; i < 60 && !alvo; i++) { alvo = await fetch(`http://127.0.0.1:${CDP}/json/list`).then((r) => r.json()).then((l) => l.find((x) => x.type === 'page')).catch(() => null); await esperar(250); }
+  const ws = new WebSocket(alvo.webSocketDebuggerUrl);
+  await new Promise((r) => { ws.onopen = r; });
+  let seq = 0; const pendentes = new Map();
+  ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) { pendentes.get(d.id)(d); pendentes.delete(d.id); } };
+  const cdp = (method, params = {}) => new Promise((r, f) => { const id = ++seq; pendentes.set(id, (d) => (d.error ? f(new Error(`${method}: ${d.error.message}`)) : r(d.result))); ws.send(JSON.stringify({ id, method, params })); });
+  const js = async (expression) => { const r = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(`${r.exceptionDetails.exception?.description} em ${expression}`); return r.result.value; };
+  await cdp('Runtime.enable'); await cdp('Network.enable'); await cdp('Page.enable');
+  const como = async (k) => { await cdp('Network.clearBrowserCookies'); await cdp('Network.setCookie', { name: 'sessao', value: c[k].split('=')[1], url: base }); };
+  const tela = (modo) => cdp('Emulation.setDeviceMetricsOverride', modo === 'celular' ? { width: 390, height: 844, deviceScaleFactor: 3, mobile: true } : { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+  const limpar = () => js(`document.querySelector('#versao')?.remove(); document.querySelector('#avisos-aparelho')?.remove(); document.fonts.ready.then(() => true)`);
+  const abrir = async (rota, ms = 2600) => { await cdp('Page.navigate', { url: 'about:blank' }); await cdp('Page.navigate', { url: `${base}/admin#/${rota}` }); await esperar(ms); await limpar(); };
+  const foto = async (nome) => {
+    await limpar(); await esperar(300);
+    const s = await cdp('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(`${aqui}telas/${nome}.png`, Buffer.from(s.data, 'base64'));
+    console.log('foto', nome);
+  };
+  const rolar = (seletor, folga = 20) => js(`(() => { const e = document.querySelector(${JSON.stringify(seletor)}); if (!e) throw new Error('sem ' + ${JSON.stringify(seletor)}); scrollTo(0, e.getBoundingClientRect().top + scrollY - ${folga}); })()`);
+
+  // Computador: o administrador.
+  await tela('computador');
+  await como('adm');
+  await abrir('portal', 3200); await foto('portal');
+  await abrir('membros'); await foto('membros');
+  await abrir(`membro/${ids.caio}`); await foto('ficha');
+  await abrir('membros-registro'); await foto('registro');
+  await abrir('ajuda'); await foto('ajuda');
+  await como('lucia');
+  await abrir('publicacoes'); await foto('publicacoes');
+
+  // Celular: a portaria abre um chamado pela tela, com a foto automática.
+  await tela('celular');
+  await como('joana');
+  await abrir('portal', 3200); await foto('m-portal');
+  await abrir('ajuda'); await foto('m-ajuda');
+  await abrir('eventos');
+  await js(`document.querySelector('.suporte-flutuante').click()`); await esperar(5500);
+  await js(`(() => { const f = document.querySelector('#sup-form'); f.titulo.value = 'A câmera da portaria não liga'; f.descricao.value = 'Toquei em Ligar câmera e a tela ficou preta. O evento começa às 8h30.'; f.querySelector('input[value=urgente]').checked = true; })()`);
+  await esperar(400); await foto('m-chamado-novo');
+  await js(`document.querySelector('.janela-suporte .dentro').scrollTo(0, 9999); document.querySelector('.janela-suporte').scrollTo(0, 9999)`); await esperar(500); await foto('m-chamado-foto');
+  await js(`document.querySelector('#sup-form').requestSubmit()`); await esperar(3000); await foto('m-chamado-ok');
+  const [urgente] = await q("select id from suporte_chamados where titulo like 'A câmera%'");
+  await chamar(c.adm, `/api/suporte/chamados/${urgente.id}/mensagens`, { texto: 'Recebido. Enquanto isso, use a busca por nome ou CPF na portaria. Já estou olhando a câmera.' });
+  await chamar(c.adm, `/api/suporte/chamados/${urgente.id}`, { status: 'em_andamento' }, 'PATCH');
+  await abrir(`chamado/${urgente.id}`); await rolar('.historico-chamado', 120); await foto('m-meu-chamado');
+  await como('caio');
+  await abrir('publicacoes'); await foto('m-publicacao');
+
+  // Computador: a fila de quem atende.
+  await tela('computador');
+  await como('adm');
+  await abrir('suporte'); await foto('fila');
+  await abrir(`chamado/${urgente.id}`); await foto('chamado');
+  ws.close();
+} finally {
+  chrome.kill(); servidor.close();
+  await esperar(800);
+  fs.rmSync(perfil, { recursive: true, force: true });
+  process.exit(0);
+}

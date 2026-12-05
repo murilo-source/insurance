@@ -44,7 +44,8 @@ export function lerValor(v) {
   return Math.round(n * 100) / 100;
 }
 
-export function rotasDoEvento(app, { admin, equipe, eventoPorId, conviteDe, limite }) {
+// admin: gestor ou organizador; financas: gestor ou financeiro do evento.
+export function rotasDoEvento(app, { admin, financas = admin, equipe, eventoPorId, conviteDe, limite }) {
   app.get('/api/eventos/:id/programacao', equipe, async (req, res) => {
     const ev = await eventoPorId(req.params.id);
     const itens = await programacaoDe(ev.id);
@@ -115,8 +116,8 @@ export function rotasDoEvento(app, { admin, equipe, eventoPorId, conviteDe, limi
       custo_por_presente: ev.presentes && custos ? Math.round((custos / ev.presentes) * 100) / 100 : null,
     };
   };
-  app.get('/api/eventos/:id/financeiro', admin, async (req, res) => res.json(await financeiroDe(await eventoPorId(req.params.id))));
-  app.post('/api/eventos/:id/financeiro', admin, async (req, res) => {
+  app.get('/api/eventos/:id/financeiro', financas, async (req, res) => res.json(await financeiroDe(await eventoPorId(req.params.id))));
+  app.post('/api/eventos/:id/financeiro', financas, async (req, res) => {
     const ev = await eventoPorId(req.params.id);
     const tipo = req.body?.tipo;
     if (!['custo', 'patrocinio'].includes(tipo)) throw new Erro(422, 'Escolha custo ou patrocínio.');
@@ -126,7 +127,7 @@ export function rotasDoEvento(app, { admin, equipe, eventoPorId, conviteDe, limi
       [ev.id, tipo, descricao, lerValor(req.body?.valor), req.usuario.nome]);
     res.json(await financeiroDe(ev));
   });
-  app.delete('/api/financeiro/:id', admin, async (req, res) => {
+  app.delete('/api/financeiro/:id', financas, async (req, res) => {
     const [l] = await q('delete from lancamentos where id = $1 returning evento_id', [Number(req.params.id) || 0]);
     if (!l) throw new Erro(404, 'Lançamento não encontrado.');
     res.json(await financeiroDe(await eventoPorId(l.evento_id)));

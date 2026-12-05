@@ -11,12 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { iniciar, q, tx } from './db.js';
 
 // Na ordem em que podem ser recriadas (quem é referenciado vem antes). Sessões ficam de fora.
-const TABELAS = ['config', 'usuarios', 'associados', 'parceiros', 'eventos', 'participacoes', 'transferencias', 'sorteios',
+const TABELAS = ['config', 'usuarios', 'acessos', 'acessos_registro', 'associados', 'parceiros', 'eventos', 'participacoes', 'transferencias', 'sorteios',
   'votacoes', 'vot_categorias', 'vot_candidatos', 'vot_eleitores', 'vot_cedulas', 'vot_votos', 'vot_contestacoes',
   'push_assinaturas', 'emails', 'materiais', 'whats', 'avisos_enviados',
   'palestras', 'avaliacoes', 'lancamentos', 'visitas', 'exclusoes',
   'comite_membros', 'comite_processos', 'comite_demandas', 'comite_reunioes', 'comite_presencas', 'comite_atas', 'comite_signatarios',
-  'comite_atos', 'comite_demanda_votos', 'comite_prazos', 'comite_impedimentos', 'comite_convocados', 'comite_pecas', 'comite_documentos', 'comite_cadastros', 'comite_cadastro_arquivos', 'comite_cadastro_emails', 'cadastro_comunicacao', 'comite_registro', 'site_publicacoes'];
+  'comite_atos', 'comite_demanda_votos', 'comite_prazos', 'comite_impedimentos', 'comite_convocados', 'comite_pecas', 'comite_documentos', 'comite_cadastros', 'comite_cadastro_arquivos', 'comite_cadastro_emails', 'cadastro_comunicacao', 'comite_registro', 'site_publicacoes',
+  'suporte_chamados', 'suporte_eventos', 'suporte_anexos'];
 
 export async function exportar() {
   const tabelas = {};

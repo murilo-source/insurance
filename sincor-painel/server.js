@@ -19,6 +19,8 @@ import { rotasVisitas } from './visitas.js';
 import { rotasExclusao } from './exclusoes.js';
 import { rotasPosEvento } from './pos-evento.js';
 import { rotasComite, comiteDoUsuario, semearComite } from './comite.js';
+import { rotasSuporte } from './suporte.js';
+import { rotasMembros, concederPadrao, termoPendente, hojeLocal, anotarAcesso } from './membros.js';
 import { hashSenha, senhaConfere } from './senhas.js';
 import { chavesAvisos, guardarAssinatura, avisarUsuario, avisarAdministradores, avisarParticipantes, avisarParticipacao } from './avisos.js';
 import { Erro, soDigitos, cpfValido, cnpjValido, mascararCpf, validarPessoa, texto, celulaCsv } from './validar.js';
@@ -116,47 +118,67 @@ function cookie(req, nome) {
   const m = (req.headers.cookie || '').match(new RegExp(`(?:^|; )${nome}=([^;]+)`));
   return m ? decodeURIComponent(m[1]) : null;
 }
-// extra: coluna de acesso que também libera a rota (por exemplo, 'comunicacao', marcada na tela Equipe).
-function logado(papeis, extra) {
+// regra(u): o que a pessoa precisa ter para usar a rota. Os acessos vêm junto com a sessão, numa consulta só.
+function logado(regra) {
   return async (req, res, next) => {
     const c = cookie(req, 'sessao');
     const [u] = c
       ? await q(
-          `select u.id, u.nome, u.email, u.papel, u.trocar_senha, u.comunicacao from sessoes s join usuarios u on u.id = s.usuario_id
-           where s.token_hash = $1 and s.expira > now() and u.ativo`,
-          [sha(c)],
+          `select u.id, u.nome, u.email, u.papel, u.trocar_senha, u.vinculo, u.organizacao, u.termo_aceito_em,
+             coalesce((select json_object_agg(a.modulo, a.perfil) from acessos a where a.usuario_id = u.id), '{}'::json) as acessos
+           from sessoes s join usuarios u on u.id = s.usuario_id
+           where s.token_hash = $1 and s.expira > now() and u.ativo and (u.valido_ate is null or u.valido_ate >= $2)`,
+          [sha(c), hojeLocal()],
         )
       : [];
     if (!u) throw new Erro(401, 'Faça login para continuar.');
     // Senha entregue por outra pessoa vale só para o primeiro acesso: antes de qualquer coisa, o dono cria a dele.
     if (u.trocar_senha && !SEM_TROCA.has(req.path)) throw new Erro(403, 'Crie a sua senha antes de continuar.');
-    if (papeis && !papeis.includes(u.papel) && !(extra && u[extra])) throw new Erro(403, 'Seu usuário não tem permissão para isso.');
+    if (termoPendente(u) && !SEM_TROCA.has(req.path)) throw new Erro(403, 'Aceite o termo de sigilo antes de continuar.');
+    if (regra && !regra(u)) throw new Erro(403, 'Seu usuário não tem permissão para isso.');
     req.usuario = u;
     next();
   };
 }
-// "qualquer" é todo usuário logado; "equipe" é quem trabalha nos eventos. Quem é só do Comitê de Ética não entra neles.
-const SEM_TROCA = new Set(['/api/eu', '/api/minha-senha']);
+// tem('eventos') é qualquer perfil do módulo; tem('eventos', 'gestor', 'organizador') só esses.
+const tem = (modulo, ...perfis) => (u) => (perfis.length ? perfis.includes(u.acessos?.[modulo]) : Boolean(u.acessos?.[modulo]));
+const SEM_TROCA = new Set(['/api/eu', '/api/minha-senha', '/api/termo']);
 const qualquer = logado();
-const equipe = logado(['admin', 'portaria']);
-const admin = logado(['admin']);
-// Comunicação (e-mails e WhatsApp dos dois módulos): administrador ou quem o administrador marcou na tela Equipe.
-const comunicacao = logado(['admin'], 'comunicacao');
+// Eventos: o gestor faz tudo; o organizador monta os eventos sem ver CPF; o financeiro cuida das contas; a portaria recebe.
+const equipe = logado(tem('eventos'));
+const admin = logado(tem('eventos', 'gestor'));
+const organiza = logado(tem('eventos', 'gestor', 'organizador'));
+const financas = logado(tem('eventos', 'gestor', 'financeiro'));
+// Quem atende na porta: check-in, lista de espera e visitas. O financeiro não faz entrada.
+const atende = logado(tem('eventos', 'gestor', 'organizador', 'portaria'));
+// Comunicação: e-mails e WhatsApp só no perfil completo; o site, também para quem publica e para quem só escreve.
+const comunicacao = logado(tem('comunicacao', 'completo'));
+const publica = logado(tem('comunicacao', 'completo', 'publicador'));
+const escreve = logado(tem('comunicacao'));
+const acessosAdm = logado(tem('membros', 'administrador'));
+
+async function abrirSessao(res, usuarioId) {
+  const token = novoToken() + novoToken();
+  await q(`insert into sessoes (token_hash, usuario_id, expira) values ($1, $2, now() + interval '14 days')`, [sha(token), usuarioId]);
+  await q('delete from sessoes where expira < now()');
+  await q('update usuarios set ultimo_acesso = now() where id = $1', [usuarioId]);
+  res.cookie('sessao', token, { httpOnly: true, sameSite: 'lax', secure: PRODUCAO, maxAge: 14 * 864e5, path: '/' });
+}
 
 app.post('/api/login', limite(10), async (req, res) => {
   const email = texto(req.body?.email).toLowerCase();
   if (await passouDoLimite(`login|${email}`, 10)) throw new Erro(429, 'Muitas tentativas para este e-mail. Espere 15 minutos.');
-  const [u] = await q('select * from usuarios where email = $1 and ativo', [email]);
+  const [u] = await q('select *, valido_ate::text as validade from usuarios where email = $1 and ativo', [email]);
   // Sem conta, confere contra uma senha falsa: o tempo de resposta não revela quem existe.
   const confere = senhaConfere(String(req.body?.senha ?? ''), u?.senha || SENHA_FALSA);
   if (!u || !confere) {
     await contarTentativa(`login|${email}`, 15);
     throw new Erro(401, 'E-mail ou senha incorretos.');
   }
-  const token = novoToken() + novoToken();
-  await q(`insert into sessoes (token_hash, usuario_id, expira) values ($1, $2, now() + interval '14 days')`, [sha(token), u.id]);
-  await q('delete from sessoes where expira < now()');
-  res.cookie('sessao', token, { httpOnly: true, sameSite: 'lax', secure: PRODUCAO, maxAge: 14 * 864e5, path: '/' });
+  // Só depois da senha certa: assim o aviso não revela a quem não sabe a senha que a conta existe.
+  const validade = u.validade;
+  if (validade && validade < hojeLocal()) throw new Erro(403, `O seu acesso venceu em ${validade.split('-').reverse().join('/')}. Procure o Sincor-GO.`);
+  await abrirSessao(res, u.id);
   res.json({ id: u.id, nome: u.nome, papel: u.papel });
 });
 app.post('/api/logout', async (req, res) => {
@@ -165,7 +187,9 @@ app.post('/api/logout', async (req, res) => {
   res.clearCookie('sessao', { path: '/' });
   res.json({ ok: true });
 });
-app.get('/api/eu', qualquer, async (req, res) => res.json({ ...req.usuario, comunicacao: req.usuario.papel === 'admin' || Boolean(req.usuario.comunicacao), ...(await comiteDoUsuario(req.usuario)) }));
+app.get('/api/eu', qualquer, async (req, res) => res.json({
+  ...req.usuario, comunicacao: Boolean(req.usuario.acessos.comunicacao), termo_pendente: termoPendente(req.usuario), ...(await comiteDoUsuario(req.usuario)),
+}));
 app.post('/api/minha-senha', qualquer, limite(10), async (req, res) => {
   const atual = String(req.body?.atual ?? '');
   const nova = String(req.body?.nova ?? '');
@@ -329,7 +353,7 @@ app.post('/api/publico/evento/:slug/presenca', limite(600), async (req, res) => 
   res.json({ nome: p.nome.split(' ')[0], ja_estava: Boolean(p.checkin_em) });
 });
 
-app.get('/api/eventos/:id/qr-entrada', equipe, async (req, res) => {
+app.get('/api/eventos/:id/qr-entrada', atende, async (req, res) => {
   let [ev] = await q('select * from eventos where id = $1', [Number(req.params.id) || 0]);
   if (!ev) throw new Erro(404, 'Evento não encontrado.');
   if (ev.tipo !== 'aberto') throw new Erro(422, 'O QR de entrada só existe em eventos de inscrição aberta.');
@@ -456,10 +480,10 @@ async function eventoPorId(id) {
   return ev;
 }
 
-app.get('/api/eventos', logado(['admin', 'portaria'], 'comunicacao'), async (req, res) => {
+app.get('/api/eventos', logado((u) => tem('eventos')(u) || tem('comunicacao', 'completo')(u)), async (req, res) => {
   res.json((await q(`${RESUMO_EVENTO} order by e.criado_em desc`)).map(({ segredo, agradecimento, ...e }) => e));
 });
-app.post('/api/eventos', admin, async (req, res) => {
+app.post('/api/eventos', organiza, async (req, res) => {
   const d = dadosEvento(req.body);
   conferirLembrete(d, true);
   await conferirParceiro(d);
@@ -472,7 +496,7 @@ app.post('/api/eventos', admin, async (req, res) => {
   res.json(await eventoPorId(ev.id));
 });
 app.get('/api/eventos/:id', equipe, async (req, res) => res.json(await eventoPorId(req.params.id)));
-app.patch('/api/eventos/:id', admin, async (req, res) => {
+app.patch('/api/eventos/:id', organiza, async (req, res) => {
   const atual = await eventoPorId(req.params.id);
   const d = dadosEvento({ ...atual, ...req.body, tipo: atual.tipo });
   const abertas = typeof req.body?.inscricoes_abertas === 'boolean' ? req.body.inscricoes_abertas : atual.inscricoes_abertas;
@@ -567,8 +591,8 @@ app.get('/api/eventos/:id/participantes', equipe, async (req, res) => {
      order by p.status, p.nome limit 2000`,
     [ev.id, busca, digitos],
   );
-  const ehAdmin = req.usuario.papel === 'admin';
-  res.json(linhas.map((p) => (ehAdmin ? paraLista(p) : { ...paraLista(p), cpf: undefined, cpf_mascarado: cpfMascarado(p.cpf) })));
+  const gestor = req.usuario.acessos.eventos === 'gestor';
+  res.json(linhas.map((p) => (gestor ? paraLista(p) : { ...paraLista(p), cpf: undefined, cpf_mascarado: cpfMascarado(p.cpf) })));
 });
 
 // Corrige o perfil de quem marcou errado na inscrição.
@@ -587,8 +611,14 @@ app.get('/api/participantes/:id', equipe, async (req, res) => {
     [p.id],
   );
   const ficha = fichaPortaria(p);
-  // O link pessoal do convite é só do administrador: com ele se troca a selfie do titular.
-  if (req.usuario.papel !== 'admin') delete ficha.participante.token;
+  // O link pessoal do convite é só do gestor: com ele se troca a selfie do titular.
+  const perfil = req.usuario.acessos.eventos;
+  if (perfil !== 'gestor') delete ficha.participante.token;
+  // A portaria confere o documento na entrada; organizador e financeiro não precisam do CPF.
+  if (!['gestor', 'portaria'].includes(perfil)) {
+    if (ficha.participante.cpf) ficha.participante.cpf = cpfMascarado(ficha.participante.cpf);
+    for (const t of transferencias) { t.de_cpf = t.de_cpf && cpfMascarado(t.de_cpf); t.para_cpf = t.para_cpf && cpfMascarado(t.para_cpf); }
+  }
   res.json({ ...ficha, transferencias });
 });
 
@@ -662,7 +692,7 @@ app.post('/api/eventos/:id/ingressos', admin, async (req, res) => {
 });
 
 // Leitura do QR Code (ou busca por id) na portaria.
-app.post('/api/eventos/:id/verificar', equipe, async (req, res) => {
+app.post('/api/eventos/:id/verificar', atende, async (req, res) => {
   const ev = await eventoPorId(req.params.id);
   let p;
   if (req.body?.id) {
@@ -681,7 +711,7 @@ app.post('/api/eventos/:id/verificar', equipe, async (req, res) => {
   res.json(fichaPortaria(p));
 });
 
-app.post('/api/participantes/:id/checkin', equipe, async (req, res) => {
+app.post('/api/participantes/:id/checkin', atende, async (req, res) => {
   const [ok] = await q(
     `update participacoes set checkin_em = now(), checkin_por = $2, checkin_via = 'portaria'
      where id = $1 and status = 'ativo' and checkin_em is null returning id`,
@@ -706,7 +736,7 @@ app.post('/api/participantes/:id/cancelar', admin, async (req, res) => {
   res.json(fichaPortaria(await participante(p.id)));
 });
 // A equipe chama alguém da espera, mesmo com o evento lotado (decisão de quem está na portaria).
-app.post('/api/participantes/:id/dar-vaga', equipe, async (req, res) => {
+app.post('/api/participantes/:id/dar-vaga', atende, async (req, res) => {
   const p = await participante(req.params.id);
   if (!(await darVaga(p.id, req.usuario.nome))) throw new Erro(409, 'Esta pessoa não está na lista de espera.');
   res.json(fichaPortaria(await participante(p.id)));
@@ -797,7 +827,7 @@ app.get('/api/eventos/:id/sorteios', equipe, async (req, res) => {
   res.json({ evento: { id: ev.id, nome: ev.nome, tema: ev.tema }, elegiveis: cont, historico });
 });
 
-app.post('/api/eventos/:id/sorteios', admin, async (req, res) => {
+app.post('/api/eventos/:id/sorteios', organiza, async (req, res) => {
   const ev = await eventoPorId(req.params.id);
   const publico = req.body?.publico;
   if (!['todos', 'associados'].includes(publico)) throw new Erro(422, 'Escolha quem participa do sorteio.');
@@ -842,7 +872,7 @@ app.post('/api/eventos/:id/sorteios', admin, async (req, res) => {
 });
 
 // Ganhador não estava na sala: fica registrado e continua fora dos próximos sorteios.
-app.post('/api/sorteios/:id/ausente', admin, async (req, res) => {
+app.post('/api/sorteios/:id/ausente', organiza, async (req, res) => {
   await q('update sorteios set ausente = true where id = $1', [Number(req.params.id) || 0]);
   res.json({ ok: true });
 });
@@ -913,7 +943,7 @@ app.delete('/api/associados/:id', admin, async (req, res) => {
 app.get('/api/parceiros', equipe, async (req, res) => {
   res.json(await q('select id, nome, logo, cor, cor_destaque from parceiros order by nome'));
 });
-app.post('/api/parceiros', admin, async (req, res) => {
+app.post('/api/parceiros', organiza, async (req, res) => {
   const nome = texto(req.body?.nome, 80);
   if (nome.length < 2) throw new Erro(422, 'Informe o nome do parceiro.');
   const cor = String(req.body?.cor ?? '');
@@ -951,10 +981,10 @@ async function carregarParceirosIniciais() {
   }
   return { novos, completados };
 }
-app.post('/api/parceiros/iniciais', admin, async (req, res) => {
+app.post('/api/parceiros/iniciais', organiza, async (req, res) => {
   res.json(await carregarParceirosIniciais());
 });
-app.delete('/api/parceiros/:id', admin, async (req, res) => {
+app.delete('/api/parceiros/:id', organiza, async (req, res) => {
   await q('delete from parceiros where id = $1', [Number(req.params.id) || 0]);
   res.json({ ok: true });
 });
@@ -1316,7 +1346,7 @@ app.post('/api/avisos/sair', qualquer, async (req, res) => {
 app.post('/api/avisos/teste', qualquer, limite(10), async (req, res) => {
   res.json(await avisarUsuario(req.usuario.id, { titulo: 'Sincor-GO Eventos', mensagem: 'Os avisos estão funcionando neste aparelho.' }));
 });
-app.get('/api/eventos/:id/aviso', admin, async (req, res) => {
+app.get('/api/eventos/:id/aviso', organiza, async (req, res) => {
   const ev = await eventoPorId(req.params.id);
   const [c] = await q(
     `select count(distinct s.endpoint)::int as aparelhos, count(distinct p.id)::int as pessoas
@@ -1325,7 +1355,7 @@ app.get('/api/eventos/:id/aviso', admin, async (req, res) => {
   );
   res.json(c);
 });
-app.post('/api/eventos/:id/aviso', admin, async (req, res) => {
+app.post('/api/eventos/:id/aviso', organiza, async (req, res) => {
   const ev = await eventoPorId(req.params.id);
   const titulo = texto(req.body?.titulo, 60);
   const mensagem = texto(req.body?.mensagem, 180);
@@ -1371,25 +1401,29 @@ app.get('/api/participantes/:id/email-previa', admin, async (req, res) => {
 });
 
 // ---------- Depois do evento ----------
-rotasPosEvento(app, { admin, comunicacao, eventoPorId, limite });
+rotasPosEvento(app, { admin: organiza, gestor: admin, financas, comunicacao, eventoPorId, limite });
 
 // ---------- Comunicação: régua, modelos e registro ----------
 rotasComunicacao(app, { admin: comunicacao, eventoPorId, urlBase });
 rotasEmailsCadastro(app, { admin: comunicacao });
 
 // ---------- Site do sindicato: publicações e Instagram ----------
-rotasSite(app, { comunicacao });
+rotasSite(app, { escreve, publica });
 
 // ---------- Início, resultados e banco de pessoas ----------
-rotasResultados(app, { admin, associado: ASSOC });
+rotasResultados(app, { admin: organiza, gestor: admin, associado: ASSOC });
 
 // ---------- Programação, avaliação, custos e visitas ----------
-rotasDoEvento(app, { admin, equipe, eventoPorId, conviteDe, limite });
-rotasVisitas(app, { admin, equipe });
+rotasDoEvento(app, { admin: organiza, financas, equipe, eventoPorId, conviteDe, limite });
+rotasVisitas(app, { admin, equipe: atende });
 rotasExclusao(app, { admin });
 
 // ---------- Comitê de Ética ----------
 rotasComite(app, { logado: qualquer, limite, senhaConfere, hashSenha });
+rotasMembros(app, { qualquer, acessosAdm, limite, abrirSessao });
+
+// ---------- Suporte ----------
+rotasSuporte(app, { qualquer, limite });
 
 // ---------- WhatsApp ----------
 // Mensagem pronta para a equipe copiar ou abrir no WhatsApp (funciona mesmo sem o envio automático).
@@ -1417,11 +1451,13 @@ app.post('/api/whatsapp/teste', comunicacao, limite(10), async (req, res) => {
   res.json({ ok: true });
 });
 
-// ---------- Equipe ----------
-app.get('/api/equipe', admin, async (req, res) => {
-  res.json(await q('select id, nome, email, papel, ativo, comunicacao from usuarios order by nome'));
+// ---------- Equipe (caminho antigo, mantido para scripts e testes) ----------
+// A tela agora é Membros e acessos; estas rotas viram perfis da tabela acessos.
+app.get('/api/equipe', acessosAdm, async (req, res) => {
+  res.json(await q(`select u.id, u.nome, u.email, u.papel, u.ativo,
+    exists(select 1 from acessos a where a.usuario_id = u.id and a.modulo = 'comunicacao') as comunicacao from usuarios u order by u.nome`));
 });
-app.post('/api/equipe', admin, async (req, res) => {
+app.post('/api/equipe', acessosAdm, async (req, res) => {
   const nome = texto(req.body?.nome, 120);
   const email = texto(req.body?.email, 160).toLowerCase();
   const senha = String(req.body?.senha ?? '');
@@ -1431,19 +1467,27 @@ app.post('/api/equipe', admin, async (req, res) => {
   const papel = req.body?.papel === 'admin' ? 'admin' : 'portaria';
   const [dup] = await q('select 1 as ok from usuarios where email = $1', [email]);
   if (dup) throw new Erro(409, 'Já existe um usuário com este e-mail.');
-  await q('insert into usuarios (nome, email, senha, papel) values ($1,$2,$3,$4)', [nome, email, hashSenha(senha), papel]);
+  await tx(async (db) => {
+    const [{ id }] = await db.q('insert into usuarios (nome, email, senha, papel) values ($1,$2,$3,$4) returning id', [nome, email, hashSenha(senha), papel]);
+    await concederPadrao(db, id, papel, req.usuario.nome);
+    await anotarAcesso(db, req.usuario, { id, nome }, papel === 'admin' ? 'cadastrou como administrador' : 'cadastrou na portaria');
+  });
   res.json({ ok: true });
 });
-// Quem recebe acesso ao módulo Comunicação (e-mails e WhatsApp), além do administrador.
-app.post('/api/equipe/:id/comunicacao', admin, async (req, res) => {
+app.post('/api/equipe/:id/comunicacao', acessosAdm, async (req, res) => {
   const id = Number(req.params.id) || 0;
-  const [u] = await q('select id, papel from usuarios where id = $1', [id]);
+  const [u] = await q('select id, nome, papel from usuarios where id = $1', [id]);
   if (!u) throw new Erro(404, 'Usuário não encontrado.');
   if (u.papel === 'admin') throw new Erro(422, 'O administrador já tem acesso à Comunicação.');
-  await q('update usuarios set comunicacao = $2 where id = $1', [id, req.body?.ativo === true]);
+  const ativo = req.body?.ativo === true;
+  await tx(async (db) => {
+    if (ativo) await concederPadrao(db, id, null, req.usuario.nome, { comunicacao: true });
+    else await db.q(`delete from acessos where usuario_id = $1 and modulo = 'comunicacao'`, [id]);
+    await anotarAcesso(db, req.usuario, u, ativo ? 'liberou Comunicação (Completa)' : 'retirou Comunicação');
+  });
   res.json({ ok: true });
 });
-app.post('/api/equipe/:id/ativo', admin, async (req, res) => {
+app.post('/api/equipe/:id/ativo', acessosAdm, async (req, res) => {
   const id = Number(req.params.id) || 0;
   if (id === req.usuario.id) throw new Erro(422, 'Você não pode desativar o próprio usuário.');
   await q('update usuarios set ativo = $2 where id = $1', [id, req.body?.ativo === true]);
@@ -1511,6 +1555,8 @@ app.get('/admin/sorteio/:id', pagina('sorteio.html'));
 // Leitores de PDF, Word e Excel do portal: saem do próprio servidor (pasta vendor, com as licenças).
 app.use('/vendor/leitor', express.static(path.join(RAIZ, 'vendor'), { maxAge: '1d', index: false }));
 app.get('/vendor/jsQR.js', (req, res) => res.sendFile(path.join(RAIZ, 'node_modules/jsqr/dist/jsQR.js')));
+// Foto da tela para o suporte (html2canvas-pro, licença MIT).
+app.get('/vendor/html2canvas-pro.js', (req, res) => res.sendFile(path.join(RAIZ, 'node_modules/html2canvas-pro/dist/html2canvas-pro.esm.js'), { maxAge: '1d' }));
 // Teste de bancada da leitura facial: a biblioteca e os modelos saem do próprio servidor, sem endereço de fora.
 const HUMAN = path.join(RAIZ, 'node_modules/@vladmandic/human');
 const MODELOS_FACIAIS = new Set(['blazeface', 'facemesh', 'faceres', 'antispoof', 'liveness'].flatMap((m) => [`${m}.json`, `${m}.bin`]));
@@ -1541,7 +1587,10 @@ async function garantirAdmin() {
   if (MODO_FUNCAO && !(process.env.ADMIN_EMAIL && process.env.ADMIN_SENHA)) throw new Erro(422, 'Defina ADMIN_EMAIL e ADMIN_SENHA antes de preparar o banco.');
   const email = (process.env.ADMIN_EMAIL || 'admin@sincor.local').toLowerCase();
   const senha = process.env.ADMIN_SENHA || crypto.randomBytes(9).toString('base64url');
-  await q(`insert into usuarios (nome, email, senha, papel) values ('Administrador', $1, $2, 'admin')`, [email, hashSenha(senha)]);
+  await tx(async (db) => {
+    const [{ id }] = await db.q(`insert into usuarios (nome, email, senha, papel) values ('Administrador', $1, $2, 'admin') returning id`, [email, hashSenha(senha)]);
+    await concederPadrao(db, id, 'admin', 'Primeiro acesso do portal');
+  });
   console.log(`\nPrimeiro acesso criado:\n  e-mail: ${email}\n  senha:  ${process.env.ADMIN_SENHA ? '(a definida em ADMIN_SENHA)' : senha}\n`);
 }
 

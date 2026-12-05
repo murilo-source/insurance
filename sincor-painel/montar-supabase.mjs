@@ -198,6 +198,7 @@ export async function montar(destino = na('publicar')) {
   await cp(na('public'), site, { recursive: true, filter: (de) => !path.basename(de).startsWith('.') });
   await cp(na('vendor'), path.join(site, 'vendor/leitor'), { recursive: true, filter: (de) => !path.basename(de).startsWith('.') });
   await cp(na('node_modules/jsqr/dist/jsQR.js'), path.join(site, 'vendor/jsQR.js'));
+  await cp(na('node_modules/html2canvas-pro/dist/html2canvas-pro.esm.js'), path.join(site, 'vendor/html2canvas-pro.js'));
   const human = 'node_modules/@vladmandic/human';
   await cp(na(human, 'dist/human.esm.js'), path.join(site, 'vendor/human/human.esm.js'));
   for (const modelo of ['blazeface', 'facemesh', 'faceres', 'antispoof', 'liveness']) {

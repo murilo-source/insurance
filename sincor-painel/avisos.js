@@ -100,7 +100,8 @@ export async function avisarUsuario(usuarioId, aviso) {
 }
 export async function avisarAdministradores(aviso) {
   return disparar(
-    await q(`select s.* from push_assinaturas s join usuarios u on u.id = s.usuario_id where u.ativo and u.papel = 'admin'`),
+    await q(`select s.* from push_assinaturas s join usuarios u on u.id = s.usuario_id
+      where u.ativo and exists(select 1 from acessos a where a.usuario_id = u.id and a.modulo = 'eventos' and a.perfil = 'gestor')`),
     aviso,
   );
 }

@@ -40,7 +40,8 @@ const enviarPdf = (res, pdf, nome) => {
   res.send(pdf);
 };
 
-export function rotasPosEvento(app, { admin, comunicacao = admin, eventoPorId, limite }) {
+// admin: gestor ou organizador do evento; gestor: só o gestor; financas: gestor ou financeiro.
+export function rotasPosEvento(app, { admin, gestor = admin, financas = admin, comunicacao = admin, eventoPorId, limite }) {
   // Logo do apoio para os e-mails (programas de e-mail não aceitam a imagem embutida).
   app.get('/logo/parceiro/:id', async (req, res) => {
     const [p] = await q('select logo from parceiros where id = $1', [Number(req.params.id) || 0]);
@@ -153,7 +154,7 @@ export function rotasPosEvento(app, { admin, comunicacao = admin, eventoPorId, l
     enviarPdf(res, await certificadoDe(ev.id, nomes), `certificados-${ev.slug}${sufixo}`);
   });
   // Tudo o que a prestação de contas do evento pede, num arquivo só.
-  app.get('/api/eventos/:id/prestacao-contas.pdf', admin, async (req, res) => {
+  app.get('/api/eventos/:id/prestacao-contas.pdf', financas, async (req, res) => {
     const ev = await eventoPorId(req.params.id);
     const comCertificados = req.query.certificados === '1';
     if (comCertificados && CERTIFICADOS_POR_PARTE && ev.presentes > CERTIFICADOS_POR_PARTE) {
@@ -177,7 +178,7 @@ export function rotasPosEvento(app, { admin, comunicacao = admin, eventoPorId, l
     enviarPdf(res, await certificadoDe(p.evento_id, [p.nome]), 'certificado');
   });
 
-  app.post('/api/eventos/:id/agradecimento/enviar', admin, async (req, res) => {
+  app.post('/api/eventos/:id/agradecimento/enviar', gestor, async (req, res) => {
     const ev = await eventoPorId(req.params.id);
     if (!emailLigado()) throw new Erro(409, 'O envio de e-mail ainda não está configurado neste painel.');
     const novos = await enfileirarAgradecimentos(ev.id, req.usuario.nome);

@@ -314,8 +314,9 @@ create table if not exists avisos_enviados (
 -- ---------- Comitê de Ética (Regimento Interno de 18/08/2007) ----------
 alter table usuarios add column if not exists trocar_senha boolean not null default false;
 alter table usuarios drop constraint if exists usuarios_papel_check;
-alter table usuarios add constraint usuarios_papel_check check (papel in ('admin','portaria','comite'));
--- Acesso ao módulo Comunicação, marcado pelo administrador na tela Equipe.
+-- "equipe": conta criada em Membros e acessos, que vale pelos perfis da tabela acessos.
+alter table usuarios add constraint usuarios_papel_check check (papel in ('admin','portaria','comite','equipe'));
+-- Acesso ao módulo Comunicação, marcado pelo administrador na tela Equipe (antes de Membros e acessos).
 alter table usuarios add column if not exists comunicacao boolean not null default false;
 create table if not exists comite_membros (
   id integer generated always as identity primary key,
@@ -665,6 +666,104 @@ create table if not exists limites (
   n integer not null,
   ate timestamptz not null
 );
+-- ---------- Membros e acessos ----------
+-- Quem é a pessoa para o sindicato, até quando entra e se já aceitou o termo de sigilo (terceiros).
+alter table usuarios add column if not exists vinculo text not null default 'funcionario';
+alter table usuarios add column if not exists organizacao text;
+alter table usuarios add column if not exists valido_ate date;
+alter table usuarios add column if not exists termo_aceito_em timestamptz;
+alter table usuarios add column if not exists ultimo_acesso timestamptz;
+-- Um perfil por módulo. Retirar o acesso apaga a linha; o histórico fica em acessos_registro.
+create table if not exists acessos (
+  usuario_id integer not null references usuarios(id) on delete cascade,
+  modulo text not null check (modulo in ('eventos','comunicacao','membros')),
+  perfil text not null,
+  concedido_por text not null,
+  concedido_em timestamptz not null default now(),
+  primary key (usuario_id, modulo)
+);
+-- Link de primeiro acesso (ou de nova senha): uso único, com prazo. Só o hash fica guardado.
+create table if not exists convites_acesso (
+  token_hash text primary key,
+  usuario_id integer not null references usuarios(id) on delete cascade,
+  criado_por text not null,
+  criado_em timestamptz not null default now(),
+  expira timestamptz not null,
+  usado_em timestamptz
+);
+create index if not exists convites_acesso_usuario on convites_acesso (usuario_id);
+create table if not exists acessos_registro (
+  id integer generated always as identity primary key,
+  quando timestamptz not null default now(),
+  autor_id integer,
+  autor_nome text not null,
+  alvo_id integer,
+  alvo_nome text,
+  acao text not null
+);
+create index if not exists acessos_registro_alvo on acessos_registro (alvo_id, quando desc);
+-- Publicação escrita por quem não publica (agência): espera a aprovação de quem publica.
+alter table site_publicacoes add column if not exists para_aprovar boolean not null default false;
+-- Passagem única dos acessos antigos (papel e chave da Comunicação) para os perfis por módulo.
+insert into acessos (usuario_id, modulo, perfil, concedido_por)
+  select id, 'eventos', case papel when 'admin' then 'gestor' else 'portaria' end, 'Passagem para Membros e acessos'
+  from usuarios where papel in ('admin','portaria') and not exists (select 1 from config where chave = 'acessos_v1')
+  on conflict do nothing;
+insert into acessos (usuario_id, modulo, perfil, concedido_por)
+  select id, 'comunicacao', 'completo', 'Passagem para Membros e acessos'
+  from usuarios where (papel = 'admin' or comunicacao) and not exists (select 1 from config where chave = 'acessos_v1')
+  on conflict do nothing;
+insert into acessos (usuario_id, modulo, perfil, concedido_por)
+  select id, 'membros', 'administrador', 'Passagem para Membros e acessos'
+  from usuarios where papel = 'admin' and not exists (select 1 from config where chave = 'acessos_v1')
+  on conflict do nothing;
+update usuarios set vinculo = 'comite'
+  where papel = 'comite' and vinculo = 'funcionario' and not exists (select 1 from config where chave = 'acessos_v1');
+insert into config (chave, valor) values ('acessos_v1', '1') on conflict (chave) do nothing;
+-- Suporte: chamados abertos por quem usa o portal, com a foto da tela e as informações do sistema.
+create table if not exists suporte_chamados (
+  id integer generated always as identity primary key,
+  numero integer not null unique,
+  usuario_id integer references usuarios(id) on delete set null,
+  aberto_por_nome text not null,
+  titulo text not null,
+  descricao text,
+  tipo text not null check (tipo in ('erro','duvida','melhoria','acesso','outro')),
+  prioridade text not null check (prioridade in ('urgente','alta','normal','baixa')),
+  status text not null default 'aberto' check (status in ('aberto','em_andamento','aguardando','resolvido')),
+  responsavel_id integer references usuarios(id) on delete set null,
+  contexto jsonb not null default '{}'::jsonb,
+  aberto_em timestamptz not null default now(),
+  prazo_em timestamptz,
+  primeira_resposta_em timestamptz,
+  resolvido_em timestamptz,
+  atualizado_em timestamptz not null default now()
+);
+create index if not exists suporte_chamados_usuario on suporte_chamados (usuario_id, id desc);
+create table if not exists suporte_eventos (
+  id integer generated always as identity primary key,
+  chamado_id integer not null references suporte_chamados(id) on delete cascade,
+  autor_id integer,
+  autor_nome text not null,
+  tipo text not null check (tipo in ('abertura','comentario','status','prioridade','responsavel')),
+  de text,
+  para text,
+  texto text,
+  criado_em timestamptz not null default now()
+);
+create index if not exists suporte_eventos_chamado on suporte_eventos (chamado_id, id);
+create table if not exists suporte_anexos (
+  id integer generated always as identity primary key,
+  chamado_id integer not null references suporte_chamados(id) on delete cascade,
+  evento_id integer references suporte_eventos(id) on delete cascade,
+  origem text not null check (origem in ('captura','anexo')),
+  nome text not null,
+  tipo text not null,
+  tamanho integer not null,
+  conteudo bytea not null,
+  criado_em timestamptz not null default now()
+);
+create index if not exists suporte_anexos_chamado on suporte_anexos (chamado_id);
 `;
 
 let consultar; // (sql, params) => linhas
